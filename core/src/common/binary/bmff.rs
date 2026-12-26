@@ -13,6 +13,8 @@ use std::path::Path;
 use super::bytes::{be32, be64};
 use super::read_at;
 
+pub(crate) mod tables;
+
 /// Header reads allowed per file: a damaged file cannot make a walk loop.
 pub(crate) const MAX_STEPS: usize = 4096;
 

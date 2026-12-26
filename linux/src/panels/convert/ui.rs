@@ -28,7 +28,7 @@ use crate::input::text_of;
 use crate::panels::panel::Panel;
 use crate::panels::settings;
 use crate::panels::settings::PanelKey as ModelKey;
-use crate::platform::portal;
+use crate::platform::{inhibit, portal};
 use crate::theme;
 
 /// What the sources a picker or a drop gave are for.
@@ -159,9 +159,21 @@ impl Inner {
         std::mem::take(&mut state.from_start)
     }
 
+    /// Tells the session whether a video plays or is cast, which leaves the batch less of the computer.
+    pub(crate) fn convert_playing(&self) {
+        if self.convert.borrow().session.is_none() {
+            return;
+        }
+        let playing = self.cast_active() || inhibit::plays_picture(&self.controller);
+        if let Some(session) = self.convert.borrow_mut().session.as_mut() {
+            session.set_playing(playing);
+        }
+    }
+
     /// Hands the session as it is now to the panel and to what follows it.
     pub(crate) fn convert_sync(self: &Rc<Self>) {
         let showing = self.convert_showing();
+        self.convert_playing();
         let view = {
             let mut state = self.convert.borrow_mut();
             let Some(session) = state.session.as_ref() else {

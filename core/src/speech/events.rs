@@ -1,13 +1,14 @@
 //! What the speech worker threads use to talk to an application's window: an ordered queue of
-//! events that wakes the window once per burst, the single-use reply of a yes/no question, and the
-//! counter of file loads that tells a job started for one file to do nothing for the next. It also
-//! counts the questions on screen.
+//! events that wakes the window once per burst ([`EventQueue`]), the single-use reply of a yes/no
+//! question, and the counter of file loads that tells a job started for one file to do nothing for
+//! the next. It also counts the questions on screen.
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+
+pub use crate::common::event_queue::EventQueue;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -25,62 +26,6 @@ pub fn file_session() -> u64 {
 /// A file is being loaded, or finished loading: everything started for the one before is stale.
 pub fn file_changed() -> u64 {
     FILE_SESSION.fetch_add(1, Ordering::SeqCst) + 1
-}
-
-/// The queue between the worker threads and the window: events keep their order, and the window
-/// is woken once for a burst. The application sets the waker; tests read the queue directly.
-pub struct EventQueue<E> {
-    queue: Mutex<VecDeque<E>>,
-    /// A wake-up is already on its way.
-    pending: AtomicBool,
-    waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-}
-
-impl<E> Default for EventQueue<E> {
-    fn default() -> Self {
-        EventQueue {
-            queue: Mutex::new(VecDeque::new()),
-            pending: AtomicBool::new(false),
-            waker: Mutex::new(None),
-        }
-    }
-}
-
-impl<E> EventQueue<E> {
-    pub fn new() -> Arc<EventQueue<E>> {
-        Arc::new(EventQueue::default())
-    }
-
-    /// What to do when events are waiting (it must not run them inside the call: see
-    /// [`EventQueue::take`]). Events queued before are announced at once.
-    pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
-        *lock(&self.waker) = Some(Box::new(waker));
-        // Looked at only now: what was queued earlier found no waker to call.
-        if !lock(&self.queue).is_empty() {
-            self.wake();
-        }
-    }
-
-    /// Queues an event from any thread.
-    pub fn push(&self, event: E) {
-        lock(&self.queue).push_back(event);
-        self.wake();
-    }
-
-    fn wake(&self) {
-        // Without a waker nothing is announced: `set_waker` announces what is queued by then.
-        if let Some(waker) = lock(&self.waker).as_ref()
-            && !self.pending.swap(true, Ordering::SeqCst)
-        {
-            waker();
-        }
-    }
-
-    /// Everything queued so far, oldest first.
-    pub fn take(&self) -> Vec<E> {
-        self.pending.store(false, Ordering::SeqCst);
-        lock(&self.queue).drain(..).collect()
-    }
 }
 
 /// The answering end of a yes/no question: shared by clones, and only the first answer counts. A

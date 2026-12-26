@@ -113,9 +113,15 @@ pub const MODEL_EXTENSIONS: &[&str] = crate::model3d::EXTENSIONS;
 /// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.
 pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
 
+/// The extension of `path` in lowercase ASCII, as the lists of extensions have them; `None` when it
+/// has none that is text.
+pub(crate) fn lower_extension(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
+}
+
 /// Classifies a path by its extension, ignoring ASCII case.
 pub fn kind_of_path(path: &Path) -> Option<MediaKind> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    let extension = lower_extension(path)?;
     if VIDEO_EXTENSIONS.contains(&extension.as_str()) {
         Some(MediaKind::Video)
     } else if AUDIO_EXTENSIONS.contains(&extension.as_str()) {
@@ -204,7 +210,7 @@ pub fn is_accepted_media_file(path: &Path) -> bool {
 /// Returns the camera maker name when `path` is an unsupported camera RAW file (matched by
 /// extension plus header signature). These extensions stay unregistered and out of playlists.
 pub fn unsupported_raw_maker(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ext = lower_extension(path)?;
     let maker = match ext.as_str() {
         "r3d" => {
             let head = read_prefix::<8>(path)?;

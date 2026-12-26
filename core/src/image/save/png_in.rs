@@ -1,10 +1,11 @@
 //! Reads a PNG at full depth: 8 or 16 bits, gray, palette and alpha all become RGB or RGBA.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
 use super::extras::Extras;
+use super::integrity::{Ended, PNG_END};
 use crate::error::{CoreError, Result};
 use crate::image::convert::check_dimensions;
 use crate::image::convert::png_out::Ancillary;
@@ -23,6 +24,32 @@ pub(in crate::image) struct Decoded {
     pub(super) ancillary: Ancillary,
     /// Some text was not kept.
     pub(super) text_lost: bool,
+    /// See [`has_other_colours`].
+    pub(super) other_colours: bool,
+}
+
+/// Whether the PNG says by `gAMA` or `cHRM` alone, which are not followed, that its colours are not
+/// those of sRGB.
+pub(in crate::image) fn has_other_colours(info: &png::Info) -> bool {
+    if info.icc_profile.is_some()
+        || info.coding_independent_code_points.is_some()
+        || info.srgb.is_some()
+    {
+        return false;
+    }
+    let far = |a: png::ScaledFloat, b: f32| (a.into_value() - b).abs() > 0.005;
+    let gamma = info.gama_chunk.is_some_and(|gamma| far(gamma, 0.45455));
+    gamma
+        || info.chrm_chunk.is_some_and(|c| {
+            [
+                (c.white, (0.3127, 0.3290)),
+                (c.red, (0.64, 0.33)),
+                (c.green, (0.30, 0.60)),
+                (c.blue, (0.15, 0.06)),
+            ]
+            .into_iter()
+            .any(|(a, b)| far(a.0, b.0) || far(a.1, b.1))
+        })
 }
 
 fn io(e: impl std::fmt::Display) -> CoreError {
@@ -30,7 +57,15 @@ fn io(e: impl std::fmt::Display) -> CoreError {
 }
 
 pub(in crate::image) fn read(path: &Path) -> Result<Decoded> {
-    let file = File::open(path)?;
+    decode(File::open(path)?)
+}
+
+/// [`read`] of a picture that is converted: one that lacks only the mark of its end is whole.
+pub(super) fn read_ended(path: &Path) -> Result<Decoded> {
+    decode(Ended::new(File::open(path)?, PNG_END)?)
+}
+
+fn decode(file: impl Read + Seek) -> Result<Decoded> {
     let mut decoder = png::Decoder::new_with_limits(
         BufReader::new(file),
         png::Limits {
@@ -80,6 +115,7 @@ pub(in crate::image) fn read(path: &Path) -> Result<Decoded> {
         ]
     });
     let exif = info.exif_metadata.as_ref().map(|e| e.to_vec());
+    let other_colours = has_other_colours(info);
     let (ancillary, text_lost) = ancillary(info);
     Ok(Decoded {
         pixels,
@@ -88,6 +124,7 @@ pub(in crate::image) fn read(path: &Path) -> Result<Decoded> {
         exif,
         ancillary,
         text_lost,
+        other_colours,
     })
 }
 

@@ -133,6 +133,10 @@ fn convert_takes_the_sound_track_being_heard() {
     let mut session = Session::new(tools, Saved::default());
     until(&mut session, |s| s.view().ready);
     session.panel_opened(Some(&film));
+    // Its formats wait to hear about the graphics card.
+    until(&mut session, |s| {
+        s.view().groups.iter().any(|group| !group.waiting)
+    });
     session.choose(Kind::Video, Format::M4a);
     until(&mut session, |s| s.view().can_start);
     let player = player_on_the_second_track(&libmpv, dir.path(), &film);

@@ -17,6 +17,8 @@ fn group(kind: Kind, format: Format) -> Group {
             format,
             quality: Quality::High,
         },
+        waiting: false,
+        copied: 0,
     }
 }
 
@@ -105,4 +107,12 @@ fn every_part_and_text_has_its_own_number_and_name() {
         }
     }
     assert!(codes.len() > 20);
+}
+
+#[test]
+fn a_warning_and_a_loss_never_share_a_number() {
+    // The last one there is, so that its number is the highest.
+    let last = block_code(BlockId::Warning(Loss::Damaged));
+    assert!(last < block_code(BlockId::Lost(Loss::Cover)));
+    assert!(block_code(BlockId::Quality(Kind::Video)) < block_code(BlockId::Warning(Loss::Cover)));
 }

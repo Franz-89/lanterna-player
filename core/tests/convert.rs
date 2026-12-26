@@ -10,46 +10,44 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lanterna_core::cast::Container;
+use lanterna_core::cast::{Container, Hdr};
 use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits, Loss,
-    Notice, Phase, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
+    MediaFacts, Notice, Phase, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
+use lanterna_core::video360::projection;
 
 mod common;
 
+use common::paths::ffmpeg;
+
 const LONGEST: Duration = Duration::from_secs(120);
 
-fn ffmpeg() -> Option<PathBuf> {
-    // `LANTERNA_TEST_FFMPEG` names another one. On Linux there is no bundled ffmpeg: use the one
-    // on PATH.
-    let found = if let Some(path) = std::env::var_os("LANTERNA_TEST_FFMPEG") {
-        PathBuf::from(path)
-    } else if cfg!(windows) {
-        common::paths::repo_root().join("vendor/libmpv/ffmpeg.exe")
-    } else if cfg!(target_os = "macos") {
-        common::paths::repo_root().join("vendor/libmpv/ffmpeg")
-    } else {
-        std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .map(|d| d.join("ffmpeg"))
-                    .find(|c| c.is_file())
-            })
-            .unwrap_or_default()
-    };
-    if !found.is_file() {
-        common::mpv::missing_tool("ffmpeg is missing");
-        return None;
+/// The log beside what a failed test prints: it has the command lines of `ffmpeg` that failed and all
+/// they said, and which encoders work.
+struct Printed;
+
+impl log::Log for Printed {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
     }
-    Some(found)
+
+    fn log(&self, record: &log::Record) {
+        eprintln!("{}: {}", record.level(), record.args());
+    }
+
+    fn flush(&self) {}
 }
 
 /// Runs `body` with the real tools.
 fn with_tools(body: impl FnOnce(PathBuf, Arc<MpvLib>) + Send + 'static) {
     let Some(ffmpeg) = ffmpeg() else { return };
+    // Only the first test of the process sets it.
+    if log::set_logger(&Printed).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
     common::mpv::run_mpv(600, |dll| body(ffmpeg, MpvLib::load(&dll).unwrap()));
 }
 
@@ -887,6 +885,15 @@ impl Panel {
         panel
     }
 
+    /// Chooses once the format is offered: those of a video wait to hear about the graphics card.
+    fn choose(&mut self, kind: Kind, format: Format) {
+        self.until(|session| {
+            let view = session.view();
+            view.groups.iter().any(|g| g.kind == kind && !g.waiting)
+        });
+        self.session.choose(kind, format);
+    }
+
     fn until(&mut self, wanted: impl Fn(&Session) -> bool) {
         let deadline = Instant::now() + self.longest;
         loop {
@@ -900,9 +907,12 @@ impl Panel {
     }
 
     fn convert(&mut self) -> Summary {
-        // The folders of what was added are asked about on a thread of their own.
+        // The folders of the files are resolved first, and the destination checked.
         self.until(|session| session.view().can_start);
-        assert_eq!(self.session.start(), Start::Checking);
+        assert!(matches!(
+            self.session.start(),
+            Start::Checking | Start::Started
+        ));
         self.until(|session| matches!(session.view().phase, Phase::Done(_)));
         match self.session.view().phase {
             Phase::Done(summary) => summary,
@@ -919,7 +929,7 @@ fn the_track_being_heard_is_taken() {
         film(&ffmpeg, &file, &TRACKS, Some(1), &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(std::slice::from_ref(&file));
-        panel.session.choose(Kind::Video, Format::Wav);
+        panel.choose(Kind::Video, Format::Wav);
         // The person changes the track after the file was added: what counts is what is heard at
         // the start. The first stream is the picture.
         panel
@@ -942,7 +952,7 @@ fn a_film_whose_second_track_is_heard_becomes_an_m4a_of_it() {
         film(&ffmpeg, &file, &TRACKS, Some(0), &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(std::slice::from_ref(&file));
-        panel.session.choose(Kind::Video, Format::M4a);
+        panel.choose(Kind::Video, Format::M4a);
         panel
             .session
             .set_open_file(Some((vec![file.clone()], Some(2))));
@@ -962,7 +972,7 @@ fn a_later_part_of_the_open_recording_takes_the_track_heard() {
         }
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(&parts[1..]);
-        panel.session.choose(Kind::Video, Format::Wav);
+        panel.choose(Kind::Video, Format::Wav);
         // The recording is open from its first part, which is not in the list.
         panel.session.set_open_file(Some((parts.to_vec(), Some(3))));
         let summary = panel.convert();
@@ -981,7 +991,7 @@ fn the_default_track_is_taken_for_other_files() {
         film(&ffmpeg, &files[2], &TRACKS, Some(1), &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(&files);
-        panel.session.choose(Kind::Video, Format::Wav);
+        panel.choose(Kind::Video, Format::Wav);
         // A stream the file does not have, as of a track that comes from another file.
         panel
             .session
@@ -1001,6 +1011,8 @@ fn a_silent_video_is_refused() {
         film(&ffmpeg, &file, &[], None, &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(std::slice::from_ref(&file));
+        // Only its sound is asked for: the picture alone would make a video.
+        panel.choose(Kind::Video, Format::Wav);
         let summary = panel.convert();
         assert_eq!(summary.failed, [(file, Failure::Refused(Refusal::NoSound))]);
         assert_eq!(files_in(dir.path()), 1);
@@ -1026,7 +1038,7 @@ fn video_and_song_with_one_name_get_two_names() {
         );
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(&files);
-        panel.session.choose(Kind::Video, Format::Mp3);
+        panel.choose(Kind::Video, Format::Mp3);
         panel.session.choose(Kind::Audio, Format::Mp3);
         // Or the song is in the format already.
         panel.session.set_quality(Kind::Audio, Quality::Medium);
@@ -1089,7 +1101,7 @@ fn a_video_keeps_its_title_chapters_and_cover() {
                 let out = tempfile::tempdir().unwrap();
                 let mut panel = Panel::new(&ffmpeg, &lib);
                 panel.session.add(std::slice::from_ref(&file));
-                panel.session.choose(Kind::Video, format);
+                panel.choose(Kind::Video, format);
                 panel
                     .session
                     .set_destination(Destination::Folder(out.path().into()));
@@ -1135,7 +1147,7 @@ fn a_track_that_begins_with_a_few_samples_is_converted() {
             let out = tempfile::tempdir().unwrap();
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.session.add(std::slice::from_ref(&file));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -1162,7 +1174,7 @@ fn the_title_of_a_track_does_not_take_the_place_of_that_of_the_video() {
             let out = tempfile::tempdir().unwrap();
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.session.add(std::slice::from_ref(&file));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -1195,7 +1207,7 @@ fn a_track_that_cannot_be_read_does_not_stop_the_others() {
             let out = tempfile::tempdir().unwrap();
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.session.add(std::slice::from_ref(&file));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -1230,7 +1242,7 @@ fn speed_of_the_sound_of_a_film() {
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.longest = Duration::from_secs(900);
             panel.session.add(std::slice::from_ref(&film));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -2341,7 +2353,7 @@ fn are_near(found: &[f64], wanted: &[f64]) -> bool {
 /// Converts the video `file` to `format` at `quality` into `out`, and the new file.
 fn sound_of(panel: &mut Panel, file: &Path, choice: Choice, out: &Path) -> PathBuf {
     panel.session.add(std::slice::from_ref(&file.to_path_buf()));
-    panel.session.choose(Kind::Video, choice.format);
+    panel.choose(Kind::Video, choice.format);
     panel.session.set_quality(Kind::Video, choice.quality);
     let dest = Destination::Folder(out.to_path_buf());
     panel.session.set_destination(dest);
@@ -2412,6 +2424,95 @@ fn a_sound_that_starts_very_late_is_found() {
             assert!((length - 11.0).abs() < 0.08, "{}", what());
             assert!((onset - 10.0).abs() < 0.06, "{}", what());
         }
+    });
+}
+
+/// Of a lossless track libmpv may not say how wide its samples are, least of all beside one that
+/// cannot be decoded: the new file has the bits of the track all the same.
+#[test]
+fn a_lossless_track_keeps_its_bits_beside_a_broken_one() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Alac) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (sound, whole) = (dir.path().join("noise.wav"), dir.path().join("whole.m4a"));
+        noise(&sound, 1);
+        let mut args = vec!["-c:a", "alac", "-map", "0", "-map", "0", "-map", "0"];
+        args.extend(["-sample_fmt:a:0", "s32p", "-sample_fmt:a:1", "s32p"]);
+        args.extend(["-sample_fmt:a:2", "s16p"]);
+        run(&ffmpeg, &sound, &args, &whole);
+        let broken = dir.path().join("broken.m4a");
+        let mut bytes = fs::read(&whole).unwrap();
+        // The second time the name is that of the settings of the codec; the bits of a sample come
+        // after the version and the length of a frame.
+        let bits = (0..bytes.len() - 4)
+            .filter(|&at| &bytes[at..at + 4] == b"alac")
+            .nth(1)
+            .unwrap()
+            + 13;
+        assert_eq!(bytes[bits], 24);
+        bytes[bits] = 77;
+        fs::write(&broken, bytes).unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        for file in [&whole, &broken] {
+            for (stream, depth) in [(1, 24), (2, 16)] {
+                let mut panel = Panel::new(&ffmpeg, &lib);
+                panel.session.add(std::slice::from_ref(file));
+                panel.choose(Kind::Audio, Format::Flac);
+                let open = Some((vec![file.clone()], Some(stream)));
+                panel.session.set_open_file(open);
+                let summary = panel.convert();
+                assert_eq!(summary.failed, [], "{file:?} {stream}");
+                let made = reader.media(&summary.made[0], &AtomicBool::new(false));
+                assert_eq!(made.unwrap().audio[0].depth, depth, "{file:?} {stream}");
+            }
+        }
+    });
+}
+
+/// libmpv says that a TS is longer the more of it it has read, which differs when several files are read
+/// together.
+#[test]
+fn the_late_sound_of_every_file_of_a_batch_is_found() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("film.ts");
+        late_film(&ffmpeg, &first, "aac", 10.0);
+        let short = dir.path().join("short.ts");
+        late_film(&ffmpeg, &short, "aac", 0.5);
+        if !says_when_streams_start(&ffmpeg, &short) {
+            return;
+        }
+        let films = dir.path().join("films");
+        fs::create_dir(&films).unwrap();
+        let files: Vec<(PathBuf, Kind)> = (0..40)
+            .map(|n| {
+                let copy = films.join(format!("{n}.ts"));
+                fs::copy(&first, &copy).unwrap();
+                (copy, Kind::Video)
+            })
+            .collect();
+        let choices = Choices {
+            video: Choice {
+                format: Format::Wav,
+                quality: Quality::High,
+            },
+            ..Choices::default()
+        };
+        let (cache, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let tools = (ffmpeg.as_path(), &lib);
+        let summary = to_the_end(tools, cache.path(), files, choices, out.path(), LONGEST);
+        assert_eq!((summary.failed.len(), summary.made.len()), (0, 40));
+        // Of 16 bits, stereo, at 48 kHz.
+        let seconds = |file: &PathBuf| fs::metadata(file).unwrap().len() as f64 / 192_000.0;
+        let short: Vec<f64> = summary
+            .made
+            .iter()
+            .map(seconds)
+            .filter(|seconds| (seconds - 11.0).abs() > 0.08)
+            .collect();
+        assert!(short.is_empty(), "{} of 40: {short:?}", short.len());
     });
 }
 
@@ -2599,6 +2700,3101 @@ fn a_late_flac_of_32_bits_is_copied() {
         assert!(line.contains("s32") && !line.contains(" bit)"), "{line}");
         let scratch = dir.path().join("scratch.wav");
         assert!(samples(&ffmpeg, &made, &scratch) == samples(&ffmpeg, &wav, &scratch));
+    });
+}
+
+/// A picture with soft colours and a little noise, as a photo has.
+fn photo(width: u32, height: u32, alpha: bool) -> image::RgbaImage {
+    let mut seed = 1u32;
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let noise = (seed >> 28) as u8;
+        let see_through = alpha && (x + y) % 7 == 0;
+        image::Rgba([
+            (x * 200 / width) as u8 + noise,
+            (y * 200 / height) as u8 + noise,
+            ((x + y) / 16 % 200) as u8 + noise,
+            if see_through { 0 } else { 255 },
+        ])
+    })
+}
+
+/// Converts `files` into the folder `dest`, and how the batch ends.
+fn to_the_end(
+    (ffmpeg, lib): (&Path, &Arc<MpvLib>),
+    cache: &Path,
+    files: Vec<(PathBuf, Kind)>,
+    choices: Choices,
+    dest: &Path,
+    longest: Duration,
+) -> Summary {
+    let events = EventQueue::new();
+    let (wake, woken) = channel();
+    events.set_waker(move || {
+        let _ = wake.send(());
+    });
+    let tools = Arc::new(Tools {
+        ffmpeg: Some(ffmpeg.to_path_buf()),
+        mpv: Some(Arc::clone(lib)),
+        cache_dir: cache.to_path_buf(),
+    });
+    let dest = Destination::Folder(dest.to_path_buf());
+    let _batch = Batch::start(files, choices, dest, tools, Arc::clone(&events));
+    let deadline = Instant::now() + longest;
+    loop {
+        for event in events.take() {
+            if let Event::Finished(summary) = event {
+                return summary;
+            }
+        }
+        assert!(Instant::now() < deadline, "the batch does not end");
+        let _ = woken.recv_timeout(Duration::from_millis(5));
+    }
+}
+
+/// Converts `files`, videos all, to `format` in the folder `dest`.
+fn videos(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    files: &[PathBuf],
+    format: Format,
+    quality: Quality,
+    dest: &Path,
+) -> Summary {
+    let cache = tempfile::tempdir().unwrap();
+    let choices = Choices {
+        video: Choice { format, quality },
+        ..Choices::default()
+    };
+    let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
+    let tools = (ffmpeg, lib);
+    to_the_end(tools, cache.path(), files, choices, dest, LONGEST)
+}
+
+/// Converts the pictures `files` as `choice` says, and how the batch ends.
+fn convert_pictures(
+    choice: Choice,
+    tools: &(PathBuf, Arc<MpvLib>),
+    cache: &Path,
+    files: &[PathBuf],
+    dest: &Path,
+) -> Summary {
+    let choices = Choices {
+        picture: choice,
+        ..Choices::default()
+    };
+    fs::create_dir_all(dest).unwrap();
+    let files = files.iter().map(|f| (f.clone(), Kind::Picture)).collect();
+    let longest = Duration::from_secs(900);
+    to_the_end((&tools.0, &tools.1), cache, files, choices, dest, longest)
+}
+
+/// The one file `summary` made; `None`, with a line, when this computer cannot encode for `format`.
+#[track_caller]
+fn only_made(summary: &Summary, format: Format) -> Option<PathBuf> {
+    if let [(_, Failure::Refused(Refusal::NeedsHardware | Refusal::Hdr))] = summary.failed[..] {
+        eprintln!("SKIPPED: nothing here encodes for {format:?}");
+        return None;
+    }
+    assert_eq!(summary.failed, [], "{format:?}");
+    assert_eq!(summary.made.len(), 1, "{format:?}");
+    Some(summary.made[0].clone())
+}
+
+/// What `ffmpeg` says of the file `path`.
+fn header(ffmpeg: &Path, path: &Path) -> String {
+    let said = Command::new(ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&said.stderr).into_owned()
+}
+
+/// Twelve seconds of 1280x720 with a tone, at 30 pictures a second, in `dir`.
+fn long_film(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let (wav, path) = (dir.join("film.wav"), dir.join("a-film.mp4"));
+    noise(&wav, 12);
+    let args = [
+        "-filter_complex",
+        "testsrc2=s=1280x720:r=30:d=12,format=yuv420p[v]",
+        "-map",
+        "[v]",
+        "-map",
+        "0:a",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "11",
+        "-crf",
+        "40",
+        "-c:a",
+        "aac",
+    ];
+    run(ffmpeg, &wav, &args, &path);
+    path
+}
+
+/// The same with its sound twice, in Italian and in English, and subtitles with a style.
+fn film_of_many_tracks(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let ass = dir.join("styled.ass");
+    let head = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+                Format: Name, Fontname, Fontsize, Bold\nStyle: Default,Arial,40,1\n\n[Events]\n\
+                Format: Layer, Start, End, Style, Text\n\
+                Dialogue: 0,0:00:00.50,0:00:03.00,Default,Uno\n\
+                Dialogue: 0,0:00:04.00,0:00:06.00,Default,Due\n";
+    fs::write(&ass, head).unwrap();
+    let path = dir.join("many.mkv");
+    let status = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(long_film(ffmpeg, dir))
+        .arg("-i")
+        .arg(&ass)
+        .args(["-map", "0:v", "-map", "0:a", "-map", "0:a", "-map", "1"])
+        .args(["-c", "copy", "-metadata:s:a:0", "language=ita"])
+        .args(["-metadata:s:a:1", "language=eng"])
+        .args(["-metadata:s:s:0", "language=ita"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path
+}
+
+/// The film as a phone held upright writes it: turned by its header.
+fn upright_film(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let path = dir.join("an-upright-film.mp4");
+    let status = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+        .arg(long_film(ffmpeg, dir))
+        .args(["-t", "2", "-c", "copy"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path
+}
+
+const VIDEOS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM];
+
+/// The sample of several tracks, with a second kind of subtitles, a forced one, a font, a cover and
+/// chapters.
+fn dressed_video(ffmpeg: &Path, sample: &Path, dir: &Path) -> PathBuf {
+    let chapters = dir.join("chapters.txt");
+    fs::write(&chapters, chapter_list(&[0, 5000])).unwrap();
+    let srt = dir.join("forced.srt");
+    fs::write(&srt, "1\n00:00:01,000 --> 00:00:03,000\nForced\n\n").unwrap();
+    let cover = jpeg(ffmpeg, dir);
+    let font = dir.join("font.ttf");
+    fs::write(&font, b"not really a font").unwrap();
+    // Not named `.mkv`, so that High converts it into one.
+    let path = dir.join("dressed.mk3d");
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(sample)
+        .arg("-i")
+        .arg(&srt)
+        .args(["-f", "ffmetadata", "-i"])
+        .arg(&chapters)
+        .args(["-map", "0", "-map", "1", "-map_chapters", "2", "-c", "copy"])
+        .args(["-metadata:s:s:1", "language=eng"])
+        .args(["-disposition:s:1", "forced"])
+        .args(["-metadata:s:a:1", "title=Original"])
+        .arg("-attach")
+        .arg(&cover)
+        .args(["-attach"])
+        .arg(&font)
+        .args(["-metadata:s:t:0", "mimetype=image/jpeg"])
+        .args([
+            "-metadata:s:t:1",
+            "mimetype=application/x-truetype-font",
+            "-f",
+            "matroska",
+        ])
+        .arg(&path);
+    assert!(command.status().unwrap().success());
+    path
+}
+
+#[test]
+fn a_video_with_many_tracks_keeps_them_in_every_format() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = film_of_many_tracks(&ffmpeg, dir.path());
+        let source = dressed_video(&ffmpeg, &sample, dir.path());
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let before = reader.media(&source, &cancel).unwrap();
+        assert_eq!((before.audio.len(), before.media.subtitles.len()), (2, 2));
+        assert_eq!(before.video_facts.attachments, 1);
+        let languages = |facts: &MediaFacts| -> Vec<Option<String>> {
+            facts.audio.iter().map(|a| a.language.clone()).collect()
+        };
+        for format in VIDEOS {
+            let out = dir.path().join(format.id());
+            fs::create_dir(&out).unwrap();
+            let summary = videos(
+                &ffmpeg,
+                &lib,
+                std::slice::from_ref(&source),
+                format,
+                Quality::High,
+                &out,
+            );
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let after = reader.media(&made, &cancel).unwrap();
+            assert_eq!(languages(&after), languages(&before), "{format:?}");
+            assert_eq!(after.media.subtitles.len(), 2, "{format:?}");
+            let starts: Vec<f64> = after.chapters.iter().map(|c| c.start).collect();
+            assert_eq!(starts.len(), 2, "{format:?}");
+            assert!((starts[1] - 5.0).abs() < 0.2, "{format:?}: {starts:?}");
+            let said = header(&ffmpeg, &made);
+            assert_eq!(said.matches("(forced)").count() > 0, format != Format::Mov);
+            // Every one of the four holds it, MP4 and MOV under the name of the track.
+            assert!(said.contains(": Original"), "{format:?}: {said}");
+            let kept = matches!(format, Format::Mkv | Format::Mp4);
+            assert_eq!(after.cover.is_some(), kept, "{format:?}: {said}");
+            let fonts = usize::from(format == Format::Mkv);
+            assert_eq!(after.video_facts.attachments, fonts, "{format:?}: {said}");
+            if format == Format::Mkv {
+                assert!(said.contains("filename        : cover.jpg"), "{said}");
+                assert_eq!(lost(&summary), []);
+            } else {
+                assert!(lost(&summary).contains(&Loss::SubtitleStyle));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_video_filmed_upright_is_upright() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = upright_film(&ffmpeg, dir.path());
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        for (format, quality, rotation, size) in [
+            // Copied, the mark of the turn stays in the header.
+            (Format::Mkv, Quality::High, 270, (1280, 720)),
+            (Format::Mp4, Quality::Small, 0, (720, 1280)),
+        ] {
+            let out = dir.path().join(quality.id());
+            fs::create_dir(&out).unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, quality, &out);
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let after = reader.media(&made, &cancel).unwrap();
+            let picture = after.media.video.unwrap();
+            assert_eq!(after.video_facts.rotation, rotation, "{quality:?}");
+            assert_eq!((picture.width, picture.height), size, "{quality:?}");
+        }
+    });
+}
+
+#[test]
+fn hdr_stays_hdr_and_interlaced_and_odd_pictures_are_put_right() {
+    with_tools(move |ffmpeg, lib| {
+        let interlaced = fixture("interlaced.ts");
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let short = dir.path().join("hdr.mkv");
+        let graph = "testsrc2=s=1280x720:r=24:d=1,format=yuv420p10le,setparams=range=tv\
+                     :colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084[v]";
+        let light = "mastering-display=G(0.265,0.69)B(0.15,0.06)R(0.68,0.32)WP(0.3127,0.329)\
+                     L(1000,0.005):content-light=1000,400";
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-filter_complex", graph])
+            .args(["-map", "[v]", "-c:v", "libsvtav1", "-preset", "11"])
+            .args(["-svtav1-params", light])
+            .arg(&short)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let odd = dir.path().join("odd.mkv");
+        let args = [
+            "-t",
+            "1",
+            "-an",
+            "-filter:v",
+            "scale=641:359:out_range=full,format=yuvj444p",
+            "-c:v",
+            "mjpeg",
+        ];
+        run(&ffmpeg, &interlaced, &args, &odd);
+        for (source, size, range) in [
+            (&short, (1280, 720), Hdr::Hdr10),
+            (&interlaced, (256, 144), Hdr::Sdr),
+            (&odd, (640, 358), Hdr::Sdr),
+        ] {
+            let name = source.file_stem().unwrap().to_string_lossy().into_owned();
+            let out = dir.path().join(format!("out-{name}"));
+            fs::create_dir(&out).unwrap();
+            let files = std::slice::from_ref(source);
+            let summary = videos(&ffmpeg, &lib, files, Format::Mp4, Quality::Medium, &out);
+            let Some(made) = only_made(&summary, Format::Mp4) else {
+                continue;
+            };
+            let after = reader.media(&made, &cancel).unwrap();
+            assert!(!after.video_facts.interlaced, "{name}");
+            let picture = after.media.video.unwrap();
+            assert_eq!((picture.width, picture.height), size, "{name}");
+            assert_eq!(picture.hdr, range, "{name}");
+            if range == Hdr::Hdr10 {
+                let said = header(&ffmpeg, &made);
+                for part in ["smpte2084", "Mastering display", "Content light"] {
+                    assert!(said.contains(part), "no {part}: {said}");
+                }
+            }
+        }
+    });
+}
+
+/// When the last packet of the stream `kind` (`v` or `a`) of `path` ends.
+fn ends_at(ffmpeg: &Path, path: &Path, kind: &str) -> f64 {
+    let map = format!("0:{kind}:0");
+    let said = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-progress", "pipe:1", "-nostats"])
+        .arg("-i")
+        .arg(path)
+        .args(["-map", &map, "-c", "copy", "-f", "matroska", "-y"])
+        .arg(if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    let last = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("out_time_us="))
+        .next_back()
+        .unwrap();
+    last.parse::<f64>().unwrap() / 1e6
+}
+
+#[test]
+fn a_variable_frame_rate_keeps_picture_and_sound_together() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        // Two seconds of pictures that come alternately close together and far apart.
+        let source = dir.path().join("phone.mkv");
+        let args = [
+            "-t",
+            "4",
+            "-filter:v",
+            "scale=640:360,setpts='if(lt(N,60),N*2,120+(N-60)/2)/60/TB',format=nv12",
+            "-fps_mode:v",
+            "passthrough",
+            "-enc_time_base:v",
+            "1/600",
+            "-c:v",
+            "mjpeg",
+            "-c:a",
+            "copy",
+        ];
+        let flat = dir.path().join("flat.mkv");
+        run(&ffmpeg, &sample, &args, &flat);
+        // Filmed upright, as a phone says it.
+        let mut command = Command::new(&ffmpeg);
+        command
+            .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+            .arg(&flat)
+            .args(["-c", "copy"])
+            .arg(&source);
+        assert!(command.status().unwrap().success());
+        let before = picture_times(&ffmpeg, &source);
+        let pictures = before.len();
+        // Those of the four seconds asked for, however close together they come.
+        assert_eq!(pictures, 300);
+        let picture = ends_at(&ffmpeg, &source, "v");
+        let sound = ends_at(&ffmpeg, &source, "a");
+        let summary = videos(
+            &ffmpeg,
+            &lib,
+            std::slice::from_ref(&source),
+            Format::Mp4,
+            Quality::Medium,
+            dir.path(),
+        );
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        let after = (ends_at(&ffmpeg, &made, "v"), ends_at(&ffmpeg, &made, "a"));
+        assert!((after.0 - picture).abs() < 0.05, "{after:?}, {picture}");
+        assert!((after.1 - sound).abs() < 0.05, "{after:?}, {sound}");
+        // None dropped and none shown twice.
+        let shown = picture_times(&ffmpeg, &made);
+        assert_eq!(shown.len(), pictures, "{before:?}\n{shown:?}");
+        let mut reader = Reader::new(&lib).unwrap();
+        let facts = reader.media(&made, &AtomicBool::new(false)).unwrap();
+        let picture = facts.media.video.unwrap();
+        assert_eq!((picture.width, picture.height), (360, 640));
+        assert_eq!(facts.video_facts.rotation, 0);
+    });
+}
+
+#[test]
+fn a_copied_sphere_is_still_a_sphere() {
+    with_tools(move |ffmpeg, lib| {
+        let source = fixture("sphere.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        for format in [Format::Mkv, Format::Mp4] {
+            let out = dir.path().join(format.id());
+            fs::create_dir(&out).unwrap();
+            // The sample is an MP4 already, which High would skip.
+            let copy = dir.path().join("sphere.mkv");
+            let args = ["-c", "copy"];
+            run(&ffmpeg, &source, &args, &copy);
+            let files = std::slice::from_ref(if format == Format::Mp4 {
+                &copy
+            } else {
+                &source
+            });
+            let summary = videos(&ffmpeg, &lib, files, format, Quality::High, &out);
+            let made = only_made(&summary, format).unwrap();
+            assert!(projection::detect(&made).is_some(), "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_late_sound_stays_late_in_a_ts_that_starts_at_ten_hours() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("sound.wav");
+        noise(&sound, 4);
+        let source = dir.path().join("late.ts");
+        let mut command = Command::new(&ffmpeg);
+        command
+            .args(["-nostdin", "-v", "error", "-stream_loop", "3"])
+            .arg("-i")
+            .arg(fixture("gopro.mov"))
+            .args(["-itsoffset", "1.5", "-t", "1", "-i"])
+            .arg(&sound)
+            .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac"])
+            .args(["-output_ts_offset", "36000"])
+            .arg(&source);
+        assert!(command.status().unwrap().success());
+        for (quality, format) in [(Quality::High, Format::Mp4), (Quality::Small, Format::Mkv)] {
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, quality, dir.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let ends = (ends_at(&ffmpeg, &made, "v"), ends_at(&ffmpeg, &made, "a"));
+            // The sound is heard from 1.5 s to 2.5 s; moved to the start it would end at 1.
+            assert!((ends.0 - 4.0).abs() < 0.2, "{format:?}: {ends:?}");
+            assert!((ends.1 - 2.5).abs() < 0.2, "{format:?}: {ends:?}");
+        }
+    });
+}
+
+/// A subtitle of pictures: one blue dot shown for a second.
+fn picture_subtitle(path: &Path) {
+    let mut sup = Vec::new();
+    let mut segment = |at: u32, kind: u8, data: &[u8]| {
+        sup.extend(b"PG");
+        sup.extend((at * 90_000).to_be_bytes());
+        sup.extend(0u32.to_be_bytes());
+        sup.push(kind);
+        sup.extend((data.len() as u16).to_be_bytes());
+        sup.extend(data);
+    };
+    // The composition of a new epoch, its window, palette and object.
+    let shown = [
+        0, 64, 0, 48, 0x10, 0, 0, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 8, 0, 8,
+    ];
+    let window = [1, 0, 0, 8, 0, 8, 0, 1, 0, 1];
+    segment(1, 0x16, &shown);
+    segment(1, 0x17, &window);
+    segment(1, 0x14, &[0, 0, 1, 41, 240, 110, 255]);
+    segment(1, 0x15, &[0, 0, 0, 0xC0, 0, 0, 7, 0, 1, 0, 1, 1, 0, 0]);
+    segment(1, 0x80, &[]);
+    segment(2, 0x16, &[0, 64, 0, 48, 0x10, 0, 1, 0, 0, 0, 0]);
+    segment(2, 0x17, &window);
+    segment(2, 0x80, &[]);
+    fs::write(path, sup).unwrap();
+}
+
+#[test]
+fn six_sound_tracks_and_ten_subtitles_go_into_mp4() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.mkv");
+        film(&ffmpeg, &plain, &[0, 1, 2, 3, 4, 5], None, &[]);
+        let srt = dir.path().join("a.srt");
+        fs::write(&srt, "1\n00:00:00,000 --> 00:00:01,000\nWords\n\n").unwrap();
+        let sup = dir.path().join("a.sup");
+        picture_subtitle(&sup);
+        let font = dir.path().join("font.ttf");
+        fs::write(&font, b"not really a font").unwrap();
+        let source = dir.path().join("many.mkv");
+        let mut command = Command::new(&ffmpeg);
+        command
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&plain)
+            .arg("-i")
+            .arg(&srt)
+            .arg("-i")
+            .arg(&sup)
+            .args(["-map", "0"]);
+        for i in 0..10 {
+            command.args(["-map", if i < 7 { "1" } else { "2" }]);
+        }
+        command
+            .args(["-c", "copy", "-attach"])
+            .arg(&font)
+            .args(["-metadata:s:t:0", "mimetype=application/x-truetype-font"])
+            .arg(&source);
+        assert!(command.status().unwrap().success());
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let before = reader.media(&source, &cancel).unwrap();
+        assert_eq!((before.audio.len(), before.media.subtitles.len()), (6, 10));
+        let files = std::slice::from_ref(&source);
+        let summary = videos(&ffmpeg, &lib, files, Format::Mp4, Quality::High, dir.path());
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        let after = reader.media(&made, &cancel).unwrap();
+        assert_eq!((after.audio.len(), after.media.subtitles.len()), (6, 7));
+        let lost = lost(&summary);
+        for loss in [Loss::PictureSubtitles, Loss::SubtitleStyle] {
+            assert!(lost.contains(&loss), "{loss:?}: {lost:?}");
+        }
+    });
+}
+
+/// The range, matrix, primaries and transfer `ffmpeg` reads of the picture of `path`. BT.470 BG and
+/// SMPTE 170M are one matrix, named by the second.
+#[track_caller]
+fn colours(ffmpeg: &Path, path: &Path) -> [String; 4] {
+    let said = header(ffmpeg, path);
+    let video = said
+        .lines()
+        .find(|line| line.contains("Video:"))
+        .unwrap_or_else(|| panic!("{path:?}\n{said}"));
+    let inside = &video[video.find("yuv").unwrap_or_else(|| panic!("{video}"))..];
+    let inside = inside
+        .split_once('(')
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .unwrap_or_else(|| panic!("{video}"))
+        .0;
+    let mut parts = inside.split(", ");
+    let range = parts.next().unwrap().to_string();
+    let named = parts.next().filter(|part| *part != "progressive");
+    let mut three: Vec<&str> = named.unwrap_or("unknown").split('/').collect();
+    if three.len() == 1 {
+        three = vec![three[0]; 3];
+    }
+    let matrix = if three[0] == "bt470bg" {
+        "smpte170m"
+    } else {
+        three[0]
+    };
+    [range, matrix.into(), three[1].into(), three[2].into()]
+}
+
+/// The red, green and blue of the middle of the first picture of `path`, as its tags say to show it.
+fn middle(ffmpeg: &Path, path: &Path, scratch: &Path) -> [u8; 3] {
+    let args = [
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "image2pipe",
+    ];
+    run(ffmpeg, path, &args, scratch);
+    let file = std::io::BufReader::new(fs::File::open(scratch).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels).unwrap();
+    let at = frame.line_size * (frame.height as usize / 2) + frame.width as usize / 2 * 3;
+    [pixels[at], pixels[at + 1], pixels[at + 2]]
+}
+
+/// A video of one flat colour in `dir`, its picture tagged with `tags`: range, matrix, primaries and
+/// transfer.
+fn flat(
+    ffmpeg: &Path,
+    dir: &Path,
+    name: &str,
+    size: (usize, usize),
+    tags: Option<[&str; 4]>,
+) -> PathBuf {
+    let raw = dir.join("flat.raw");
+    let (width, height) = size;
+    let chroma = width / 2 * height / 2;
+    let rgb = name == "rgb";
+    let mut picture = vec![120u8; width * height];
+    picture.extend(std::iter::repeat_n(80u8, chroma));
+    picture.extend(std::iter::repeat_n(190u8, chroma));
+    if rgb {
+        picture = [220, 90, 23].repeat(width * height);
+    }
+    let (pixels, codec) = if rgb {
+        ("rgb24", "png")
+    } else {
+        ("yuv420p", "libsvtav1")
+    };
+    fs::write(&raw, picture.repeat(30)).unwrap();
+    let path = dir.join(format!("{name}.mkv"));
+    let filter = match tags {
+        Some([range, matrix, primaries, trc]) => format!(
+            "setparams=range={range}:colorspace={matrix}:color_primaries={primaries}:color_trc={trc}"
+        ),
+        None => "null".into(),
+    };
+    let status = Command::new(ffmpeg)
+        .args([
+            "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", pixels,
+        ])
+        .args(["-s", &format!("{width}x{height}"), "-r", "25", "-i"])
+        .arg(&raw)
+        .args(["-vf", &filter, "-c:v", codec, "-crf", "10"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name}");
+    path
+}
+
+/// A source by name, size and the colours it says, and the colours its new file is to say.
+type Case = (
+    &'static str,
+    (usize, usize),
+    Option<[&'static str; 4]>,
+    [&'static str; 4],
+);
+
+/// An encoded picture says its colours as its source did, or as a player takes them from the size of
+/// a source that says nothing: BT.601 for a small one, else BT.709.
+#[test]
+fn an_encoded_picture_keeps_its_colours() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let ntsc = ["tv", "smpte170m", "smpte170m", "smpte170m"];
+        let pal_full = ["pc", "bt470bg", "bt470bg", "smpte170m"];
+        let hd = ["tv", "bt709", "bt709", "bt709"];
+        let hd_full = ["pc", "bt709", "bt709", "bt709"];
+        let cases: [Case; 12] = [
+            // The gammas of DVD and broadcast.
+            (
+                "gamma28",
+                (720, 576),
+                Some(["tv", "bt470bg", "bt470bg", "bt470bg"]),
+                ["tv", "bt470bg", "bt470bg", "bt470bg"],
+            ),
+            (
+                "gamma22",
+                (720, 480),
+                Some(["tv", "smpte170m", "bt470m", "bt470m"]),
+                ["tv", "smpte170m", "bt470m", "bt470m"],
+            ),
+            // Red, green and blue: the matrix of its size.
+            (
+                "rgb",
+                (1280, 720),
+                Some(["pc", "gbr", "bt709", "bt709"]),
+                hd,
+            ),
+            ("ntsc", (720, 480), Some(ntsc), ntsc),
+            ("pal", (720, 576), Some(pal_full), pal_full),
+            ("hd", (1280, 720), Some(hd), hd),
+            ("hdfull", (1280, 720), Some(hd_full), hd_full),
+            // Its own tags, whatever its size says.
+            ("old", (1280, 720), Some(ntsc), ntsc),
+            ("small", (720, 480), None, ntsc),
+            ("large", (1280, 720), None, hd),
+            // Too wide for H.264, so HEVC.
+            ("wide", (4352, 576), Some(pal_full), pal_full),
+            // Names VideoToolbox does not have.
+            (
+                "widegamma",
+                (4352, 576),
+                Some(["tv", "smpte170m", "bt470m", "bt470m"]),
+                ["tv", "smpte170m", "bt470m", "bt470m"],
+            ),
+        ];
+        let files: Vec<PathBuf> = cases
+            .iter()
+            .map(|(name, size, tags, _)| flat(&ffmpeg, dir.path(), name, *size, *tags))
+            .collect();
+        let shown: Vec<[u8; 3]> = files
+            .iter()
+            .zip(&cases)
+            .map(|(file, (_, _, tags, expected))| {
+                if tags.is_some() {
+                    return middle(&ffmpeg, file, &dir.path().join("in.png"));
+                }
+                // As the player takes it.
+                let [range, matrix, ..] = expected;
+                let tagged = dir.path().join("tagged.mkv");
+                let filter = format!("setparams=range={range}:colorspace={matrix}");
+                run(
+                    &ffmpeg,
+                    file,
+                    &["-vf", &filter, "-c:v", "libsvtav1", "-crf", "10"],
+                    &tagged,
+                );
+                middle(&ffmpeg, &tagged, &dir.path().join("in.png"))
+            })
+            .collect();
+
+        for format in [Format::Mp4, Format::WebM] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Small, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes for {format:?}");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            let mut wrong = Vec::new();
+            for ((name, _, _, [range, matrix, primaries, trc]), before) in cases.iter().zip(&shown)
+            {
+                let extension = if format == Format::Mp4 { "mp4" } else { "webm" };
+                let made = out.path().join(format!("{name}.{extension}"));
+                let matrix = if *matrix == "bt470bg" {
+                    "smpte170m"
+                } else {
+                    matrix
+                };
+                let expected = [*range, matrix, *primaries, *trc].map(str::to_string);
+                // What the stream itself says, without what the container says beside it.
+                let stream = if format == Format::Mp4 {
+                    let bare = if header(&ffmpeg, &made).contains("Video: av1") {
+                        // Made where no card encodes. TS does not hold it: MP4, told no colours.
+                        let bare = dir.path().join("bare.mp4");
+                        let mut args = vec!["-c", "copy", "-color_range", "unknown"];
+                        for said in ["-colorspace", "-color_primaries", "-color_trc"] {
+                            args.extend([said, "unknown"]);
+                        }
+                        run(&ffmpeg, &made, &args, &bare);
+                        let bytes = fs::read(&bare).unwrap();
+                        assert!(!bytes.windows(4).any(|name| name == b"colr"), "{name}");
+                        bare
+                    } else {
+                        let bare = dir.path().join("bare.ts");
+                        run(&ffmpeg, &made, &["-c", "copy", "-f", "mpegts"], &bare);
+                        bare
+                    };
+                    colours(&ffmpeg, &bare)
+                } else {
+                    expected.clone()
+                };
+                let whole = colours(&ffmpeg, &made);
+                let after = middle(&ffmpeg, &made, &dir.path().join("out.png"));
+                let close = before.iter().zip(after).all(|(a, b)| a.abs_diff(b) <= 6);
+                if stream != expected || whole != expected || !close {
+                    wrong.push(format!(
+                        "{name}: {whole:?}, stream {stream:?}, shown {after:?} for {before:?}"
+                    ));
+                }
+            }
+            assert!(wrong.is_empty(), "{format:?}\n{}", wrong.join("\n"));
+        }
+    });
+}
+
+/// A small file of `tests/fixtures/convert`, which is in the repository: the bundled `ffmpeg`
+/// writes no AVI and no track of telemetry.
+fn fixture(name: &str) -> PathBuf {
+    common::paths::repo_root()
+        .join("core/tests/fixtures/convert")
+        .join(name)
+}
+
+/// The times of the pictures of `path`, in the order they are shown.
+fn picture_times(ffmpeg: &Path, path: &Path) -> Vec<f64> {
+    let said = Command::new(ffmpeg)
+        .args(["-nostdin", "-hide_banner", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:v:0",
+            "-vf",
+            "showinfo",
+            "-fps_mode",
+            "passthrough",
+            // Not the frame rate: pictures closer together than that would stop the encoder. MJPEG stops
+            // at two of one time too.
+            "-enc_time_base:v",
+            "demux",
+        ])
+        .args([
+            "-c:v",
+            "png",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(said.status.success(), "not all of {path:?} was read");
+    String::from_utf8_lossy(&said.stderr)
+        .lines()
+        .filter_map(|line| line.split_once("pts_time:"))
+        .map(|(_, rest)| rest.split_whitespace().next().unwrap().parse().unwrap())
+        .collect()
+}
+
+/// H.264 and HEVC in AVI say no order of their pictures, so a copy would scramble them.
+#[test]
+fn the_pictures_of_an_avi_are_shown_in_order() {
+    with_tools(|ffmpeg, lib| {
+        let files = ["h264", "hevc", "mpeg4"].map(|name| fixture(&format!("{name}-bframes.avi")));
+
+        for format in [Format::Mkv, Format::Mp4] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::High, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            let mut wrong = Vec::new();
+            for made in &summary.made {
+                let times = picture_times(&ffmpeg, made);
+                let steps = times
+                    .windows(2)
+                    .all(|pair| (pair[1] - pair[0] - 0.04).abs() < 0.002);
+                if times.len() != 25 || !steps {
+                    let first = &times[..times.len().min(12)];
+                    wrong.push(format!("{made:?}: {} pictures, {first:?}", times.len()));
+                }
+            }
+            assert_eq!(summary.made.len(), 3, "{format:?}");
+            assert!(wrong.is_empty(), "{format:?}\n{}", wrong.join("\n"));
+        }
+    });
+}
+
+/// The data tracks of `path`, by the kinds `ffmpeg` says, sorted.
+fn data_tracks(ffmpeg: &Path, path: &Path) -> Vec<String> {
+    let mut kinds: Vec<String> = header(ffmpeg, path)
+        .lines()
+        .filter_map(|line| line.split_once("Data:"))
+        .map(|(_, data)| {
+            let known = ["gpmd", "tmcd", "fdsc"];
+            let found = known.iter().find(|kind| data.contains(&format!("({kind}")));
+            found.map_or_else(|| data.trim().to_string(), |kind| (*kind).to_string())
+        })
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+/// The telemetry and the timecode of a camera go into MP4 and MOV; what no format takes is told.
+#[test]
+fn the_data_tracks_are_kept_or_told() {
+    with_tools(|ffmpeg, lib| {
+        let gopro = fixture("gopro.mov");
+        // With a second kind of data, which no new file takes.
+        let other = fixture("gopro-other.mov");
+        assert_eq!(data_tracks(&ffmpeg, &other), ["fdsc", "gpmd", "tmcd"]);
+
+        for format in [Format::Mp4, Format::Mov, Format::Mkv] {
+            let out = tempfile::tempdir().unwrap();
+            let files = [gopro.clone(), other.clone()];
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Small, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes for {format:?}");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), 2, "{format:?}");
+            let told: Vec<&Path> = summary
+                .lost
+                .iter()
+                .filter(|(_, loss)| *loss == Loss::Data)
+                .map(|(path, _)| path.as_path())
+                .collect();
+            if format == Format::Mkv {
+                assert_eq!(told.len(), 2, "{told:?}");
+                continue;
+            }
+            assert_eq!(told, [other.as_path()], "{format:?}");
+            for made in &summary.made {
+                assert_eq!(
+                    data_tracks(&ffmpeg, made),
+                    ["gpmd", "tmcd"],
+                    "{format:?} {made:?}"
+                );
+            }
+        }
+    });
+}
+
+/// The picture number `n` of `path`, in red, green and blue: its width, height and pixels.
+fn picture(ffmpeg: &Path, path: &Path, n: usize, scratch: &Path) -> (usize, usize, Vec<u8>) {
+    picture_through("null", ffmpeg, path, n, scratch)
+}
+
+/// [`picture`], after `filter`.
+fn picture_through(
+    filter: &str,
+    ffmpeg: &Path,
+    path: &Path,
+    n: usize,
+    scratch: &Path,
+) -> (usize, usize, Vec<u8>) {
+    let select = format!("select=eq(n\\,{n}),{filter}");
+    let args = [
+        "-vf",
+        &select,
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "image2pipe",
+    ];
+    run(ffmpeg, path, &args, scratch);
+    let file = std::io::BufReader::new(fs::File::open(scratch).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels).unwrap();
+    (frame.width as usize, frame.height as usize, pixels)
+}
+
+/// `picture` turned counter-clockwise by `degrees`, a multiple of 90.
+fn turned(picture: (usize, usize, Vec<u8>), degrees: u32) -> (usize, usize, Vec<u8>) {
+    (0..degrees / 90).fold(picture, |(width, height, pixels), _| {
+        let mut out = Vec::with_capacity(pixels.len());
+        // The last column becomes the first row.
+        for x in (0..width).rev() {
+            for y in 0..height {
+                let at = (y * width + x) * 3;
+                out.extend_from_slice(&pixels[at..at + 3]);
+            }
+        }
+        (height, width, out)
+    })
+}
+
+/// A picture that is interlaced and turned is made whole before it is turned: its fields are lines
+/// only as the file holds it.
+#[test]
+fn an_interlaced_and_turned_picture_is_made_whole_then_turned() {
+    with_tools(|ffmpeg, lib| {
+        let interlaced = fixture("interlaced.ts");
+        let dir = tempfile::tempdir().unwrap();
+        let file = |degrees: u32| {
+            let path = dir.path().join(format!("turn{degrees}.mp4"));
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-display_rotation"])
+                .arg(degrees.to_string())
+                .arg("-i")
+                .arg(&interlaced)
+                .args(["-map", "0:v:0", "-c", "copy", "-t", "2"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{degrees}");
+            path
+        };
+        let turns = [0, 90, 180, 270];
+        let files: Vec<PathBuf> = turns.iter().map(|&degrees| file(degrees)).collect();
+        // WebM takes SVT-AV1, MKV the hardware where there is some.
+        for (format, extension) in [(Format::Mkv, "mkv"), (Format::WebM, "webm")] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Medium, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            let scratch = dir.path().join("frame.png");
+            let made = |degrees: u32| {
+                let path = out.path().join(format!("turn{degrees}.{extension}"));
+                // Of 10 bits, as one made without a card is, `ffmpeg` would mix the colour of two lines
+                // where it does not of two columns, which does not turn with the picture. Of 8 bits it
+                // mixes neither.
+                picture_through("format=yuv420p", &ffmpeg, &path, 20, &scratch)
+            };
+            let upright = made(0);
+            for degrees in [90, 180, 270] {
+                let expected = turned(upright.clone(), degrees);
+                let found = made(degrees);
+                assert_eq!((found.0, found.1), (expected.0, expected.1), "{degrees}");
+                let far = found
+                    .2
+                    .iter()
+                    .zip(&expected.2)
+                    .filter(|(a, b)| a.abs_diff(**b) > 48)
+                    .count();
+                // The two were encoded apart, which changes single values here and there.
+                assert!(
+                    far * 1000 < found.2.len(),
+                    "{degrees}: {far} of {} values differ",
+                    found.2.len()
+                );
+            }
+        }
+    });
+}
+
+/// Every picture attached to a Matroska file goes into a new one; MP4 holds one and says so.
+#[test]
+fn a_second_attached_picture_is_kept_or_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let film = long_film(&ffmpeg, dir.path());
+        let cover = jpeg(&ffmpeg, dir.path());
+        let back = dir.path().join("back.png");
+        png_of(&back, 32, 24);
+        // Not named `.mkv`, so that High converts it into one.
+        let source = dir.path().join("two.mk3d");
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&film)
+            .args(["-map", "0", "-c", "copy", "-t", "1", "-attach"])
+            .arg(&cover)
+            .arg("-attach")
+            .arg(&back)
+            .args(["-metadata:s:t:0", "mimetype=image/jpeg"])
+            .args(["-metadata:s:t:1", "mimetype=image/png", "-f", "matroska"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pictures = |path: &Path| {
+            let said = header(&ffmpeg, path);
+            let attached = said.lines().filter(|line| line.contains("(attached pic)"));
+            attached
+                .map(|line| if line.contains("png") { "png" } else { "jpeg" })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pictures(&source), ["jpeg", "png"]);
+
+        for (format, kept, told) in [
+            (Format::Mkv, &["jpeg", "png"][..], false),
+            (Format::Mp4, &["jpeg"][..], true),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let files = [source.clone()];
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::High, out.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            assert_eq!(pictures(&made), kept, "{format:?}");
+            let lost = summary.lost.contains(&(source.clone(), Loss::Cover));
+            assert_eq!(lost, told, "{format:?}");
+        }
+    });
+}
+
+/// MOV has no place for the mark of a forced subtitle and says so; MP4 keeps it.
+#[test]
+fn a_forced_subtitle_is_kept_or_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let film = film_of_many_tracks(&ffmpeg, dir.path());
+        let source = dir.path().join("forced.mkv");
+        let args = [
+            "-map",
+            "0",
+            "-c",
+            "copy",
+            "-t",
+            "2",
+            "-disposition:s:0",
+            "forced",
+        ];
+        run(&ffmpeg, &film, &args, &source);
+
+        for (format, forced) in [(Format::Mp4, true), (Format::Mov, false)] {
+            let out = tempfile::tempdir().unwrap();
+            let files = [source.clone()];
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Medium, out.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            assert_eq!(
+                header(&ffmpeg, &made).contains("(forced)"),
+                forced,
+                "{format:?}"
+            );
+            let told = summary.lost.contains(&(source.clone(), Loss::Forced));
+            assert_eq!(told, !forced, "{format:?}: {:?}", summary.lost);
+        }
+    });
+}
+
+/// A video in `dir` of a grey picture with a red top left quarter.
+fn corner(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let (width, height) = (640, 360);
+    // Red in the top left quarter, else grey.
+    let pixels: Vec<u8> = (0..height)
+        .flat_map(|y| {
+            (0..width).flat_map(move |x| {
+                if x < width / 2 && y < height / 2 {
+                    [220, 20, 20]
+                } else {
+                    [128, 128, 128]
+                }
+            })
+        })
+        .collect();
+    let raw = dir.join("corner.raw");
+    fs::write(&raw, pixels.repeat(5)).unwrap();
+    let flat = dir.join("flat.mkv");
+    let status = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-f", "rawvideo"])
+        .args(["-pix_fmt", "rgb24", "-s", "640x360", "-r", "25", "-i"])
+        .arg(&raw)
+        .args(["-vf", "format=yuv420p", "-c:v", "libsvtav1", "-crf", "10"])
+        .arg(&flat)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    flat
+}
+
+/// Where the red corner of the picture of `path` is shown: the quarters of the four corners that
+/// are red.
+fn red_corners(ffmpeg: &Path, path: &Path, scratch: &Path) -> Vec<&'static str> {
+    let (width, height, pixels) = picture(ffmpeg, path, 0, scratch);
+    let red = |x: usize, y: usize| {
+        let at = (y * width + x) * 3;
+        pixels[at] > 150 && pixels[at + 1] < 100 && pixels[at + 2] < 100
+    };
+    let (left, right, top, bottom) = (width / 8, width * 7 / 8, height / 8, height * 7 / 8);
+    [
+        ("top left", left, top),
+        ("top right", right, top),
+        ("bottom left", left, bottom),
+        ("bottom right", right, bottom),
+    ]
+    .into_iter()
+    .filter(|&(_, x, y)| red(x, y))
+    .map(|(name, ..)| name)
+    .collect()
+}
+
+/// Every turn goes the right way, seen on the pixels.
+#[test]
+fn a_turned_picture_is_turned_the_right_way() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let flat = corner(&ffmpeg, dir.path());
+        let turns = [
+            (90, "bottom left"),
+            (180, "bottom right"),
+            (270, "top right"),
+        ];
+        let files: Vec<PathBuf> = turns
+            .iter()
+            .map(|(degrees, _)| {
+                let path = dir.path().join(format!("turn{degrees}.mp4"));
+                // Counter-clockwise, to be shown.
+                let status = Command::new(&ffmpeg)
+                    .args(["-nostdin", "-v", "error", "-display_rotation"])
+                    .arg(degrees.to_string())
+                    .arg("-i")
+                    .arg(&flat)
+                    .args(["-c", "copy"])
+                    .arg(&path)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                path
+            })
+            .collect();
+        let out = tempfile::tempdir().unwrap();
+        let summary = videos(
+            &ffmpeg,
+            &lib,
+            &files,
+            Format::Mp4,
+            Quality::Small,
+            out.path(),
+        );
+        if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+            eprintln!("SKIPPED: nothing here encodes");
+            return;
+        }
+        assert_eq!(summary.failed, []);
+        let scratch = dir.path().join("frame.png");
+        for (degrees, corner) in turns {
+            let made = out.path().join(format!("turn{degrees}.mp4"));
+            let found = red_corners(&ffmpeg, &made, &scratch);
+            assert_eq!(found, [corner], "{degrees}");
+        }
+    });
+}
+
+/// HDR keeps what its frames say of their colours.
+#[test]
+fn an_encoded_hdr_picture_keeps_its_tags() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let tags = |trc| Some(["tv", "bt2020nc", "bt2020", trc]);
+        let files = [("pq", "smpte2084"), ("hlg", "arib-std-b67")]
+            .map(|(name, trc)| flat(&ffmpeg, dir.path(), name, (1280, 720), tags(trc)));
+        let out = tempfile::tempdir().unwrap();
+        let summary = videos(
+            &ffmpeg,
+            &lib,
+            &files,
+            Format::Mp4,
+            Quality::Small,
+            out.path(),
+        );
+        if let [
+            (_, Failure::Refused(Refusal::NeedsHardware | Refusal::Hdr)),
+            ..,
+        ] = summary.failed[..]
+        {
+            eprintln!("SKIPPED: nothing here encodes HDR");
+            return;
+        }
+        assert_eq!(summary.failed, []);
+        for (name, trc) in [("pq", "smpte2084"), ("hlg", "arib-std-b67")] {
+            let made = out.path().join(format!("{name}.mp4"));
+            let expected = ["tv", "bt2020nc", "bt2020", trc].map(str::to_string);
+            assert_eq!(colours(&ffmpeg, &made), expected, "{name}");
+        }
+    });
+}
+
+/// Each of the eight ways a picture can be turned and mirrored is shown as the source is, by
+/// whatever encodes it: SVT-AV1, which WebM takes, refuses the pictures a vertical flip hands on.
+#[test]
+fn a_mirrored_picture_is_shown_as_its_source() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let flat = corner(&ffmpeg, dir.path());
+        let cases: Vec<(u32, bool)> = [0, 90, 180, 270]
+            .into_iter()
+            .flat_map(|degrees| [(degrees, false), (degrees, true)])
+            .collect();
+        let files: Vec<PathBuf> = cases
+            .iter()
+            .map(|&(degrees, mirrored)| {
+                let path = dir.path().join(format!("turn{degrees}-{mirrored}.mp4"));
+                let mut command = Command::new(&ffmpeg);
+                command.args(["-nostdin", "-v", "error", "-display_rotation"]);
+                command.arg(degrees.to_string());
+                if mirrored {
+                    command.arg("-display_hflip");
+                }
+                command.arg("-i").arg(&flat).args(["-c", "copy"]).arg(&path);
+                assert!(command.status().unwrap().success());
+                path
+            })
+            .collect();
+        let scratch = dir.path().join("frame.png");
+        let shown: Vec<_> = files
+            .iter()
+            .map(|source| red_corners(&ffmpeg, source, &scratch))
+            .collect();
+        // The mirror does move the corner.
+        assert_eq!(
+            (&shown[0], &shown[1]),
+            (&vec!["top left"], &vec!["top right"])
+        );
+
+        for (format, extension) in [(Format::Mp4, "mp4"), (Format::WebM, "webm")] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Small, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes for {format:?}");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            for ((degrees, mirrored), shown) in cases.iter().zip(&shown) {
+                let name = format!("turn{degrees}-{mirrored}.{extension}");
+                let found = red_corners(&ffmpeg, &out.path().join(name), &scratch);
+                assert_eq!(&found, shown, "{format:?} {degrees}, mirrored: {mirrored}");
+            }
+        }
+    });
+}
+
+/// Sources whose tags the scaler cannot carry are encoded from their pixels as they are, and
+/// refused with a reason where the pixels have to be changed.
+#[test]
+fn colours_the_scaler_cannot_carry_do_not_fail_the_encoder() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            ("bt2020c", ["tv", "bt2020c", "bt2020", "bt709"]),
+            ("ictcp", ["tv", "ictcp", "bt709", "bt709"]),
+            ("ycgco", ["tv", "ycgco", "bt709", "bt709"]),
+            ("log100", ["tv", "bt709", "bt709", "log100"]),
+        ];
+        let files =
+            cases.map(|(name, tags)| flat(&ffmpeg, dir.path(), name, (1280, 720), Some(tags)));
+        // Ten bits would have to become eight for the card, which only the scaler does.
+        let deep = dir.path().join("deep.mkv");
+        let args = [
+            "-vf",
+            "format=yuv420p10le,setparams=colorspace=ycgco",
+            "-c:v",
+            "libsvtav1",
+        ];
+        let plain = flat(&ffmpeg, dir.path(), "plain", (1280, 720), None);
+        run(&ffmpeg, &plain, &args, &deep);
+
+        for format in [Format::Mp4, Format::WebM] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Small, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes for {format:?}");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), cases.len(), "{format:?}");
+            for (name, [_, matrix, ..]) in &cases[..3] {
+                let extension = if format == Format::Mp4 { "mp4" } else { "webm" };
+                let made = out.path().join(format!("{name}.{extension}"));
+                assert_eq!(colours(&ffmpeg, &made)[1], *matrix, "{format:?} {name}");
+            }
+        }
+        let of_deep = |format| {
+            let out = tempfile::tempdir().unwrap();
+            let one = std::slice::from_ref(&deep);
+            let summary = videos(&ffmpeg, &lib, one, format, Quality::Small, out.path());
+            (out, summary)
+        };
+        // SVT-AV1 takes them as they are, with an encoder of the card or without.
+        let (out, summary) = of_deep(Format::Mp4);
+        assert_eq!(summary.failed, []);
+        let made = colours(&ffmpeg, &out.path().join("deep.mp4"));
+        assert_eq!(made[1], "ycgco");
+        // MOV holds no AV1.
+        let (_, summary) = of_deep(Format::Mov);
+        let [(_, Failure::Refused(refusal))] = &summary.failed[..] else {
+            panic!("{summary:?}");
+        };
+        assert!(
+            matches!(refusal, Refusal::Colours | Refusal::NeedsHardware),
+            "{refusal:?}"
+        );
+    });
+}
+
+/// What a GIF says of itself.
+struct Gif {
+    size: (u16, u16),
+    /// Of each picture, in hundredths of a second.
+    delays: Vec<u16>,
+    /// How many times it is to be played again, 0 for ever.
+    loops: Option<u16>,
+}
+
+impl Gif {
+    fn seconds(&self) -> f64 {
+        self.delays.iter().map(|&d| f64::from(d)).sum::<f64>() / 100.0
+    }
+}
+
+/// Reads the blocks of the GIF `path`, passing over its pictures.
+fn gif(path: &Path) -> Gif {
+    let bytes = fs::read(path).unwrap();
+    assert_eq!(&bytes[..6], b"GIF89a");
+    let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let colours = |flags: u8| match flags & 0x80 {
+        0 => 0,
+        _ => 3 << ((flags & 7) + 1),
+    };
+    // Past the sub-blocks that begin at `at`.
+    let past = |mut at: usize| {
+        while bytes[at] != 0 {
+            at += 1 + usize::from(bytes[at]);
+        }
+        at + 1
+    };
+    let mut made = Gif {
+        size: (word(6), word(8)),
+        delays: Vec::new(),
+        loops: None,
+    };
+    let mut at = 13 + colours(bytes[10]);
+    loop {
+        match bytes[at] {
+            0x21 => {
+                if bytes[at + 1] == 0xf9 {
+                    made.delays.push(word(at + 4));
+                }
+                if bytes[at + 1] == 0xff && bytes[at + 3..].starts_with(b"NETSCAPE2.0") {
+                    made.loops = Some(word(at + 16));
+                }
+                at = past(at + 2);
+            }
+            0x2c => at = past(at + 11 + colours(bytes[at + 9])),
+            0x3b => return made,
+            other => panic!("block {other:#x}"),
+        }
+    }
+}
+
+/// The first picture of `path` as red, green and blue, with its width.
+fn first_picture(ffmpeg: &Path, path: &Path) -> (usize, Vec<u8>) {
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-c:v", "png"])
+        .args(["-f", "image2pipe", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let decoder = png::Decoder::new(std::io::Cursor::new(made.stdout));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    pixels.truncate(info.buffer_size());
+    (info.width as usize, pixels)
+}
+
+/// Converts `source` to a GIF in `out`, which loses nothing that is told of.
+fn made_gif(ffmpeg: &Path, lib: &Arc<MpvLib>, source: &Path, out: &Path) -> PathBuf {
+    made_gif_losing(ffmpeg, lib, source, out, &[])
+}
+
+fn made_gif_losing(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    source: &Path,
+    out: &Path,
+    lost: &[Loss],
+) -> PathBuf {
+    let files = [source.to_path_buf()];
+    let summary = videos(ffmpeg, lib, &files, Format::Gif, Quality::High, out);
+    assert_eq!(summary.failed, []);
+    let told: Vec<Loss> = summary.lost.iter().map(|(_, loss)| *loss).collect();
+    assert_eq!((told.as_slice(), summary.not_smaller), (lost, 0));
+    summary.made[0].clone()
+}
+
+/// A video at `path` made of `input` by `args`, encoded by the processor.
+fn small_video(ffmpeg: &Path, input: &[&str], source: &Path, args: &[&str], path: &Path) {
+    let mut command = Command::new(ffmpeg);
+    command.args(["-nostdin", "-v", "error"]).args(input);
+    command.arg("-i").arg(source).args(args);
+    command.args(["-c:v", "libsvtav1", "-preset", "11", "-svtav1-params"]);
+    command.args(["lp=2", "-crf", "20"]).arg(path);
+    let made = command.output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+#[test]
+fn a_gif_of_a_video_keeps_its_length_and_loops_for_ever() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        let source = dir.path().join("film.mp4");
+        run(&ffmpeg, &sample, &["-t", "3", "-c", "copy"], &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let before = reader.media(&source, &cancel).unwrap();
+        let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+        assert_eq!(made.size, (480, 270));
+        assert_eq!(made.loops, Some(0));
+        let seconds = before.media.duration.unwrap();
+        assert!(
+            (made.seconds() - seconds).abs() < 0.1,
+            "{} {seconds}",
+            made.seconds()
+        );
+        // Twelve pictures a second.
+        assert!(made.delays.len().abs_diff((seconds * 12.0) as usize) <= 1);
+    });
+}
+
+#[test]
+fn a_gif_of_a_small_video_is_not_enlarged_and_has_square_pixels() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        for (name, filter, size) in [
+            ("small", "scale=200:120,setsar=1", (200, 120)),
+            // Pixels twice as wide as tall, and twice as tall as wide.
+            ("wide", "scale=160:120,setsar=2", (320, 120)),
+            ("tall", "scale=200:100,setsar=1/2", (100, 100)),
+            ("anamorphic", "scale=720:576,setsar=64/45", (480, 270)),
+        ] {
+            let source = dir.path().join(format!("{name}.mkv"));
+            let args = ["-t", "0.5", "-an", "-vf", filter];
+            small_video(&ffmpeg, &[], &sample, &args, &source);
+            let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+            assert_eq!(made.size, size, "{name}");
+        }
+    });
+}
+
+#[test]
+fn a_gif_of_an_upright_video_stays_upright() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = upright_film(&ffmpeg, dir.path());
+        let source = dir.path().join("phone.mp4");
+        run(&ffmpeg, &sample, &["-t", "1", "-c", "copy"], &source);
+        let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+        assert_eq!(made.size, (480, 853));
+    });
+}
+
+#[test]
+fn a_gif_of_a_flipped_video_is_flipped() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        let plain = dir.path().join("plain.mp4");
+        run(
+            &ffmpeg,
+            &sample,
+            &["-t", "0.5", "-an", "-c", "copy"],
+            &plain,
+        );
+        let flipped = dir.path().join("flipped.mp4");
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-display_vflip", "-i"])
+            .arg(&plain)
+            .args(["-c", "copy"])
+            .arg(&flipped)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let picture = |source: &Path| {
+            let out = dir
+                .path()
+                .join(source.file_stem().unwrap())
+                .with_extension("out");
+            fs::create_dir(&out).unwrap();
+            first_picture(&ffmpeg, &made_gif(&ffmpeg, &lib, source, &out))
+        };
+        let (width, upright) = picture(&plain);
+        let (_, turned) = picture(&flipped);
+        let rows: Vec<&[u8]> = upright.chunks(width * 3).rev().collect();
+        let apart = |other: &[u8]| {
+            let total: u64 = turned
+                .iter()
+                .zip(other)
+                .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+                .sum();
+            total / turned.len() as u64
+        };
+        let (mirrored, same) = (apart(&rows.concat()), apart(&upright));
+        assert!(mirrored < 8 && same > 2 * mirrored, "{mirrored} {same}");
+    });
+}
+
+#[test]
+fn a_slow_source_is_not_filled_up_with_doubles() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        let source = dir.path().join("slow.mp4");
+        let args = ["-t", "3", "-an", "-vf", "fps=5,scale=320:180"];
+        small_video(&ffmpeg, &[], &sample, &args, &source);
+        let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+        assert_eq!(made.delays, [20; 15]);
+    });
+}
+
+/// libmpv lists a video of one picture as an image, and what that is shows only once it is decoded
+/// all the same.
+#[test]
+fn a_video_of_one_picture_says_its_colours() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("one.yuv");
+        fs::write(&raw, patches_frame(&WIDE_PATCHES)).unwrap();
+        let source = dir.path().join("one.mkv");
+        let input = "-f rawvideo -pix_fmt yuv420p10le -s 1280x720 -r 12";
+        let input: Vec<&str> = input.split(' ').collect();
+        let tags =
+            "setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084";
+        small_video(&ffmpeg, &input, &raw, &["-vf", tags], &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        for _ in 0..10 {
+            let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+            let video = facts.media.video.unwrap();
+            assert_eq!((video.hdr, video.bit_depth), (Hdr::Hdr10, 10));
+            let colour = facts.video_facts.colour;
+            let said = [
+                colour.range,
+                colour.matrix,
+                colour.primaries,
+                colour.transfer,
+            ];
+            let expected = ["tv", "bt2020nc", "bt2020", "smpte2084"];
+            assert_eq!(said, expected.map(Some));
+        }
+    });
+}
+
+/// The wide gamut of BT.2020 without HDR, and HD that says nothing of its colours: a GIF shows both
+/// as they were meant.
+#[test]
+fn the_colours_of_a_gif_are_those_of_the_video() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        // Red, green, blue, a skin and a grey, within BT.709, as each of the two writes them.
+        const EXPECTED: [[u8; 3]; 5] = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [199, 148, 122],
+            [125, 125, 125],
+        ];
+        // The scaler gives up some of a colour at the edge of the narrower gamut.
+        for (name, patches, tags, off) in [
+            (
+                "wide",
+                WIDE_PATCHES,
+                "setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=bt709",
+                64,
+            ),
+            ("untagged", HD_PATCHES, "null", 8),
+        ] {
+            let raw = dir.path().join(format!("{name}.yuv"));
+            fs::write(&raw, patches_frame(&patches)).unwrap();
+            let source = dir.path().join(format!("{name}.mkv"));
+            let input = [
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "yuv420p10le",
+                "-s",
+                "1280x720",
+                "-r",
+                "12",
+            ];
+            small_video(&ffmpeg, &input, &raw, &["-vf", tags], &source);
+            let made = made_gif(&ffmpeg, &lib, &source, dir.path());
+            let (width, pixels) = first_picture(&ffmpeg, &made);
+            for (n, expected) in EXPECTED.iter().enumerate() {
+                let at = (135 * width + width / 5 * n + width / 10) * 3;
+                let found = &pixels[at..at + 3];
+                let near = found
+                    .iter()
+                    .zip(expected)
+                    .all(|(&a, &b)| a.abs_diff(b) <= off);
+                assert!(near, "{name} {n}: {found:?} {expected:?}");
+            }
+        }
+    });
+}
+
+/// Luma and the two chromas, of 10 bits and limited range.
+const WIDE_PATCHES: [[u16; 3]; 5] = [
+    [458, 384, 739],
+    [801, 284, 383],
+    [268, 856, 535],
+    [607, 453, 567],
+    [493, 512, 512],
+];
+const HD_PATCHES: [[u16; 3]; 5] = [
+    [250, 409, 960],
+    [691, 167, 105],
+    [127, 960, 471],
+    [602, 446, 606],
+    [493, 512, 512],
+];
+
+/// A frame of 1280x720 in five upright bands.
+fn patches_frame(patches: &[[u16; 3]; 5]) -> Vec<u8> {
+    let mut frame = Vec::new();
+    for (plane, width, height) in [(0, 1280, 720), (1, 640, 360), (2, 640, 360)] {
+        for _ in 0..height {
+            for x in 0..width {
+                frame.extend(patches[x * 5 / width][plane].to_le_bytes());
+            }
+        }
+    }
+    frame
+}
+
+/// Writes `seconds` over the length the Matroska file `path` says of itself and of its picture.
+fn says_it_lasts(path: &Path, seconds: u32) {
+    let mut bytes = fs::read(path).unwrap();
+    let find = |bytes: &[u8], what: &[u8]| {
+        let found: Vec<usize> = (0..bytes.len() - what.len())
+            .filter(|&at| bytes[at..].starts_with(what))
+            .collect();
+        assert!(!found.is_empty());
+        found
+    };
+    // The duration of the segment, in milliseconds.
+    let at = find(&bytes, &[0x44, 0x89, 0x88])[0] + 3;
+    bytes[at..at + 8].copy_from_slice(&(f64::from(seconds) * 1000.0).to_be_bytes());
+    for at in find(&bytes, b"00:01:") {
+        bytes[at..at + 8].copy_from_slice(format!("00:00:{seconds:02}").as_bytes());
+    }
+    fs::write(path, bytes).unwrap();
+}
+
+/// A few small pictures a second, so that a minute of them is made in no time.
+const SLOW: &str = "fps=2,scale=160:90";
+
+#[test]
+fn a_gif_of_a_file_that_holds_more_than_it_says_is_refused() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        let source = dir.path().join("lies.mkv");
+        let input = ["-stream_loop", "-1", "-t", "65"];
+        small_video(&ffmpeg, &input, &sample, &["-an", "-vf", SLOW], &source);
+        says_it_lasts(&source, 30);
+        let mut reader = Reader::new(&lib).unwrap();
+        let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+        assert_eq!(facts.media.duration, Some(30.0));
+        let out = dir.path().join("out");
+        fs::create_dir(&out).unwrap();
+        let summary = videos(&ffmpeg, &lib, &[source], Format::Gif, Quality::High, &out);
+        let why = Failure::Refused(Refusal::TooLongForGif);
+        assert_eq!(summary.failed.len(), 1);
+        assert_eq!(summary.failed[0].1, why);
+        assert_eq!(files_in(&out), 0);
+    });
+}
+
+#[test]
+fn a_gif_is_as_long_as_the_picture_not_as_the_sound() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
+        let sound = dir.path().join("sound.wav");
+        noise(&sound, 70);
+        let sound = sound.to_str().unwrap();
+        // One picture, and two seconds of them.
+        for (name, filter, pictures) in [
+            ("one", "trim=end_frame=1,scale=160:90", 1),
+            ("two", "fps=12,scale=160:90,trim=end=2", 24),
+        ] {
+            for container in ["mp4", "mkv"] {
+                let source = dir.path().join(format!("{name}-{container}.{container}"));
+                let args = ["-map", "1:v", "-map", "0:a", "-c:a", "aac", "-vf", filter];
+                let mut command = Command::new(&ffmpeg);
+                command
+                    .args(["-nostdin", "-v", "error", "-i", sound, "-i"])
+                    .arg(&sample);
+                command
+                    .args(args)
+                    .args(["-c:v", "libsvtav1", "-preset", "11"])
+                    .arg(&source);
+                assert!(command.status().unwrap().success());
+                let out = dir.path().join(format!("{name}-{container}"));
+                fs::create_dir(&out).unwrap();
+                let made = gif(&made_gif(&ffmpeg, &lib, &source, &out));
+                assert_eq!(made.delays.len(), pictures, "{name} {container}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_gif_of_a_tiny_video_keeps_an_odd_height() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("tiny.yuv");
+        fs::write(&raw, [128; 3 * (9 + 4 + 4)]).unwrap();
+        let source = dir.path().join("tiny.mkv");
+        let status = Command::new(&ffmpeg)
+            .args([
+                "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+            ])
+            .args(["-s", "3x3", "-r", "12", "-i"])
+            .arg(&raw)
+            .args(["-c:v", "png"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            gif(&made_gif(&ffmpeg, &lib, &source, dir.path())).size,
+            (3, 3)
+        );
+    });
+}
+
+/// The signal of each patch of an HDR picture: greys of 18, 50, 203 and 1000 nits, then 100 nits of
+/// each primary of BT.2020.
+fn hdr_patches(hlg: bool) -> Vec<[f64; 3]> {
+    let pq = |nits: f64| {
+        let p = (nits / 10_000.0).powf(0.159_301_757_812_5);
+        ((0.835_937_5 + 18.851_562_5 * p) / (1.0 + 18.687_5 * p)).powf(78.843_75)
+    };
+    // Of a screen of 1000 nits, for the luminance `all` of the patch.
+    let signal = |nits: f64, all: f64| match hlg {
+        false => pq(nits),
+        true => {
+            let light = match nits > 0.0 {
+                true => nits / (1000.0 * (all / 1000.0).powf(0.2 / 1.2)),
+                false => 0.0,
+            };
+            match light <= 1.0 / 12.0 {
+                true => (3.0 * light).sqrt(),
+                false => 0.178_832_77 * (12.0 * light - 0.284_668_92).ln() + 0.559_910_73,
+            }
+        }
+    };
+    let grey = |nits| [signal(nits, nits); 3];
+    vec![
+        grey(18.0),
+        grey(50.0),
+        grey(203.0),
+        grey(1000.0),
+        [signal(100.0, 26.27), 0.0, 0.0],
+        [0.0, signal(100.0, 67.8), 0.0],
+        [0.0, 0.0, signal(100.0, 5.93)],
+    ]
+}
+
+/// A video of BT.2020 and 10 bits whose picture is those patches side by side.
+fn hdr_video(ffmpeg: &Path, path: &Path, hlg: bool) {
+    const SIDE: usize = 64;
+    let patches = hdr_patches(hlg);
+    let mut planes: [Vec<u8>; 3] = Default::default();
+    let (width, height) = (patches.len() * SIDE, SIDE);
+    for (plane, out) in planes.iter_mut().enumerate() {
+        let shrunk = if plane == 0 { 1 } else { 2 };
+        for _ in 0..height / shrunk {
+            for [r, g, b] in &patches {
+                let y = 0.2627 * r + 0.678 * g + 0.0593 * b;
+                let value = match plane {
+                    0 => 64.0 + 876.0 * y,
+                    1 => 512.0 + 896.0 * (b - y) / 1.8814,
+                    _ => 512.0 + 896.0 * (r - y) / 1.4746,
+                };
+                let bytes = (value.round() as u16).to_le_bytes();
+                out.extend(std::iter::repeat_n(bytes, SIDE / shrunk).flatten());
+            }
+        }
+    }
+    let raw = path.with_extension("yuv");
+    fs::write(&raw, planes.concat().repeat(12)).unwrap();
+    let trc = if hlg { "arib-std-b67" } else { "smpte2084" };
+    let tags =
+        format!("setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc={trc}");
+    let status = Command::new(ffmpeg)
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p10le",
+        ])
+        .args(["-s", &format!("{width}x{height}"), "-r", "12", "-i"])
+        .arg(&raw)
+        .args([
+            "-vf",
+            &tags,
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "8",
+            "-crf",
+            "4",
+        ])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn the_colours_of_a_gif_of_an_hdr_video_are_brought_to_normal_ones() {
+    with_tools(move |ffmpeg, lib| {
+        for hlg in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("hdr.mkv");
+            hdr_video(&ffmpeg, &source, hlg);
+            // Nothing says how bright it was mastered, which libmpv gives as the most PQ reaches.
+            let mut reader = Reader::new(&lib).unwrap();
+            let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+            let peak = if hlg { 1000 } else { 10_000 };
+            assert_eq!(facts.video_facts.peak_nits, Some(peak));
+            let lost = [Loss::Hdr];
+            let out = made_gif_losing(&ffmpeg, &lib, &source, dir.path(), &lost);
+            let (width, pixels) = first_picture(&ffmpeg, &out);
+            let row = pixels.len() / width / 3 / 2;
+            let seen: Vec<[u8; 3]> = (0..7)
+                .map(|patch| {
+                    let at = (row * width + patch * 64 + 32) * 3;
+                    [pixels[at], pixels[at + 1], pixels[at + 2]]
+                })
+                .collect();
+            for (patch, code) in [71u8, 113, 211, 255].into_iter().enumerate() {
+                let grey = seen[patch];
+                assert!(
+                    grey.iter().all(|&v| v.abs_diff(code) <= 6),
+                    "hlg {hlg}: {seen:?}"
+                );
+            }
+            for (patch, channel) in [(4, 0), (5, 1), (6, 2)] {
+                let colour = seen[patch];
+                let others = (0..3).filter(|&c| c != channel);
+                for other in others {
+                    assert!(colour[other] + 80 < colour[channel], "hlg {hlg}: {seen:?}");
+                }
+            }
+        }
+    });
+}
+
+/// A file whose streams go as they are is not "without loss" when the new format cannot hold all of
+/// it.
+#[test]
+fn a_copy_that_loses_something_is_not_counted_without_loss() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/convert");
+        let gopro = fixtures.join("gopro.mov");
+        let plain = dir.path().join("plain.mkv");
+        let streams = ["-map", "0:v", "-map", "0:a?", "-c", "copy"];
+        run(&ffmpeg, &gopro, &streams, &plain);
+        let ass = dir.path().join("a.ass");
+        let text = "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, \
+            Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,Words\n";
+        fs::write(&ass, text).unwrap();
+        let styled = dir.path().join("styled.mkv");
+        let mut command = Command::new(&ffmpeg);
+        command.args(["-nostdin", "-v", "error", "-i"]).arg(&plain);
+        command.arg("-i").arg(&ass);
+        command.args(["-map", "0", "-map", "1", "-c", "copy"]);
+        assert!(command.arg(&styled).status().unwrap().success());
+        let picture = dir.path().join("cover.png");
+        png_of(&picture, 64, 48);
+        let covered = dir.path().join("covered.mkv");
+        let mut command = Command::new(&ffmpeg);
+        command.args(["-nostdin", "-v", "error", "-i"]).arg(&plain);
+        command.args(["-map", "0", "-c", "copy", "-attach"]);
+        command.arg(&picture);
+        command.args(["-metadata:s:t", "mimetype=image/png"]);
+        command.args(["-metadata:s:t", "filename=cover.png"]);
+        assert!(command.arg(&covered).status().unwrap().success());
+
+        for (file, format, loss) in [
+            (&plain, Format::Mp4, None),
+            (&styled, Format::Mp4, Some(Loss::SubtitleStyle)),
+            (&covered, Format::Mov, Some(Loss::Cover)),
+            (
+                &fixtures.join("gopro-other.mov"),
+                Format::Mkv,
+                Some(Loss::Data),
+            ),
+        ] {
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            panel.session.add(std::slice::from_ref(file));
+            panel.choose(Kind::Video, format);
+            panel.until(|session| {
+                let view = session.view();
+                view.groups[0].copied > 0 || !view.warnings.is_empty()
+            });
+            let view = panel.session.view();
+            let lost: Vec<Loss> = view.warnings.iter().map(|w| w.loss).collect();
+            let copied = usize::from(loss.is_none());
+            assert_eq!(view.groups[0].copied, copied, "{file:?}: {lost:?}");
+            assert_eq!(lost, Vec::from_iter(loss), "{file:?}");
+        }
+    });
+}
+
+/// A file named as a video may hold only sound: the video formats take that sound, and a GIF, which
+/// is of the picture alone, says what is missing.
+#[test]
+fn a_video_file_with_only_sound_goes_into_video_formats_but_not_gif() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        tones(&wav, 1);
+
+        // Named mono, as AAC takes no layout of one speaker off the middle.
+        let mut bytes = fs::read(&wav).unwrap();
+        bytes[40..44].copy_from_slice(&4u32.to_le_bytes());
+        fs::write(&wav, bytes).unwrap();
+        let sources =
+            [("a.mp4", "aac"), ("b.mkv", "aac"), ("c.webm", "libopus")].map(|(name, codec)| {
+                let source = dir.path().join(name);
+                run(&ffmpeg, &wav, &["-c:a", codec], &source);
+                source
+            });
+        for format in [
+            Format::Mp4,
+            Format::Mkv,
+            Format::Mov,
+            Format::WebM,
+            Format::Gif,
+        ] {
+            let out = dir.path().join(format.id());
+            fs::create_dir(&out).unwrap();
+            // Small, so that a file of the format already is made again too.
+            let summary = videos(&ffmpeg, &lib, &sources, format, Quality::Small, &out);
+            if format == Format::Gif {
+                let why: Vec<_> = summary.failed.iter().map(|(_, f)| f.clone()).collect();
+                let refused = Failure::Refused(Refusal::NoVideo);
+                assert_eq!(why, vec![refused; 3]);
+                assert_eq!(files_in(&out), 0);
+            } else {
+                assert_eq!(summary.failed, [], "{format:?}");
+                assert_eq!(summary.made.len(), 3, "{format:?}");
+                for made in &summary.made {
+                    let mut reader = Reader::new(&lib).unwrap();
+                    let facts = reader.media(made, &AtomicBool::new(false)).unwrap();
+                    assert!(facts.media.video.is_none(), "{made:?}");
+                    assert_eq!(facts.media.audio.len(), 1, "{made:?}");
+                }
+            }
+        }
+    });
+}
+
+/// How many values of `found` are far from those of `expected`, of a thousand, both of one size.
+fn far_apart(found: &(usize, usize, Vec<u8>), expected: &(usize, usize, Vec<u8>)) -> usize {
+    assert_eq!((found.0, found.1), (expected.0, expected.1));
+    let pairs = found.2.iter().zip(&expected.2);
+    pairs.filter(|(a, b)| a.abs_diff(**b) > 48).count() * 1000 / found.2.len()
+}
+
+/// A moving picture of three seconds with one key picture, in AV1 with sound of `codec`.
+fn moving(ffmpeg: &Path, dir: &Path, codec: &str) -> PathBuf {
+    let wav = dir.join("tone.wav");
+    noise(&wav, 3);
+    let path = dir.join(format!("moving-{codec}.mp4"));
+    let args = [
+        "-filter_complex",
+        "testsrc2=s=320x240:r=25:d=3,format=yuv420p[v]",
+        "-map",
+        "[v]",
+        "-map",
+        "0:a",
+        "-c:v",
+        "libsvtav1",
+        "-crf",
+        "30",
+        "-g",
+        "75",
+        "-c:a",
+        codec,
+    ];
+    run(ffmpeg, &wav, &args, &path);
+    path
+}
+
+/// A clip cut on a phone keeps what was cut out, and says by its edit list what it shows. Only MP4 and
+/// MOV have one, so the others are made of what is shown alone.
+#[test]
+fn what_was_cut_out_of_a_clip_does_not_come_back() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("frame.png");
+        let upright = fixture("upright-bframes.mov");
+        let moving = [("aac", Format::Mkv), ("libopus", Format::WebM)]
+            .map(|(codec, format)| (moving(&ffmpeg, dir.path(), codec), format));
+        let mut wrong = Vec::new();
+        for (whole, format) in [
+            (&upright, Format::Mkv),
+            (&moving[0].0, moving[0].1),
+            (&moving[1].0, moving[1].1),
+        ] {
+            let name = whole.file_stem().unwrap().to_string_lossy().into_owned();
+            let extension = whole.extension().unwrap().to_string_lossy().into_owned();
+            let start = dir.path().join(format!("{name}-start.{extension}"));
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-ss", "1.2", "-i"])
+                .arg(whole)
+                .args(["-c", "copy"])
+                .arg(&start)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{name}");
+            // Cut at the end as a phone does it: only the list is another.
+            let end = dir.path().join(format!("{name}-end.{extension}"));
+            let mut bytes = fs::read(whole).unwrap();
+            let lists: Vec<usize> = (0..bytes.len() - 16)
+                .filter(|&at| &bytes[at..at + 4] == b"elst")
+                .collect();
+            assert_eq!(lists.len(), 2, "{name}");
+            for at in lists {
+                let length = &mut bytes[at + 12..at + 16];
+                let half = u32::from_be_bytes((&*length).try_into().unwrap()) / 2;
+                length.copy_from_slice(&half.to_be_bytes());
+            }
+            fs::write(&end, bytes).unwrap();
+
+            for (source, copied) in [(whole, true), (&start, false), (&end, false)] {
+                let files = std::slice::from_ref(source);
+                let out = tempfile::tempdir().unwrap();
+                let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+                let Some(made) = only_made(&summary, format) else {
+                    continue;
+                };
+                let what = format!("{:?} to {format:?}", source.file_name().unwrap());
+                assert_eq!(lost(&summary), [], "{what}");
+                let (before, after) = (
+                    picture_times(&ffmpeg, source),
+                    picture_times(&ffmpeg, &made),
+                );
+                if before.len() != after.len() {
+                    wrong.push(format!(
+                        "{what}: {} pictures of {}",
+                        after.len(),
+                        before.len()
+                    ));
+                    continue;
+                }
+                let first = picture(&ffmpeg, &made, 0, &scratch);
+                let far = far_apart(&first, &picture(&ffmpeg, source, 0, &scratch));
+                let sound = (
+                    length_and_onset(&ffmpeg, source).0,
+                    length_and_onset(&ffmpeg, &made).0,
+                );
+                if far > 20 || (sound.0 - sound.1).abs() > 0.1 {
+                    wrong.push(format!("{what}: {far} far, sound of {sound:?}"));
+                }
+                // One that is whole goes as it is, so not a pixel changes.
+                if copied {
+                    let shown = picture(&ffmpeg, source, 40, &scratch);
+                    assert!(picture(&ffmpeg, &made, 40, &scratch) == shown, "{what}");
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// The boxes of `bytes` one after the other: the kind of each, and all of it.
+fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + 8 <= bytes.len() {
+        let size = number(bytes, at) as usize;
+        found.push((
+            bytes[at + 4..at + 8].try_into().unwrap(),
+            &bytes[at..at + size],
+        ));
+        at += size;
+    }
+    found
+}
+
+fn number(bytes: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let size = (body.len() as u32 + 8).to_be_bytes();
+    [&size[..], kind, body].concat()
+}
+
+/// The MP4 or MOV file `whole` with other edit lists in its tracks, as an editor writes them that keeps
+/// what it cuts: it shows only `parts`, a start and a length in seconds each. The header of `whole` is at
+/// its end, so that no sample moves.
+fn showing(whole: &Path, parts: &[(f64, f64)], path: &Path) {
+    let inner = |bytes: &[u8], kind: &[u8; 4]| {
+        let found = boxes(&bytes[8..]).into_iter().find(|b| &b.0 == kind);
+        found.map(|b| b.1.to_vec())
+    };
+    let bytes = fs::read(whole).unwrap();
+    let mut out = Vec::new();
+    for (kind, all) in boxes(&bytes) {
+        if &kind != b"moov" {
+            out.extend(all);
+            continue;
+        }
+        let scale = number(&inner(all, b"mvhd").unwrap(), 20);
+        let seconds: f64 = parts.iter().map(|part| part.1).sum();
+        let length = ((seconds * f64::from(scale)) as u32).to_be_bytes();
+        let mut moov = Vec::new();
+        for (kind, all) in boxes(&all[8..]) {
+            let mut all = all.to_vec();
+            if &kind == b"mvhd" {
+                all[24..28].copy_from_slice(&length);
+            }
+            if &kind == b"trak" {
+                let clock = inner(&inner(&all, b"mdia").unwrap(), b"mdhd").unwrap();
+                let ticks = f64::from(number(&clock, 20));
+                // What the only part of the whole one starts with is for the decoder.
+                let elst = inner(&inner(&all, b"edts").unwrap(), b"elst").unwrap();
+                let first = f64::from(number(&elst, elst.len() - 8));
+                let mut list = [0u32.to_be_bytes(), (parts.len() as u32).to_be_bytes()].concat();
+                for (start, seconds) in parts {
+                    let length = (seconds * f64::from(scale)) as u32;
+                    let row = [length, (first + start * ticks) as u32, 0x1_0000];
+                    list.extend(row.iter().flat_map(|n| n.to_be_bytes()));
+                }
+                let edts = boxed(b"edts", &boxed(b"elst", &list));
+                let mut trak = Vec::new();
+                for (kind, all) in boxes(&all[8..]) {
+                    match &kind {
+                        b"tkhd" => trak.extend([&all[..28], &length, &all[32..], &edts].concat()),
+                        b"edts" => {}
+                        _ => trak.extend(all),
+                    }
+                }
+                all = boxed(b"trak", &trak);
+            }
+            moov.extend(all);
+        }
+        out.extend(boxed(b"moov", &moov));
+    }
+    fs::write(path, out).unwrap();
+}
+
+/// A clip of which several parts are shown, with something cut out between them or not: no copy says
+/// that, in any format, as it brings back what a decoder is given before each part.
+#[test]
+fn a_clip_of_several_parts_is_as_long_as_they_are() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let six = [0.2, 0.68, 1.16, 1.64, 2.12, 2.6].map(|start| (start, 0.2));
+        // Written again with their headers at the end, and sound of the rate it is measured by.
+        let av1 = moving(&ffmpeg, dir.path(), "aac");
+        let wholes =
+            [("hevc", fixture("upright-bframes.mov")), ("av1", av1)].map(|(name, file)| {
+                let whole = dir.path().join(name).with_extension("mp4");
+                let args = ["-c:v", "copy", "-c:a", "aac", "-ar", "48000"];
+                run(&ffmpeg, &file, &args, &whole);
+                whole
+            });
+        let mut wrong = Vec::new();
+        for whole in &wholes {
+            for (name, parts, pictures) in [
+                ("middle", &[(0.0, 1.0), (2.0, 1.0)][..], 50),
+                ("touching", &[(0.0, 1.0), (1.0, 1.0)], 50),
+                ("six", &six, 30),
+            ] {
+                let stem = whole.file_stem().unwrap().to_string_lossy();
+                let source = dir.path().join(format!("{stem}-{name}.mov"));
+                showing(whole, parts, &source);
+                let files = std::slice::from_ref(&source);
+                for format in [Format::Mkv, Format::Mp4, Format::M4a] {
+                    let out = tempfile::tempdir().unwrap();
+                    let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+                    let Some(made) = only_made(&summary, format) else {
+                        continue;
+                    };
+                    let seconds = f64::from(pictures) / 25.0;
+                    let sound = length_and_onset(&ffmpeg, &made).0;
+                    if (sound - seconds).abs() > 0.06 {
+                        wrong.push(format!(
+                            "{stem} {name} to {format:?}: {sound} s of {seconds}"
+                        ));
+                    }
+                    if format == Format::M4a {
+                        continue;
+                    }
+                    let times = picture_times(&ffmpeg, &made);
+                    // `ffmpeg` gives pictures around a joint in a source with B-frames times up to three
+                    // pictures late: none goes back, and none is lost.
+                    let even = times
+                        .windows(2)
+                        .all(|t| (-0.001..0.17).contains(&(t[1] - t[0])));
+                    let ends = (times[times.len() - 1] - times[0] + 0.04 - seconds).abs() < 0.13;
+                    if times.len() != pictures as usize || !even || !ends {
+                        wrong.push(format!(
+                            "{stem} {name} to {format:?}: {} pictures of {pictures}: {times:?}",
+                            times.len()
+                        ));
+                    }
+                }
+            }
+        }
+        // A file of sound alone has such a list too.
+        let (sound, source) = (dir.path().join("sound.mp4"), dir.path().join("spoken.mp4"));
+        run(&ffmpeg, &wholes[1], &["-vn", "-c", "copy"], &sound);
+        showing(&sound, &[(0.0, 1.0), (2.0, 1.0)], &source);
+        let files = std::slice::from_ref(&source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = videos(&ffmpeg, &lib, files, Format::Mkv, Quality::High, out.path());
+        let seconds = length_and_onset(&ffmpeg, &summary.made[0]).0;
+        if (seconds - 2.0).abs() > 0.06 {
+            wrong.push(format!("sound alone: {seconds} s of 2"));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+#[test]
+fn the_sound_of_a_clip_is_that_of_its_parts_from_a_track_that_can_be_read() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let [whole, source] = ["whole.mp4", "clip.mov"].map(|name| dir.path().join(name));
+        let args = [
+            "-map", "0:v", "-map", "0:a", "-map", "0:a", "-c:v", "copy", "-c:a", "aac", "-ar",
+            "48000",
+        ];
+        run(&ffmpeg, &moving(&ffmpeg, dir.path(), "aac"), &args, &whole);
+        // The first sound track, the default one, becomes AC-4 by its name.
+        let mut bytes = fs::read(&whole).unwrap();
+        for (old, new) in [(b"mp4a", b"ac-4"), (b"esds", b"free")] {
+            let header = bytes.windows(4).rposition(|w| w == b"moov").unwrap();
+            let at = bytes[header..].windows(4).position(|w| w == old).unwrap();
+            bytes[header + at..][..4].copy_from_slice(new);
+        }
+        fs::write(&whole, bytes).unwrap();
+        showing(&whole, &[(0.0, 1.0), (2.0, 1.0)], &source);
+        for format in [
+            Format::M4a,
+            Format::Mp3,
+            Format::Flac,
+            Format::Wav,
+            Format::Aiff,
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            let seconds = length_and_onset(&ffmpeg, &summary.made[0]).0;
+            assert!((seconds - 2.0).abs() < 0.06, "{format:?}: {seconds} s");
+        }
+    });
+}
+
+/// Lines of subtitles in another encoding are dropped by `ffmpeg`, which ends well all the same.
+#[test]
+fn subtitle_lines_that_are_not_utf8_are_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let film = fixture("webvtt.webm");
+        let source = |name: &str, lines: &[&[u8]]| {
+            let srt = dir.path().join("lines.srt");
+            let mut text = Vec::new();
+            for (n, line) in lines.iter().enumerate() {
+                let time = format!("{}\n00:00:00,{n}00 --> 00:00:00,{n}90\n", n + 1);
+                text.extend([time.as_bytes(), line, b"\n\n"].concat());
+            }
+            fs::write(&srt, text).unwrap();
+            let path = dir.path().join(name);
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&film)
+                .arg("-i")
+                .arg(&srt)
+                .args(["-map", "0:v", "-map", "1", "-c", "copy"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
+        // Windows-1252, with two lines that are the same in UTF-8.
+        let western: [&[u8]; 4] = [b"one", b"caff\xe8", b"perch\xe9", b"four"];
+        let files = [
+            source("western.mkv", &western),
+            source("utf8.mkv", &["caff\u{e8}".as_bytes(), b"two"]),
+        ];
+        for (format, told) in [
+            (Format::Mp4, true),
+            (Format::WebM, true),
+            (Format::Mkv, false),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let quality = Quality::High;
+            // A file of the asked format would be skipped.
+            let files = files.clone().map(|file| match format {
+                Format::Mkv => {
+                    let other = file.with_extension("mk3d");
+                    fs::copy(&file, &other).unwrap();
+                    other
+                }
+                _ => file,
+            });
+            let summary = videos(&ffmpeg, &lib, &files, format, quality, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), 2, "{format:?}");
+            let expected = told.then(|| (files[0].clone(), Loss::Subtitles));
+            assert_eq!(summary.lost, Vec::from_iter(expected), "{format:?}");
+        }
+    });
+}
+
+/// SVT-AV1 takes no more than 240 pictures a second, whatever the file has or claims.
+#[test]
+fn a_video_of_any_rate_goes_into_webm() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |rate: u32, name: &str| {
+            let path = dir.path().join(name);
+            let graph = format!("testsrc2=s=160x120:r={rate}:d=1[v]");
+            let args = ["-map", "[v]", "-c:v", "mjpeg", "-f", "matroska"];
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-filter_complex", &graph])
+                .args(args)
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
+        // `rate` pictures a second at times of a clock of `ticks`, each up to one tick late.
+        let shaken = |rate: u32, ticks: u32| {
+            let path = dir.path().join(format!("shaken-{rate}.mov"));
+            let graph = format!(
+                "testsrc2=s=160x120:r={rate}:d=1,settb=1/{ticks},\
+                 setpts=floor(N*{ticks}/{rate})+mod(N*N*7\\,2)*gt({ticks}/{rate}\\,2)[v]"
+            );
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-filter_complex", &graph])
+                .args(["-map", "[v]", "-c:v", "mjpeg", "-fps_mode", "passthrough"])
+                .args(["-enc_time_base", &format!("1:{ticks}")])
+                .args(["-video_track_timescale", &ticks.to_string()])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
+        let slow = made(30, "slow.mkv");
+        let [claims, slowing, slows] =
+            ["claims.mkv", "slowing.mkv", "slows.mkv"].map(|name| dir.path().join(name));
+        run(&ffmpeg, &slow, &["-c", "copy", "-r:v", "1000"], &claims);
+        // 200 pictures in the first second, then ten in each of eleven.
+        let graph = "testsrc2=s=160x120:r=200:d=12,select=lt(t\\,1)+not(mod(n\\,20))[v]";
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-filter_complex", graph])
+            .args(["-map", "[v]", "-c:v", "mjpeg", "-fps_mode", "passthrough"])
+            .arg(&slowing)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        run(&ffmpeg, &slowing, &["-c", "copy", "-r:v", "1000"], &slows);
+        let mut wrong = Vec::new();
+        for (source, pictures) in [
+            (made(480, "480.mkv"), 480),
+            (claims, 30),
+            (slows, 310),
+            // Its rate is told nowhere, and `ffmpeg` takes it for 90,000.
+            (fixture("uneven.ts"), 30),
+            // Even on the whole, and not from one picture to the next.
+            (shaken(144, 1000), 144),
+            (shaken(108, 600), 108),
+            (shaken(200, 600), 200),
+            (shaken(240, 600), 240),
+            (slow, 30),
+        ] {
+            let files = std::slice::from_ref(&source);
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(
+                &ffmpeg,
+                &lib,
+                files,
+                Format::WebM,
+                Quality::High,
+                out.path(),
+            );
+            let name = source.file_name().unwrap().to_owned();
+            if !summary.failed.is_empty() {
+                wrong.push(format!("{name:?}: {:?}", summary.failed));
+                continue;
+            }
+            let made = &summary.made[0];
+            let (before, after) = (
+                picture_times(&ffmpeg, &source),
+                picture_times(&ffmpeg, made),
+            );
+            assert_eq!(
+                (before.len(), after.len()),
+                (pictures, pictures),
+                "{name:?}"
+            );
+            let length = |times: &[f64]| times[times.len() - 1] - times[0];
+            let apart = (length(&before) - length(&after)).abs();
+            assert!(apart < 0.003, "{name:?}: {apart} s");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A Matroska file that claims a thousand pictures a second may say how many it has in all.
+#[test]
+fn the_pictures_of_a_whole_file_are_taken_for_its_rate_when_it_says_them() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        // 200 pictures in the first second, then ten in each of eleven.
+        let slowing = dir.path().join("slowing.mkv");
+        let graph = "testsrc2=s=160x120:r=200:d=12,select=lt(t\\,1)+not(mod(n\\,20))[v]";
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-filter_complex", graph])
+            .args(["-map", "[v]", "-c:v", "mjpeg", "-fps_mode", "passthrough"])
+            .arg(&slowing)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut reader = Reader::new(&lib).unwrap();
+        let mut rate = |said: &[&str]| {
+            let source = dir.path().join("claims.mkv");
+            let args = [&["-c", "copy", "-r:v", "1000"], said].concat();
+            run(&ffmpeg, &slowing, &args, &source);
+            let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+            assert!(facts.media.video.unwrap().fps.unwrap() > 240.0);
+            facts.video_facts.counted_fps.unwrap()
+        };
+        let frames = ["-metadata:s:v", "NUMBER_OF_FRAMES=310", "-metadata:s:v"];
+        let counted = rate(&[]);
+        assert!((28..31).contains(&counted), "{counted}");
+        let said = rate(&[&frames[..], &["NUMBER_OF_BYTES=5000"]].concat());
+        assert!((25..28).contains(&said), "{said}");
+        // Of the film this was cut from: more bytes than there are here.
+        let stale = [&frames[..], &["NUMBER_OF_BYTES=5000000000"]].concat();
+        assert_eq!(rate(&stale), counted);
+    });
+}
+
+/// A recording may turn from progressive to interlaced, as television does between a film and a match.
+#[test]
+fn a_recording_that_turns_interlaced_shows_no_combs() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("frame.png");
+        // A tall bar that moves: 9 pictures of 25 a second, then 10 made of 50 fields.
+        let source = fixture("turns-interlaced.ts");
+        let combs = |path: &Path| -> Vec<usize> {
+            let args = [
+                "-fps_mode",
+                "passthrough",
+                "-c:v",
+                "png",
+                "-pix_fmt",
+                "rgb24",
+            ];
+            run(
+                &ffmpeg,
+                path,
+                &[&args[..], &["-f", "image2pipe"]].concat(),
+                &scratch,
+            );
+            let all = fs::read(&scratch).unwrap();
+            let starts = (0..all.len()).filter(|&at| all[at..].starts_with(b"\x89PNG\r\n\x1a\n"));
+            starts
+                .map(|at| {
+                    let file = std::io::Cursor::new(&all[at..]);
+                    let mut reader = png::Decoder::new(file).read_info().unwrap();
+                    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+                    let row = reader.next_frame(&mut pixels).unwrap().width as usize * 3;
+                    // The bar is as high as the picture, so each row is the one above it.
+                    (row..pixels.len())
+                        .filter(|&at| pixels[at].abs_diff(pixels[at - row]) > 100)
+                        .count()
+                })
+                .collect()
+        };
+        let before = combs(&source);
+        assert!(before[..9].iter().all(|&n| n < 200), "{before:?}");
+        assert!(before[10..18].iter().all(|&n| n > 2000), "{before:?}");
+        for (format, quality) in [
+            (Format::WebM, Quality::High),
+            (Format::Mp4, Quality::Medium),
+            (Format::Gif, Quality::High),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, quality, out.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let after = combs(&made);
+            assert!(format == Format::Gif || after.len() == before.len());
+            // The bar jumps a little within a row where the two halves meet.
+            assert!(after.iter().all(|&n| n < 400), "{format:?}: {after:?}");
+        }
+    });
+}
+
+/// Matroska names its codecs itself, and mpv has no name for one it does not know.
+#[test]
+fn a_track_of_a_codec_nobody_knows_is_left_out() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let film = long_film(&ffmpeg, dir.path());
+        let two = dir.path().join("two.mkv");
+        let args = ["-t", "2", "-map", "0:v", "-map", "0:a", "-map", "0:a"];
+        run(&ffmpeg, &film, &[&args[..], &["-c", "copy"]].concat(), &two);
+        let bytes = fs::read(&two).unwrap();
+        let names: Vec<usize> = (0..bytes.len() - 5)
+            .filter(|&at| &bytes[at..at + 5] == b"A_AAC")
+            .collect();
+        assert_eq!(names.len(), 2);
+        let mut wrong = Vec::new();
+        for (track, name) in [(0, b"A_XYZ"), (1, b"A_AC4")] {
+            let mut bytes = bytes.clone();
+            bytes[names[track]..names[track] + 5].copy_from_slice(name);
+            // Not named `.mkv`, so that High makes a new one.
+            let source = dir.path().join(format!("unknown{track}.mk3d"));
+            fs::write(&source, bytes).unwrap();
+            let files = std::slice::from_ref(&source);
+            for format in [
+                Format::Mp4,
+                Format::Mkv,
+                Format::WebM,
+                Format::Mp3,
+                Format::M4a,
+            ] {
+                let out = tempfile::tempdir().unwrap();
+                let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+                if !summary.failed.is_empty() {
+                    wrong.push(format!("{track} to {format:?}: {:?}", summary.failed));
+                    continue;
+                }
+                let made = &summary.made[0];
+                let said = header(&ffmpeg, made);
+                assert_eq!(said.matches("Audio: ").count(), 1, "{format:?}: {said}");
+                assert!((length_and_onset(&ffmpeg, made).0 - 2.0).abs() < 0.1);
+                if VIDEOS.contains(&format) {
+                    assert_eq!(lost(&summary), [Loss::SoundTracks], "{format:?}");
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A phone writes its spatial sound twice, in AAC and in a format of its own that `ffmpeg` cannot
+/// decode, as television does with AC-4.
+#[test]
+fn a_sound_track_nothing_decodes_is_left_out_and_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = moving(&ffmpeg, dir.path(), "aac");
+        let mut wrong = Vec::new();
+        // Of two tracks the second becomes AC-4 by its name; then the only one.
+        for (tracks, name) in [(2, "two.mp4"), (1, "one.mp4")] {
+            let source = dir.path().join(name);
+            let maps = ["-map", "0:v", "-map", "0:a", "-map", "0:a", "-c", "copy"];
+            let args = match tracks {
+                2 => &maps[..],
+                _ => &["-c", "copy"],
+            };
+            run(&ffmpeg, &first, args, &source);
+            let mut bytes = fs::read(&source).unwrap();
+            for (old, new) in [(b"mp4a", b"ac-4"), (b"esds", b"free")] {
+                let at = (0..bytes.len() - 4).rfind(|&at| &bytes[at..at + 4] == old);
+                let at = at.unwrap();
+                bytes[at..at + 4].copy_from_slice(new);
+            }
+            fs::write(&source, bytes).unwrap();
+            for (format, quality) in [
+                (Format::Mkv, Quality::High),
+                (Format::WebM, Quality::High),
+                (Format::Mov, Quality::Medium),
+                (Format::Mp4, Quality::Medium),
+            ] {
+                let out = tempfile::tempdir().unwrap();
+                let files = std::slice::from_ref(&source);
+                let summary = videos(&ffmpeg, &lib, files, format, quality, out.path());
+                let what = format!("{name} to {format:?}");
+                if tracks == 1 {
+                    match &summary.failed[..] {
+                        [
+                            (_, Failure::Refused(Refusal::Unreadable(_) | Refusal::NeedsHardware)),
+                        ] => {}
+                        other => wrong.push(format!("{what}: {other:?}")),
+                    }
+                    continue;
+                }
+                if !matches!(
+                    summary.failed[..],
+                    [] | [(_, Failure::Refused(Refusal::NeedsHardware))]
+                ) {
+                    wrong.push(format!("{what}: {:?}", summary.failed));
+                    continue;
+                }
+                let Some(made) = only_made(&summary, format) else {
+                    continue;
+                };
+                assert_eq!(lost(&summary), [Loss::SoundTracks], "{what}");
+                assert_eq!(
+                    header(&ffmpeg, &made).matches("Audio:").count(),
+                    1,
+                    "{what}"
+                );
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// The header of a clip in H.263 says no size where mpv looks for it; its pictures do.
+#[test]
+fn a_clip_whose_header_says_no_size_is_converted() {
+    with_tools(|ffmpeg, lib| {
+        let source = fixture("h263.3gp");
+        for format in [Format::WebM, Format::Mp4, Format::Gif] {
+            let out = tempfile::tempdir().unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            assert!(header(&ffmpeg, &made).contains("176x144"), "{format:?}");
+        }
+    });
+}
+
+/// No format here keeps the transparency of a picture that is encoded again.
+#[test]
+fn a_picture_that_is_no_longer_see_through_is_told() {
+    with_tools(|ffmpeg, lib| {
+        for (name, copied) in [
+            ("alpha-prores.mov", Format::Mkv),
+            ("alpha-qtrle.mov", Format::Mkv),
+            ("alpha-vp9.webm", Format::Mkv),
+        ] {
+            let source = fixture(name);
+            for (format, quality) in [
+                (copied, Quality::High),
+                (Format::WebM, Quality::Medium),
+                (Format::Gif, Quality::High),
+            ] {
+                let out = tempfile::tempdir().unwrap();
+                let files = std::slice::from_ref(&source);
+                let summary = videos(&ffmpeg, &lib, files, format, quality, out.path());
+                only_made(&summary, format);
+                let told: &[Loss] = match (format, quality) {
+                    (Format::Mkv, Quality::High) => &[],
+                    _ => &[Loss::Alpha],
+                };
+                assert_eq!(lost(&summary), told, "{name} to {format:?}");
+            }
+        }
+    });
+}
+
+fn starts_as(format: Format, bytes: &[u8]) -> bool {
+    let at = |from: usize, magic: &[u8]| bytes.get(from..from + magic.len()) == Some(magic);
+    match format {
+        Format::Jpg => at(0, &[0xFF, 0xD8, 0xFF]),
+        Format::Png => at(0, b"\x89PNG"),
+        Format::WebP => at(0, b"RIFF") && at(8, b"WEBP"),
+        Format::Avif => at(4, b"ftypavif"),
+        Format::Tiff => at(0, b"II*\0") || at(0, b"MM\0*"),
+        Format::Bmp => at(0, b"BM"),
+        Format::Gif => at(0, b"GIF8"),
+        // An uncompressed true colour image.
+        Format::Tga => at(2, &[2]),
+        Format::Qoi => at(0, b"qoif"),
+        _ => false,
+    }
+}
+
+#[test]
+fn thirty_mixed_pictures_go_to_every_format() {
+    with_tools(|ffmpeg, lib| {
+        let tools = (ffmpeg, lib);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let originals = dir.path().join("originals");
+        fs::create_dir_all(&originals).unwrap();
+        let sizes = [(64, 48, false), (48, 64, false), (101, 37, true)];
+        let pngs: Vec<PathBuf> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height, alpha))| {
+                let path = originals.join(format!("o{i}.png"));
+                photo(width, height, alpha).save(&path).unwrap();
+                path
+            })
+            .collect();
+        // One source of every format, of each of the three pictures.
+        let mut sources = vec![(Format::Png, pngs.clone())];
+        for &format in Format::all_for(Kind::Picture) {
+            if format != Format::Png {
+                let choice = Choice {
+                    format,
+                    quality: Quality::High,
+                };
+                let dest = originals.join(format.id());
+                let summary = convert_pictures(choice, &tools, &cache, &pngs, &dest);
+                assert_eq!(summary.failed, [], "{format:?}");
+                sources.push((format, summary.made));
+            }
+        }
+        for &target in Format::all_for(Kind::Picture) {
+            let folder = dir.path().join(format!("to-{}", target.id()));
+            fs::create_dir_all(&folder).unwrap();
+            let others: Vec<&PathBuf> = sources
+                .iter()
+                .filter(|(format, _)| *format != target)
+                .flat_map(|(_, files)| files)
+                .collect();
+            let mut files: Vec<PathBuf> = (0..29)
+                .map(|i| {
+                    let source = others[i % others.len()];
+                    let extension = source.extension().unwrap().to_str().unwrap();
+                    let path = folder.join(format!("p{i:02}.{extension}"));
+                    fs::copy(source, &path).unwrap();
+                    path
+                })
+                .collect();
+            // Cut short, and not of the format it goes to, which would be left alone.
+            let kind = if target == Format::Png {
+                Format::Jpg
+            } else {
+                Format::Png
+            };
+            let whole = &sources.iter().find(|(f, _)| *f == kind).unwrap().1[0];
+            let bytes = fs::read(whole).unwrap();
+            let damaged = folder.join(format!("damaged.{}", kind.extension()));
+            fs::write(&damaged, &bytes[..bytes.len() / 2]).unwrap();
+            files.insert(7, damaged.clone());
+
+            let choice = Choice {
+                format: target,
+                quality: Quality::High,
+            };
+            let dest = folder.join("out");
+            let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
+            let failed: Vec<&PathBuf> = summary.failed.iter().map(|(path, _)| path).collect();
+            assert_eq!(failed, [&damaged], "{target:?}: {:?}", summary.failed);
+            assert_eq!(summary.made.len(), 29, "{target:?}: {summary:?}");
+            assert_eq!(files_in(&dest), 29, "{target:?}");
+            for made in &summary.made {
+                let bytes = fs::read(made).unwrap();
+                assert!(starts_as(target, &bytes), "{}", made.display());
+            }
+        }
+        // The readers and their libmpv are gone with the batch.
+        let kept: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("picture-reader-"))
+            .collect();
+        assert_eq!(kept, Vec::<String>::new());
+    });
+}
+
+/// The time 30 photos of 12 megapixels take, from JPEG and from WebP; with `TIMED_FILE`, 30 copies
+/// of that file instead, and with `TIMED_TARGET` to that format only.
+#[test]
+#[ignore = "measures"]
+fn time_of_thirty_pictures() {
+    with_tools(|ffmpeg, lib| {
+        let tools = (ffmpeg, lib);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let png = dir.path().join("a.png");
+        photo(4032, 3024, false).save(&png).unwrap();
+        let file = std::env::var_os("TIMED_FILE").map(PathBuf::from);
+        let only = std::env::var("TIMED_TARGET").ok();
+        let choice = |format| Choice {
+            format,
+            quality: Quality::High,
+        };
+        let sources = match &file {
+            Some(_) => vec![None],
+            None => vec![Some(Format::Jpg), Some(Format::WebP)],
+        };
+        for source in sources {
+            let name = source.map_or("given", Format::id);
+            let made = dir.path().join(format!("source-{name}"));
+            let original = match source {
+                Some(source) => convert_pictures(
+                    choice(source),
+                    &tools,
+                    &cache,
+                    std::slice::from_ref(&png),
+                    &made,
+                )
+                .made
+                .remove(0),
+                None => {
+                    fs::create_dir_all(&made).unwrap();
+                    file.clone().unwrap()
+                }
+            };
+            let extension = original.extension().unwrap().to_owned();
+            let files: Vec<PathBuf> = (0..30)
+                .map(|i| {
+                    let path = made.join(format!("p{i:02}")).with_extension(&extension);
+                    fs::copy(&original, &path).unwrap();
+                    path
+                })
+                .collect();
+            for target in [Format::Jpg, Format::WebP, Format::Avif] {
+                if only.as_deref().is_some_and(|only| only != target.id()) {
+                    continue;
+                }
+                let dest = dir.path().join(format!("{name}-{}", target.id()));
+                let quality = if source == Some(target) {
+                    Quality::Medium
+                } else {
+                    Quality::High
+                };
+                let choice = Choice {
+                    format: target,
+                    quality,
+                };
+                let started = Instant::now();
+                let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
+                let took = started.elapsed();
+                assert_eq!(summary.made.len(), 30, "{:?}", summary.failed);
+                println!("30 {name} to {target:?}: {took:?}");
+            }
+        }
+    });
+}
+
+/// One conversion, for a measure of its memory from outside: the file in `PEAK_SOURCE` to the
+/// format of `PEAK_FORMAT`.
+#[test]
+#[ignore = "measures"]
+fn one_picture_to_measure() {
+    let (Ok(source), Ok(format)) = (std::env::var("PEAK_SOURCE"), std::env::var("PEAK_FORMAT"))
+    else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let choice = Choice {
+            format: Format::from_id(&format).unwrap(),
+            quality: Quality::High,
+        };
+        let files = [PathBuf::from(source)];
+        // Kept there, when asked, to be the source of another measure.
+        let dest =
+            std::env::var_os("PEAK_OUT").map_or_else(|| dir.path().join("out"), PathBuf::from);
+        let summary = convert_pictures(choice, &(ffmpeg, lib), dir.path(), &files, &dest);
+        assert_eq!(summary.made.len(), 1, "{summary:?}");
+    });
+}
+
+/// The number of frames `ffmpeg` decodes from the animation `path`, which `width` wide.
+fn frames_of(ffmpeg: &Path, path: &Path, width: u32) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let args = [
+        "-fps_mode",
+        "passthrough",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+    ];
+    let out = dir.path().join("frames");
+    run(ffmpeg, path, &args, &out);
+    let bytes = fs::read(out).unwrap();
+    let mut sizes = bytes
+        .windows(8)
+        .enumerate()
+        .filter(|(_, w)| *w == b"\x89PNG\r\n\x1a\n")
+        .map(|(at, _)| u32::from_be_bytes(bytes[at + 16..at + 20].try_into().unwrap()));
+    assert!(sizes.clone().all(|w| w == width), "{path:?}");
+    sizes.by_ref().count()
+}
+
+#[test]
+fn an_animated_gif_becomes_a_webp_and_back() {
+    let film = common::paths::sample("h264-1080p.mp4", false);
+    if !common::paths::sample_or_skip("h264-1080p.mp4", false) {
+        return;
+    }
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let gif = dir.path().join("film.gif");
+        let filter = "fps=10,scale=160:90,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+        run(&ffmpeg, &film, &["-vf", filter, "-frames:v", "20"], &gif);
+        assert_eq!(frames_of(&ffmpeg, &gif, 160), 20);
+        let tools = (ffmpeg.clone(), lib);
+        let cache = dir.path().join("cache");
+        let mut source = gif;
+        for (format, folder) in [(Format::WebP, "webp"), (Format::Gif, "gif")] {
+            let choice = Choice {
+                format,
+                quality: Quality::Medium,
+            };
+            let out = dir.path().join(folder);
+            let summary = convert_pictures(choice, &tools, &cache, &[source], &out);
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), 1);
+            source = summary.made[0].clone();
+            // Old builds of `ffmpeg` do not read an animated WebP.
+            if format == Format::Gif || cfg!(windows) {
+                assert_eq!(frames_of(&ffmpeg, &source, 160), 20, "{format:?}");
+            }
+        }
+    });
+}
+
+/// The names in the folder `dir`, in order.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A GIF is made of the clip by the plan of videos and read as a picture when it is the source, and
+/// SVT-AV1 writes the AVIF and the WebM of one batch.
+#[test]
+fn a_song_a_photo_an_animation_and_a_clip_go_through_one_batch() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |name: &str| dir.path().join(name);
+        noise(&of("song.wav"), 2);
+        photo(320, 240, false).save(of("photo.png")).unwrap();
+        let film = long_film(&ffmpeg, dir.path());
+        let filter = "fps=10,scale=160:90,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+        let args = ["-vf", filter, "-frames:v", "20"];
+        run(&ffmpeg, &film, &args, &of("animation.gif"));
+        let args = ["-t", "2", "-c", "copy"];
+        run(&ffmpeg, &film, &args, &of("clip.mp4"));
+        let files = [
+            ("clip.mp4", Kind::Video),
+            ("animation.gif", Kind::Picture),
+            ("photo.png", Kind::Picture),
+            ("song.wav", Kind::Audio),
+        ];
+        let choice = |format| Choice {
+            format,
+            quality: Quality::High,
+        };
+        let batch = |audio, picture, video| {
+            let out = tempfile::tempdir().unwrap();
+            let choices = Choices {
+                audio: choice(audio),
+                picture: choice(picture),
+                video: choice(video),
+            };
+            let files = files.map(|(name, kind)| (of(name), kind)).to_vec();
+            let tools = (ffmpeg.as_path(), &lib);
+            let summary = to_the_end(tools, dir.path(), files, choices, out.path(), LONGEST);
+            assert_eq!(summary.failed, []);
+            assert_eq!(summary.made.len(), 4, "{summary:?}");
+            (summary, out)
+        };
+
+        let (summary, out) = batch(Format::Flac, Format::WebP, Format::Gif);
+        let made = ["animation.webp", "clip.gif", "photo.webp", "song.flac"];
+        assert_eq!(names_in(out.path()), made);
+        assert_eq!(lost(&summary), []);
+        for name in ["animation.webp", "photo.webp"] {
+            let bytes = fs::read(out.path().join(name)).unwrap();
+            assert!(starts_as(Format::WebP, &bytes), "{name}");
+        }
+        // Old builds of `ffmpeg` do not read an animated WebP.
+        if cfg!(windows) {
+            let animation = out.path().join("animation.webp");
+            assert_eq!(frames_of(&ffmpeg, &animation, 160), 20);
+        }
+        assert!(frames_of(&ffmpeg, &out.path().join("clip.gif"), 480) > 20);
+        assert!(header(&ffmpeg, &out.path().join("song.flac")).contains("Audio: flac"));
+
+        let (summary, out) = batch(Format::Mp3, Format::Avif, Format::WebM);
+        let made = ["animation.avif", "clip.webm", "photo.avif", "song.mp3"];
+        assert_eq!(names_in(out.path()), made);
+        // An AVIF holds one picture.
+        assert_eq!(summary.lost, [(of("animation.gif"), Loss::Animation)]);
+        for name in ["animation.avif", "photo.avif"] {
+            let bytes = fs::read(out.path().join(name)).unwrap();
+            assert!(starts_as(Format::Avif, &bytes), "{name}");
+        }
+        let clip = header(&ffmpeg, &out.path().join("clip.webm"));
+        assert!(clip.contains("Video: av1"), "{clip}");
     });
 }
 

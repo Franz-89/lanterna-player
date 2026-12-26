@@ -141,6 +141,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
             ProcessInfo.processInfo.endActivity(activity)
             sleepActivity = nil
         }
+        controls.createdConvert?.playbackChanged()
         let paused = left.paused
         // The file is at the position of the TV already.
         controls.castPlayer?.run("resume after casting") { try $0.setPaused(paused: paused) }
@@ -192,6 +193,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         controls.castPlayer?.run("pause for casting") { try $0.setPaused(paused: true) }
         sleepActivity = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled, .userInitiated], reason: "Casting to a TV")
+        controls.createdConvert?.playbackChanged()
         onChange?()
         controls.showControlsForCast()
     }

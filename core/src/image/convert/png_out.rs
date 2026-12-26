@@ -54,6 +54,8 @@ pub(in crate::image) struct Ancillary {
 /// Streams one or more full-canvas frames to a PNG file.
 pub(in crate::image) struct PngWriter {
     writer: png::Writer<BufWriter<File>>,
+    /// Bytes of picture data in each chunk of a streamed frame.
+    chunk: usize,
 }
 
 impl PngWriter {
@@ -67,6 +69,20 @@ impl PngWriter {
         spec: PngSpec<'_>,
         ancillary: Ancillary,
     ) -> Result<Self> {
+        Self::start(out, spec, ancillary, false)
+    }
+
+    /// Like [`create_with`](Self::create_with) for a file that is kept: it takes longer to write
+    /// and is smaller.
+    pub(in crate::image) fn create_packed(
+        out: &Path,
+        spec: PngSpec<'_>,
+        ancillary: Ancillary,
+    ) -> Result<Self> {
+        Self::start(out, spec, ancillary, true)
+    }
+
+    fn start(out: &Path, spec: PngSpec<'_>, ancillary: Ancillary, packed: bool) -> Result<Self> {
         let file = File::create(out)?;
         let mut info = png::Info::with_size(spec.width, spec.height);
         info.color_type = spec.color;
@@ -82,7 +98,12 @@ impl PngWriter {
 
         let mut encoder = png::Encoder::with_info(BufWriter::new(file), info)
             .map_err(|e| CoreError::Io(e.to_string()))?;
-        encoder.set_compression(png::Compression::Fast);
+        if packed {
+            encoder.set_deflate_compression(png::DeflateCompression::Level(3));
+            encoder.set_filter(png::Filter::Adaptive);
+        } else {
+            encoder.set_compression(png::Compression::Fast);
+        }
 
         if let Some(anim) = spec.animation {
             encoder
@@ -120,7 +141,9 @@ impl PngWriter {
                 .map_err(|e| CoreError::Io(e.to_string()))?;
         }
 
-        Ok(Self { writer })
+        // Large ones where the file is meant to be kept; else what the crate does.
+        let chunk = if packed { 64 * 1024 } else { 4 * 1024 };
+        Ok(Self { writer, chunk })
     }
 
     pub(in crate::image) fn write_frame(
@@ -147,7 +170,7 @@ impl PngWriter {
     ) -> Result<()> {
         let mut stream = self
             .writer
-            .stream_writer()
+            .stream_writer_with_size(self.chunk)
             .map_err(|e| CoreError::Io(e.to_string()))?;
         fill(&mut stream)?;
         stream.finish().map_err(|e| CoreError::Io(e.to_string()))

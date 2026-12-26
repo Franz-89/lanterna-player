@@ -6,6 +6,7 @@ use crate::cast::media::{
 };
 use crate::convert::read::{AudioFacts, Chapter, Cover};
 use crate::convert::{Format, Kind, Quality};
+use crate::media::encoders::EncoderCaps;
 
 /// What a WAV takes beyond its samples, at most.
 const ROOM: u64 = 64 * 1024;
@@ -49,6 +50,7 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
         depth: 16,
         language: None,
         title: None,
+        bitrate: None,
         delay: std::time::Duration::ZERO,
         over_24_bits: false,
     });
@@ -70,6 +72,7 @@ fn song() -> MediaFacts {
         tags_cut: false,
         chapters: Vec::new(),
         bytes: 160_000,
+        video_facts: Default::default(),
     };
     add_track(&mut facts, 0, 2, 44_100, false);
     facts
@@ -98,7 +101,7 @@ fn plan_to(facts: &MediaFacts, format: Format) -> Plan {
         format,
         quality: Quality::High,
     };
-    plan_media(facts, choice, &caps(), None)
+    plan_media(facts, choice, &caps(), &EncoderCaps::default(), None)
 }
 
 fn work(facts: &MediaFacts) -> Work {
@@ -202,6 +205,7 @@ fn arguments(facts: &MediaFacts, format: Format) -> (Vec<String>, Option<String>
     let (args, picture) = match work.task {
         Task::Ffmpeg(args) => (args, None),
         Task::FfmpegFed { args, picture, .. } => (args, picture.map(|p| p.stream)),
+        Task::Video(_) | Task::Gif(_) | Task::Picture { .. } => panic!("sound only"),
     };
     let args = args.into_iter().map(|a| a.into_string().unwrap()).collect();
     (args, picture, work.lost)
@@ -268,6 +272,7 @@ fn fed(facts: &MediaFacts, format: Format) -> Vec<(String, String)> {
     match work.task {
         Task::Ffmpeg(_) => Vec::new(),
         Task::FfmpegFed { tags, .. } => tags,
+        Task::Video(_) | Task::Gif(_) | Task::Picture { .. } => panic!("sound only"),
     }
 }
 
@@ -477,7 +482,13 @@ fn a_format_that_cannot_be_written_is_refused() {
         quality: Quality::High,
     };
     assert_eq!(
-        plan_media(&song(), choice, &Capabilities::default(), None),
+        plan_media(
+            &song(),
+            choice,
+            &Capabilities::default(),
+            &EncoderCaps::default(),
+            None
+        ),
         Plan::Refuse(Refusal::NotOffered(Format::Wav))
     );
 }
@@ -540,7 +551,13 @@ fn song_of(container: Container, codec: AudioCodec, codec_name: &str) -> MediaFa
 }
 
 fn plan_at(facts: &MediaFacts, format: Format, quality: Quality) -> Plan {
-    plan_media(facts, Choice { format, quality }, &caps(), None)
+    plan_media(
+        facts,
+        Choice { format, quality },
+        &caps(),
+        &EncoderCaps::default(),
+        None,
+    )
 }
 
 #[test]
@@ -610,7 +627,7 @@ fn the_track_heard_is_taken_when_the_file_has_it() {
         let Plan::Work(Work {
             task: Task::Ffmpeg(args),
             ..
-        }) = plan_media(&facts, choice, &caps(), heard)
+        }) = plan_media(&facts, choice, &caps(), &EncoderCaps::default(), heard)
         else {
             panic!("{heard:?}");
         };
@@ -620,6 +637,42 @@ fn the_track_heard_is_taken_when_the_file_has_it() {
     assert_eq!(mapped(Some(0)), "0:0");
     assert_eq!(mapped(None), "0:2");
     assert_eq!(mapped(Some(9)), "0:2");
+}
+
+/// Nobody hears a track that has no decoder, so another one is what was meant.
+#[test]
+fn a_track_nothing_reads_gives_way_to_one_that_can_be_read() {
+    let mut facts = song_of(Container::Mp4, AudioCodec::Aac, "aac");
+    add_track(&mut facts, 2, 2, 44_100, true);
+    add_track(&mut facts, 3, 2, 44_100, false);
+    let mut caps = caps();
+    caps.decoders = ["aac".to_string()].into();
+    let mapped = |facts: &MediaFacts, heard| {
+        let choice = Choice {
+            format: Format::Mp3,
+            quality: Quality::High,
+        };
+        match plan_media(facts, choice, &caps, &EncoderCaps::default(), heard) {
+            Plan::Work(Work {
+                task: Task::Ffmpeg(args),
+                ..
+            }) => args[1].to_str().unwrap().to_owned(),
+            other => format!("{other:?}"),
+        }
+    };
+    for track in &mut facts.audio {
+        track.codec_name = "aac".into();
+    }
+    // The default one, then the one that is heard, then all.
+    facts.audio[1].codec_name = "ac4".into();
+    assert_eq!(mapped(&facts, None), "0:0");
+    assert_eq!(mapped(&facts, Some(2)), "0:0");
+    assert_eq!(mapped(&facts, Some(3)), "0:3");
+    facts.audio[0].codec_name = "ac4".into();
+    assert_eq!(mapped(&facts, Some(0)), "0:3");
+    facts.audio[2].codec_name = "ac4".into();
+    let refused = "Refuse(Unreadable(\"no decoder for \\\"ac4\\\"\"))";
+    assert_eq!(mapped(&facts, None), refused);
 }
 
 #[test]
@@ -664,13 +717,14 @@ fn a_step_by_hand_is_what_the_batch_runs() {
     let run = step(&song(), Format::Wav).unwrap();
     assert_eq!(
         (run.lane, run.args, run.input),
-        (planned.lane, args, vec![])
+        (planned.lane, Some(args), vec![])
     );
     // A title that is not ASCII is given on the standard input, so the step brings it.
     let mut facts = song();
     facts.tags = vec![("title".into(), "Città".into())];
     let run = step(&facts, Format::Wav).unwrap();
-    assert!(run.args.iter().any(|arg| arg == "pipe:0"), "{:?}", run.args);
+    let args = run.args.unwrap();
+    assert!(args.iter().any(|arg| arg == "pipe:0"), "{args:?}");
     assert!(
         String::from_utf8(run.input)
             .unwrap()
@@ -704,6 +758,21 @@ fn an_aiff_that_would_pass_4_gib_is_refused_before_it_is_written() {
             "{container:?}"
         );
     }
+    // The same for the sound of a video, from the track that can be read.
+    let mut film = facts.clone();
+    film.media.container = Container::Mp4;
+    film.media.video = Some(picture());
+    add_track(&mut film, 1, 2, 192_000, true);
+    film.audio[1].codec_name = "ac4".into();
+    film.video_facts.in_parts = vec![0, 1];
+    let mut reads = caps();
+    reads.decoders = [film.audio[0].codec_name.clone()].into();
+    let choice = Choice {
+        format: Format::Aiff,
+        quality: Quality::High,
+    };
+    let planned = plan_media(&film, choice, &reads, &EncoderCaps::default(), Some(1));
+    assert_eq!(planned, Plan::Refuse(Refusal::TooLong));
     // What another container says of its length may be far from it: the file is measured once
     // written.
     for container in [

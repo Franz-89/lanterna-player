@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use lanterna_core as lc;
 use lc::controls::Rect;
-use lc::convert::{Destination, Kind, Notice, Session, Tools};
+use lc::convert::{Destination, Notice, Session, Tools};
 use lc::engine::mpv::MpvLib;
 use lc::panels::convert::{
     BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
@@ -311,22 +311,6 @@ impl Converter {
     fn scene_of(&self, c: &ConvertPanel) -> ConvertScene {
         let parts = c.parts();
         let blocks = c.blocks();
-        // The qualities of a kind are one control when they stand side by side.
-        let row = |kind: Kind| -> Option<Rect> {
-            let mut of_kind = parts
-                .iter()
-                .filter(|p| matches!(p.part, Part::Quality(k, _) if k == kind));
-            let first = of_kind.next()?.rect;
-            let mut right = first.right();
-            for p in of_kind {
-                if p.rect.y != first.y {
-                    return None;
-                }
-                right = right.max(p.rect.right());
-            }
-            Some(Rect::new(first.x, first.y, right - first.x, first.h))
-        };
-        let rows = [Kind::Audio, Kind::Picture, Kind::Video].map(|kind| (kind, row(kind)));
         let block_id = |i: usize| format!("block {:?}", blocks[i].id);
         let order = c
             .reading_order()
@@ -369,8 +353,7 @@ impl Converter {
                     hovered: c.hot == Some(p.part) && p.enabled,
                     pressed: c.pressed == Some(p.part) && p.enabled,
                     focused: focus == Some(p.part),
-                    joined: matches!(p.part, Part::Quality(kind, _)
-                        if rows.iter().any(|(k, row)| *k == kind && row.is_some())),
+                    joined: p.joined,
                 })
                 .collect(),
             blocks: blocks
@@ -397,10 +380,7 @@ impl Converter {
                 })
                 .collect(),
             order,
-            frames: rows
-                .into_iter()
-                .filter_map(|(_, row)| row.map(Into::into))
-                .collect(),
+            frames: c.frames().into_iter().map(Into::into).collect(),
             focus: focus.map(part_id),
         }
     }
@@ -715,6 +695,15 @@ impl Converter {
     /// Whether a batch runs or is about to: quitting would stop it.
     pub fn busy(&self) -> bool {
         self.with(|s| s.session.as_ref().is_some_and(Session::busy))
+    }
+
+    /// Whether a video plays or is cast, which leaves the batch less of the graphics card.
+    pub fn set_playing(&self, playing: bool) {
+        self.with(|s| {
+            if let Some(session) = s.session.as_mut() {
+                session.set_playing(playing);
+            }
+        });
     }
 
     pub fn cancel(&self) {

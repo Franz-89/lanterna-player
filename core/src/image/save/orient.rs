@@ -54,12 +54,38 @@ fn turned<T: Copy + Default + Send + Sync>(
     let mut out = vec![T::default(); data.len()];
     out.par_chunks_mut(out_width * channels)
         .enumerate()
-        .for_each(|(y, row)| {
-            for (x, px) in row.chunks_exact_mut(channels).enumerate() {
-                let (sx, sy) = source_of(orientation, (x, y), (width, height));
-                let at = (sy * width + sx) * channels;
-                px.copy_from_slice(&data[at..at + channels]);
-            }
-        });
+        .for_each(|(y, row)| turn_row(data, row, y, channels, orientation, (width, height)));
     out
+}
+
+/// The row `y` of the upright picture.
+fn turn_row<T: Copy>(
+    data: &[T],
+    row: &mut [T],
+    y: usize,
+    channels: usize,
+    orientation: u8,
+    (width, height): (usize, usize),
+) {
+    for (x, px) in row.chunks_exact_mut(channels).enumerate() {
+        let (sx, sy) = source_of(orientation, (x, y), (width, height));
+        let at = (sy * width + sx) * channels;
+        px.copy_from_slice(&data[at..at + channels]);
+    }
+}
+
+/// The samples of `data`, a picture of `width` x `height`, turned upright into `out` of the same
+/// length, on the calling thread only.
+pub(in crate::image) fn turn_here<T: Copy>(
+    data: &[T],
+    channels: usize,
+    orientation: u8,
+    (width, height): (usize, usize),
+    out: &mut [T],
+) {
+    let out_width = if orientation >= 5 { height } else { width };
+    let rows = out.chunks_exact_mut(out_width * channels);
+    for (y, row) in rows.enumerate() {
+        turn_row(data, row, y, channels, orientation, (width, height));
+    }
 }
