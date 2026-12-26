@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::alpha;
 use super::integrity;
 use crate::common::util::{folder, is_writable};
 use crate::image::format::ImageFormat;
@@ -145,6 +146,19 @@ impl Facts {
         let sniffed = sniff(path)?;
         let meta = meta::read(path);
         Some(Self { sniffed, meta })
+    }
+
+    /// The format an edited picture of this file is saved in: that of [`OutputFormat::of`], but a
+    /// PNG for a HEIC whose transparency can be read.
+    pub(super) fn output_format(&self, path: &Path) -> OutputFormat {
+        let format = self.sniffed.format;
+        let transparent = format == ImageFormat::Heif
+            && alpha::plane(path, format).is_some_and(|plane| !plane.moving);
+        if transparent {
+            OutputFormat::Png
+        } else {
+            OutputFormat::of(format)
+        }
     }
 
     /// Whether the picture can be edited at all.

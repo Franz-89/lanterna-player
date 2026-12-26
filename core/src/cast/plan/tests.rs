@@ -678,3 +678,34 @@ fn mp3_flac_and_m4a_are_direct_on_the_lg_and_on_a_generic_profile() {
         }
     ));
 }
+
+/// A real file, so that the name of its subtitles is the one libmpv gives.
+#[test]
+fn the_webvtt_of_a_webm_file_is_cast_as_text() {
+    let file = crate::convert::paths::repo_root().join("core/tests/fixtures/convert/webvtt.webm");
+    crate::convert::libmpv::run_mpv(60, move |dll| {
+        let lib = crate::engine::mpv::MpvLib::load(&dll).unwrap();
+        let media = crate::convert::Reader::new(&lib)
+            .unwrap()
+            .media(&file, &std::sync::atomic::AtomicBool::new(false))
+            .unwrap()
+            .media;
+        let track = media.subtitles[0].id;
+        assert_eq!(media.subtitles[0].codec, SubCodec::WebVtt);
+        let prefs = CastPrefs {
+            sub_track: Some(track),
+            ..CastPrefs::default()
+        };
+        let plan = decide(&media, &generic(), &prefs, &ALL).unwrap();
+        assert!(
+            !plan.reasons.contains(&Reason::ImageSubtitles),
+            "{:?}",
+            plan.reasons
+        );
+        assert!(
+            matches!(plan.subtitles, SubAction::Sidecar { track_id, .. } if track_id == track),
+            "{:?}",
+            plan.subtitles
+        );
+    });
+}

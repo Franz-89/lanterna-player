@@ -626,8 +626,6 @@ fn subtitles_are_kept_as_each_format_takes_them() {
         SubCodec::MovText,
         SubCodec::Pgs,
         SubCodec::WebVtt,
-        // What mpv calls the WebVTT of WebM and of Matroska.
-        SubCodec::Other("webvtt-webm".into()),
     ] {
         add_subtitles(&mut facts, codec);
     }
@@ -644,14 +642,7 @@ fn subtitles_are_kept_as_each_format_takes_them() {
     assert_eq!(
         of(Format::Mkv),
         (
-            vec![
-                (10, Copy),
-                (11, Copy),
-                (12, Srt),
-                (13, Copy),
-                (14, Copy),
-                (15, Copy)
-            ],
+            vec![(10, Copy), (11, Copy), (12, Srt), (13, Copy), (14, Copy)],
             vec![]
         )
     );
@@ -659,26 +650,14 @@ fn subtitles_are_kept_as_each_format_takes_them() {
         assert_eq!(
             of(format),
             (
-                vec![
-                    (10, MovText),
-                    (11, MovText),
-                    (12, Copy),
-                    (14, MovText),
-                    (15, MovText)
-                ],
+                vec![(10, MovText), (11, MovText), (12, Copy), (14, MovText)],
                 vec![Loss::SubtitleStyle, Loss::PictureSubtitles]
             )
         );
     }
     assert_eq!(
         of(Format::WebM).0,
-        [
-            (10, WebVtt),
-            (11, WebVtt),
-            (12, WebVtt),
-            (14, Copy),
-            (15, Copy)
-        ]
+        [(10, WebVtt), (11, WebVtt), (12, WebVtt), (14, Copy)]
     );
 }
 

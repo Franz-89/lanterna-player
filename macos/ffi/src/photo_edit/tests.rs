@@ -147,5 +147,14 @@ fn a_failure_says_why_in_the_language_of_the_interface() {
     let message = failure.message();
     assert!(!message.is_empty() && !message.contains('_'), "{message}");
     assert!(!edit_file_changed_text().contains('_'));
-    assert!(edit_saved_text("/tmp/a/beach.jpg".into()).contains("beach.jpg"));
+    for without_transparency in [false, true] {
+        let text = edit_saved_text("/tmp/a/beach.jpg".into(), without_transparency);
+        // Without the texts of the app, a message is its own name.
+        let id = if without_transparency {
+            "edit_saved_without_transparency"
+        } else {
+            "edit_saved"
+        };
+        assert!(text == id || text.contains("beach.jpg"), "{text}");
+    }
 }

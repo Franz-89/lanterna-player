@@ -5,9 +5,9 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T11:13:53+01:00
+timestamp: 2026-12-26T15:56:51+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/media/encoders.rs, core/src/media/encoders/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 36a8520da6a0
+src_hash: 8ad485fe408b
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports
@@ -20,7 +20,7 @@ ENTRY: core/src/cast/mod.rs re-exports
 - input: `CastMedia::from_mpv(...)` in `media.rs` (container, video/audio/subtitle streams, HDR, bit depth)
 FLOW:
 1. `decide`: video copyable only when codec, size, bit depth and HDR kind fit the `DeviceProfile` (else `Reason::*` and encode); audio track = prefs track else file default; the TV plays only the default track, so another track → remux; container unsupported → remux; copied codec that the remux container cannot carry → convert (`CannotRemux`).
-2. Subtitles: none; `Embedded` (Direct only, TV shows it); `Sidecar` SRT served next to the video (`CaptionInfo.sec`); `BurnIn` for picture subtitles, for TVs without external SRT, and for ASS/SSA when `keep_sub_style` and an H.264 encoder exists (forces convert).
+2. Subtitles: none; `Embedded` (Direct only, TV shows it); `Sidecar` SRT served next to the video (`CaptionInfo.sec`); `BurnIn` for picture subtitles, for TVs without external SRT, and for ASS/SSA when `keep_sub_style` and an H.264 encoder exists (forces convert). WebVTT is text under both of mpv's names (`webvtt`, and `webvtt-webm` in WebM and Matroska).
 3. Direct: file served with byte ranges (`serve_file`). Remux/Convert: `FfmpegSource::open(start)` spawns ffmpeg at `-ss start -copyts`, MPEG-TS on stdout (audio-only: AAC ADTS); dropping the reader kills ffmpeg.
 4. The stream length is unknown, so `estimate_len` (bitrate table `video_bitrate`, audio 192 k AAC / 448 k AC-3, margins 1.08 remux, 1.15 convert) is the `Content-Length`; a request for byte N starts ffmpeg at the matching time (linear map); a seek made by Lanterna sets `seek_hint(t)` first so the restart is exact.
 5. HDR to SDR: `tonemap` plan flag; filter depends on encoder (AMD `vpp_amf` clips highlights → `Reason::HdrToneMapClipped`; Intel VA-API `tonemap_vaapi`; otherwise frames are only re-tagged BT.709 → `HdrToneMapFlat`). UI shows a colours notice.
