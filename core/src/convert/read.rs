@@ -422,9 +422,10 @@ impl Load<'_> {
         }
         let list = self.mpv.get_property_node("track-list").map_err(tool)?;
         let tracks = list.as_array().unwrap_or_default();
-        let picture = tracks.iter().find(|t| {
-            text(t, "type") == Some("video") && !flag(t, "albumart") && !flag(t, "image")
-        });
+        // The one `CastMedia` takes: a video of one picture too, which mpv lists as an image.
+        let picture = tracks
+            .iter()
+            .find(|t| text(t, "type") == Some("video") && !flag(t, "albumart"));
         // Read before any wait for a decoder, during which the file may end.
         let tags = self
             .mpv
@@ -451,12 +452,9 @@ impl Load<'_> {
             .mpv
             .get_property_string("video-params/pixelformat")
             .ok();
-        let pixel_format = decoded_format.as_deref().or_else(|| {
-            tracks
-                .iter()
-                .find(|t| text(t, "type") == Some("video") && !flag(t, "albumart"))
-                .and_then(|t| text(t, "format-name"))
-        });
+        let pixel_format = decoded_format
+            .as_deref()
+            .or_else(|| picture.and_then(|t| text(t, "format-name")));
         let mut media =
             CastMedia::from_mpv(&format, duration, &list, pixel_format, gamma.as_deref());
         // Casting takes Sony Wave64 for WAV; converting it to WAV is real work.

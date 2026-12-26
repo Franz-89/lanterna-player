@@ -4295,6 +4295,38 @@ fn a_slow_source_is_not_filled_up_with_doubles() {
     });
 }
 
+/// libmpv lists a video of one picture as an image, and what that is shows only once it is decoded
+/// all the same.
+#[test]
+fn a_video_of_one_picture_says_its_colours() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("one.yuv");
+        fs::write(&raw, patches_frame(&WIDE_PATCHES)).unwrap();
+        let source = dir.path().join("one.mkv");
+        let input = "-f rawvideo -pix_fmt yuv420p10le -s 1280x720 -r 12";
+        let input: Vec<&str> = input.split(' ').collect();
+        let tags =
+            "setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084";
+        small_video(&ffmpeg, &input, &raw, &["-vf", tags], &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        for _ in 0..10 {
+            let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+            let video = facts.media.video.unwrap();
+            assert_eq!((video.hdr, video.bit_depth), (Hdr::Hdr10, 10));
+            let colour = facts.video_facts.colour;
+            let said = [
+                colour.range,
+                colour.matrix,
+                colour.primaries,
+                colour.transfer,
+            ];
+            let expected = ["tv", "bt2020nc", "bt2020", "smpte2084"];
+            assert_eq!(said, expected.map(Some));
+        }
+    });
+}
+
 /// The wide gamut of BT.2020 without HDR, and HD that says nothing of its colours: a GIF shows both
 /// as they were meant.
 #[test]

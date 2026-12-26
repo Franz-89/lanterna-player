@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T03:25:54+01:00
+timestamp: 2026-12-26T03:48:43+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
-src_hash: 7abdce2a81a0
+src_hash: 174116911259
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -148,7 +148,7 @@ GOTCHAS: Media Foundation (`h264_mf`) marks a full-range picture as limited rang
 - `ffmpeg` older than version 8 does not print when a stream starts: with the system's one (Linux without Flatpak) no silence is added, and the tests of late tracks skip, with a line.
 - `ffmpeg` counts the times of a TS from the first stream it is asked for, not from the file's start, hence `asetpts` and `adelay` rather than `aresample=first_pts=0`. A gap within a track is not filled.
 - `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,nototal.webm,chapters.m4a}` were made with a desktop `ffmpeg` (the bundled one of the time had no encoder for most): the first four have a duration that is unknown or far too short (20, 20, 10 and 10 s long). The bundled `ffmpeg` (`libmpv-bin-3`, pinned in `ci.yml` and `release.yml`) writes all eight; tests skip, with a line, the formats another one (the system's on Linux) lacks.
-- `track-list` `format-name` has no value for ALAC, nor for any sound of MOV and Matroska (PCM says its bits by its name), and for video it may lack the depth: `video-params/pixelformat` is read after decoding.
+- `track-list` `format-name` has no value for ALAC, nor for any sound of MOV and Matroska (PCM says its bits by its name), and for video it may lack the depth: `video-params/pixelformat` is read after decoding. libmpv lists a video of a single picture as an image (`image` in `track-list`). It is the main video all the same, and its decoder is waited for: its colours, HDR and depth show nowhere else.
 - mpv reads Matroska itself: an attached cover has no `ff-index` and is mapped as `0:disp:attached_pic:<n>?`. `metadata` of an Ogg file holds the stream's tags.
 - A name that is not valid UTF-8 is `Unreadable`: mpv commands take text. `ffmpeg -muxers` prints `d` in a column of its own after `E` for devices, and one line may name several muxers separated by commas.
 - A journal stays when a listed file cannot be removed (still open in a program that outlived Lanterna); the next batch tries again.
