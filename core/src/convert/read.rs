@@ -12,6 +12,7 @@ use super::{Failure, Format, Refusal};
 use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
+use crate::media::formats::lower_extension;
 use crate::video360::projection;
 
 mod data;
@@ -671,10 +672,7 @@ impl Load<'_> {
 /// What the name of the file and its container say beyond what mpv does.
 fn file_facts(facts: &mut MediaFacts, path: &Path, cancel: &AtomicBool) {
     let video = &mut facts.video_facts;
-    video.extension = path
-        .extension()
-        .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
+    video.extension = lower_extension(path).unwrap_or_default();
     if facts.media.container == Container::Mp4
         && let Ok(mut file) = fs::File::open(path)
     {

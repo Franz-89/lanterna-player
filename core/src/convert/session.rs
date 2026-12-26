@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Unmade, Writer};
+use super::output::name_key;
 use super::plan::{Facts, Loss, Plan, Task, plan_file};
 use super::read::is_address;
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
 use crate::image::save::Dropped;
 use crate::media::encoders::{EncoderCaps, ProbeCase};
-use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path};
+use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path, lower_extension};
 use crate::media::profile::{BarSet, MediaProfile};
 
 mod reading;
@@ -630,14 +631,14 @@ impl Session {
     /// What the files of `kind` become, when that format is offered.
     pub fn choose(&mut self, kind: Kind, format: Format) {
         if !self.running() && self.offered(kind).contains(&format) {
-            choice_mut(&mut self.saved.choices, kind).format = format;
+            self.saved.choices.of_mut(kind).format = format;
             self.recount();
         }
     }
 
     pub fn set_quality(&mut self, kind: Kind, quality: Quality) {
         if !self.running() {
-            choice_mut(&mut self.saved.choices, kind).quality = quality;
+            self.saved.choices.of_mut(kind).quality = quality;
             self.recount();
         }
     }
@@ -1190,11 +1191,7 @@ impl Session {
     /// The choice for `kind`: what was saved, with the first format offered when this build cannot
     /// write the saved one.
     fn choice(&self, kind: Kind) -> Choice {
-        let mut choice = match kind {
-            Kind::Audio => self.saved.choices.audio,
-            Kind::Picture => self.saved.choices.picture,
-            Kind::Video => self.saved.choices.video,
-        };
+        let mut choice = self.saved.choices.of(kind);
         let offered = self.offered(kind);
         if let Some(&first) = offered.first()
             && !offered.contains(&choice.format)
@@ -1243,13 +1240,14 @@ fn count(
     let (Some(Some(facts)), Some(capabilities)) = (&file.read, &planning.capabilities) else {
         return;
     };
-    let (choice, encoders) = match file.kind {
-        Kind::Audio => (planning.choices.audio, EncoderCaps::default()),
-        Kind::Picture => (planning.choices.picture, EncoderCaps::default()),
+    let choice = planning.choices.of(file.kind);
+    // Only a video is asked about the card, and it waits for the answer.
+    let encoders = match file.kind {
         Kind::Video => match planning.encoders {
-            Some(encoders) => (planning.choices.video, encoders),
+            Some(encoders) => encoders,
             None => return,
         },
+        Kind::Audio | Kind::Picture => EncoderCaps::default(),
     };
     let heard = open.filter(|open| open.holds(file)).map(|open| open.stream);
     let ffmpeg = planning.tools.ffmpeg.as_deref();
@@ -1345,10 +1343,7 @@ pub(super) fn bar_kind(kind: MediaKind) -> Option<Kind> {
 fn never_converted(path: &Path) -> bool {
     is_address(path)
         || kind_of_path(path).is_some_and(|kind| !converted(kind))
-        || path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| SUBTITLE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        || lower_extension(path).is_some_and(|e| SUBTITLE_EXTENSIONS.contains(&e.as_str()))
 }
 
 /// The kind of a file that can be converted.
@@ -1375,17 +1370,5 @@ fn key(folder: &Path, path: &Path) -> OsString {
     if let Some(plain) = path.to_str().and_then(without_verbatim_prefix) {
         path = plain.into();
     }
-    if cfg!(any(windows, target_os = "macos")) {
-        path.to_string_lossy().to_lowercase().into()
-    } else {
-        path.into()
-    }
-}
-
-fn choice_mut(choices: &mut Choices, kind: Kind) -> &mut Choice {
-    match kind {
-        Kind::Audio => &mut choices.audio,
-        Kind::Picture => &mut choices.picture,
-        Kind::Video => &mut choices.video,
-    }
+    name_key(&path)
 }

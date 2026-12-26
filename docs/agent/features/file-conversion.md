@@ -5,15 +5,15 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T05:36:26+01:00
+timestamp: 2026-12-26T05:41:11+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
-src_hash: 8121b650b06d
+src_hash: 7d226f07e444
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `available()` → whether the apps offer conversion: the "Convert…" entry of the menus (`menu::Action::Convert`, features/menus) and a button of the start screen
 - `Capabilities::probe(ffmpeg)` → `Capabilities::formats(kind)`: what can be offered
-- `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice`, `Choices`
+- `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice`, `Choices` (`of(kind)`: the choice of a kind)
 - `ffmpeg_step(facts, choice, caps, ffmpeg, source)` → `Step` (the lane, the `ffmpeg` arguments and what goes on its standard input; a cover is taken out here): what the bench runs by hand, `None` for a file not converted, an error when its cover cannot be taken out. No arguments (`Step::args`) where a batch does more than one run, as for a video. It takes the default sound track and asks `ffmpeg` nothing about it, which a batch does; `kind_of(path)`: the kind of a file by its name, `None` when never converted
 - `input_formats()`: the openable kinds that can be converted, for the picker of files to add
 - `convert/failure.rs`: `Failure`, `Refusal` (why a file was not converted)

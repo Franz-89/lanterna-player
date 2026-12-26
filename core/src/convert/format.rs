@@ -189,6 +189,25 @@ pub struct Choices {
     pub video: Choice,
 }
 
+impl Choices {
+    /// The choice for the files of `kind`.
+    pub const fn of(&self, kind: Kind) -> Choice {
+        match kind {
+            Kind::Audio => self.audio,
+            Kind::Picture => self.picture,
+            Kind::Video => self.video,
+        }
+    }
+
+    pub(crate) fn of_mut(&mut self, kind: Kind) -> &mut Choice {
+        match kind {
+            Kind::Audio => &mut self.audio,
+            Kind::Picture => &mut self.picture,
+            Kind::Video => &mut self.video,
+        }
+    }
+}
+
 impl Default for Choices {
     fn default() -> Self {
         let choice = |format| Choice {

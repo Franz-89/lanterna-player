@@ -105,7 +105,7 @@ fn numbered(dir: &Path, stem: &OsStr, number: u32, extension: &str) -> PathBuf {
 }
 
 /// What makes two paths the same file on the usual file system of this computer.
-fn name_key(path: &Path) -> OsString {
+pub(super) fn name_key(path: &Path) -> OsString {
     if cfg!(any(windows, target_os = "macos")) {
         path.to_string_lossy().to_lowercase().into()
     } else {

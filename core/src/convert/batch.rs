@@ -1209,14 +1209,6 @@ impl Shared {
         self.cancel.load(Ordering::SeqCst)
     }
 
-    fn choice(&self, kind: Kind) -> Choice {
-        match kind {
-            Kind::Audio => self.choices.audio,
-            Kind::Picture => self.choices.picture,
-            Kind::Video => self.choices.video,
-        }
-    }
-
     /// Gives each file the name of its output, in list order, and hands it to the workers: the
     /// disk is asked about each name, which on a slow folder takes long with many files.
     fn give_names(&self) {
@@ -1228,7 +1220,7 @@ impl Shared {
             }
             #[cfg(test)]
             self.writer.naming(index);
-            let format = self.choice(*kind).format;
+            let format = self.choices.of(*kind).format;
             let reservation = names.reserve(source, &self.dest, format);
             lock(&self.queue).unread.push_back((index, reservation));
             self.work.notify_all();
@@ -1373,7 +1365,7 @@ impl Shared {
         let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
         let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
-        let choice = self.choice(*kind);
+        let choice = self.choices.of(*kind);
         self.ask_about_the_track(source, choice.format, heard, capabilities, &mut facts)?;
         // Only a video is asked about the card.
         let card = match choice.format.is_video() {
@@ -1404,7 +1396,7 @@ impl Shared {
                 Err(refusal) => return Ok(Plan::Refuse(refusal)),
             },
         };
-        let choice = self.choice(Kind::Picture);
+        let choice = self.choices.of(Kind::Picture);
         let ffmpeg = self.tools.ffmpeg.as_deref();
         let (facts, card) = (Facts::Picture(facts), EncoderCaps::default());
         Ok(plan_file(&facts, choice, capabilities, &card, None, ffmpeg))
@@ -1466,7 +1458,7 @@ impl Shared {
                         _ => &job.work.lost,
                     };
                     let outcome = Outcome::Made {
-                        not_smaller: not_smaller(self.choice(kind), kind, original, made),
+                        not_smaller: not_smaller(self.choices.of(kind), kind, original, made),
                         without_card: matches!(&job.work.task, Task::Video(plan) if plan.stands_in()),
                         lost: once_each(planned, found),
                         path,
@@ -1644,7 +1636,7 @@ impl Shared {
                 }
                 unmade => unmade,
             })?;
-        let format = self.choice(self.files[job.index].1).format;
+        let format = self.choices.of(self.files[job.index].1).format;
         if fs::metadata(file.path()).is_ok_and(|m| audio::past_limit(format, m.len())) {
             return Err(Failure::Refused(Refusal::TooLong).into());
         }
