@@ -1,6 +1,5 @@
 //! Drawing of the conversion panel: what the model places is painted where it says.
 
-use lanterna_core::convert::Kind;
 use lanterna_core::panels::viewport_height;
 use lanterna_kit::controls::{draw_choice_face, draw_control_frame};
 
@@ -36,22 +35,6 @@ pub fn draw(p: &ConvertPanel, c: &Canvas) -> Result<()> {
     result
 }
 
-/// The rectangle around the qualities of `kind` when they stand side by side: they are one control.
-fn segmented(parts: &[PartView], kind: Kind) -> Option<Rect> {
-    let mut of_kind = parts
-        .iter()
-        .filter(|p| matches!(p.part, Part::Quality(k, _) if k == kind));
-    let first = of_kind.next()?.rect;
-    let mut right = first.right();
-    for p in of_kind {
-        if p.rect.y != first.y {
-            return None;
-        }
-        right = right.max(p.rect.right());
-    }
-    Some(Rect::new(first.x, first.y, right - first.x, first.h))
-}
-
 fn draw_content(p: &ConvertPanel, c: &Canvas) -> Result<()> {
     for block in p.blocks() {
         let r = block.rect;
@@ -77,25 +60,16 @@ fn draw_content(p: &ConvertPanel, c: &Canvas) -> Result<()> {
             }
         }
     }
-    let parts = p.parts();
-    let joined: Vec<Kind> = [Kind::Audio, Kind::Picture, Kind::Video]
-        .into_iter()
-        .filter(|&kind| {
-            let frame = segmented(&parts, kind);
-            if let Some(frame) = frame {
-                draw_control_frame(c, frame, false);
-            }
-            frame.is_some()
-        })
-        .collect();
-    for part in parts.iter().filter(|part| part.part != Part::Close) {
-        let in_row = matches!(part.part, Part::Quality(kind, _) if joined.contains(&kind));
-        draw_part(p, c, part, in_row)?;
+    for frame in p.frames() {
+        draw_control_frame(c, frame, false);
+    }
+    for part in p.parts().iter().filter(|part| part.part != Part::Close) {
+        draw_part(p, c, part)?;
     }
     Ok(())
 }
 
-fn draw_part(p: &ConvertPanel, c: &Canvas, part: &PartView, in_row: bool) -> Result<()> {
+fn draw_part(p: &ConvertPanel, c: &Canvas, part: &PartView) -> Result<()> {
     let r = part.rect;
     let focused = p.focus_visible && p.focus == part.part;
     let radius = theme::CONTROL_RADIUS;
@@ -126,7 +100,7 @@ fn draw_part(p: &ConvertPanel, c: &Canvas, part: &PartView, in_row: bool) -> Res
         None => part.primary && part.enabled,
     };
     let face = r.inflate(-3.0, -3.0);
-    if !in_row {
+    if !part.joined {
         draw_control_frame(c, r, false);
     }
     draw_choice_face(c, face, radius - 3.0, raised, hovered)?;
@@ -134,7 +108,7 @@ fn draw_part(p: &ConvertPanel, c: &Canvas, part: &PartView, in_row: bool) -> Res
         c.stroke_rrect(r, radius, 1.5, theme::WARM);
     }
     if focused {
-        let (ring, corner) = if in_row {
+        let (ring, corner) = if part.joined {
             (face, radius - 3.0)
         } else {
             (r, radius)

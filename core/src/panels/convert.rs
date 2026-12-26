@@ -110,6 +110,9 @@ pub struct PartView {
     pub enabled: bool,
     /// The button the panel is waiting for.
     pub primary: bool,
+    /// A quality that stands beside the others of its row: they are one control, with one of
+    /// [`ConvertPanel::frames`] around them.
+    pub joined: bool,
 }
 
 /// What a block says, whatever else is shown around it: the apps tell the texts apart by it.
@@ -287,6 +290,23 @@ impl ConvertPanel {
             }
         }
         parts
+    }
+
+    /// What is drawn around the qualities that stand side by side, one for each kind of file,
+    /// scrolled.
+    pub fn frames(&self) -> Vec<Rect> {
+        let parts = self.parts();
+        [Kind::Audio, Kind::Picture, Kind::Video]
+            .into_iter()
+            .filter_map(|kind| {
+                let mut row = parts
+                    .iter()
+                    .filter(|p| matches!(p.part, Part::Quality(k, _) if k == kind && p.joined));
+                let first = row.next()?.rect;
+                let right = row.fold(first.right(), |right, p| right.max(p.rect.right()));
+                Some(Rect::new(first.x, first.y, right - first.x, first.h))
+            })
+            .collect()
     }
 
     /// What is only shown, from the top, scrolled.
@@ -584,6 +604,7 @@ impl Page<'_> {
             selected: None,
             enabled: true,
             primary: false,
+            joined: false,
         });
         self.parts.last_mut()
     }
@@ -799,8 +820,11 @@ impl Page<'_> {
                 (Part::Quality(group.kind, i), text, name)
             })
             .collect();
-        for (part, (quality, _)) in self.row(buttons, 0.0).iter_mut().zip(QUALITIES) {
+        let row = self.row(buttons, 0.0);
+        let side_by_side = row.windows(2).all(|two| two[0].rect.y == two[1].rect.y);
+        for (part, (quality, _)) in row.iter_mut().zip(QUALITIES) {
             part.selected = Some(group.choice.quality == quality);
+            part.joined = side_by_side;
         }
     }
 

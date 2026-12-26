@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T05:41:11+01:00
+timestamp: 2026-12-26T05:45:21+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
-src_hash: 7d226f07e444
+src_hash: 73db99cb9fbf
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -32,7 +32,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/video/args.rs`: `args(plan, host, on_card, matrix, attached)` → `Args` (before and after the input); `decodes_on_card(plan)`
 - `convert/video/quality.rs` (crate only): `quality_args(Encoder, OutVideo, ten_bit, Quality, source_bitrate, pixels_per_second)` → the arguments after `-c:v`; `Encoder::{Hardware(HwEncoder), SvtAv1}`
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
-- `core/src/panels/convert.rs` (`panels::convert::ConvertPanel`): the panel model - `new(view, width, height, PanelTexts)`, `update`, `set_size`, `title`, `parts` → `PartView` (Tab order), `blocks` → `Block` (what is only shown, told apart by its `BlockId`), `reading_order` → `Item`, `focus_part`, `hit` / `under` (greyed parts too), `takes(key)`, `click`/`key` → `Outcome`, `scroll_by`, `scroll_key`; `failures_name` (the name of the list of failed files), `cut_path(path, fits)`, `frame_wait(drawn, now)` (a wake-up waits for the next frame), `finished_notice(notice, text)` (a batch that ended, with its failures, or one that did not start)
+- `core/src/panels/convert.rs` (`panels::convert::ConvertPanel`): the panel model - `new(view, width, height, PanelTexts)`, `update`, `set_size`, `title`, `parts` → `PartView` (Tab order), `frames` (one around the qualities of a kind that stand side by side, whose parts are `joined`), `blocks` → `Block` (what is only shown, told apart by its `BlockId`), `reading_order` → `Item`, `focus_part`, `hit` / `under` (greyed parts too), `takes(key)`, `click`/`key` → `Outcome`, `scroll_by`, `scroll_key`; `failures_name` (the name of the list of failed files), `cut_path(path, fits)`, `frame_wait(drawn, now)` (a wake-up waits for the next frame), `finished_notice(notice, text)` (a batch that ended, with its failures, or one that did not start)
 - Windows `windows/src/panels/convert.rs` (`ConvertState`, `App::convert`), `convert/ui.rs` (`open_convert`, outcomes, wake-ups, drop, close question), `convert/drop_target.rs` (the pointer of a drag), `convert/draw.rs`
 - Linux `linux/src/panels/convert.rs` (`ConvertState`, `Inner::convert`, `draw`, what needs no window), `convert/ui.rs` (`open_convert`, outcomes, wake-ups, drop, close question, show in folder), `a11y/convert.rs` (`convert_specs`)
 - macOS `macos/ffi/src/convert.rs` (object `Converter`: the session and the panel model behind one lock, `scene()` → `ConvertScene`; foreign trait `ConvertHost`), `panels/convert/ConvertController.swift` (`ControlsController.convert`: pickers, wake-ups, awake, drops, the question before quitting), `ConvertPanelView.swift` with `ConvertContentView+{Drawing,Accessibility}.swift`, `ConvertRules.swift` (what needs no window), `SettingsController+Convert.swift`

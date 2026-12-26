@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lanterna_core::convert::{
-    Choice, Destination, Failure, Format, Group, Phase, Progress, Quality, Summary, View,
+    Choice, Destination, Failure, Format, Group, Kind, Phase, Progress, Quality, Summary, View,
 };
 use lanterna_core::panels::settings::NoteSetting;
 

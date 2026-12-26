@@ -607,6 +607,30 @@ fn quality_buttons_are_as_wide_as_their_words_need() {
 }
 
 #[test]
+fn qualities_side_by_side_are_one_control() {
+    let mut view = choosing();
+    view.groups.truncate(1);
+    let mut panel = panel(view);
+    let parts = qualities(&panel);
+    let (first, last) = (parts[0].rect, parts[2].rect);
+    assert!(parts.iter().all(|p| p.joined));
+    assert!(!part(&panel, Part::Convert).joined);
+    assert_eq!(
+        panel.frames(),
+        [Rect::new(first.x, first.y, last.right() - first.x, first.h)]
+    );
+    // It scrolls with them.
+    panel.set_size(SETTINGS_W, 120.0);
+    panel.scroll = 10.0;
+    assert_eq!(panel.frames()[0].y, qualities(&panel)[0].rect.y);
+    panel.set_size(PlaylistPanel::width_for(200.0), HEIGHT);
+    set_language("es");
+    panel.set_size(PlaylistPanel::width_for(200.0), HEIGHT);
+    assert!(qualities(&panel).iter().all(|p| !p.joined));
+    assert_eq!(panel.frames(), []);
+}
+
+#[test]
 fn a_folder_being_listed_is_said() {
     let mut view = choosing();
     view.scanning = true;
