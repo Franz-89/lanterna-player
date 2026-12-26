@@ -429,7 +429,7 @@
           <ul class="rows ph-rows" aria-label="How photos work">
             <li><span class="rows__name">Formats</span><span class="rows__value">JPEG, PNG, HEIC, AVIF, JPEG XL, WebP, TIFF, PSD, SVG and more: 72 file types, and three JPEG XR types on Windows</span></li>
             <li><span class="rows__name">Camera RAW</span><span class="rows__value">CR2, CR3, NEF, ARW, RAF, ORF, RW2, DNG and more; the picture inside the file shows first, then the developed one</span></li>
-            <li><span class="rows__name">HDR</span><span class="rows__value">Ultra HDR JPEGs show in HDR on an HDR screen on Windows and macOS; Linux shows the standard picture. HDR in iPhone HEIC photos is not read</span></li>
+            <li><span class="rows__name">HDR</span><span class="rows__value">Ultra HDR JPEGs and iPhone HEIC photos show in HDR on an HDR screen on Windows and macOS; Linux shows the standard picture</span></li>
             <li><span class="rows__name">Motion &amp; 360°</span><span class="rows__value">Play the clip of motion photos and Live Photos with L; full 360° photos, including Insta360 .insp, open as a 360° view</span></li>
             <li><span class="rows__name">Editor</span><span class="rows__value">E opens crop, light, colour, curves and effects. Save a copy writes a new file; Overwrite is offered for ordinary JPEG and PNG pictures and always asks</span></li>
           </ul>
@@ -824,6 +824,28 @@
             </div>
           </article>
         </div>
+
+        <div class="grid">
+          <article class="card card--row m-nolift span-12">
+            <h3>Converts video, music and photos</h3>
+            <p>Many files at once: pick a format and a quality, and the originals are never changed.</p>
+            <div class="panel panel--flush">
+              <div class="dg" data-diagram><script type="application/json">{
+                "layout": "lanes",
+                "alt": "A folder of files enters Lanterna, which converts its videos, music and photos and makes new files beside the originals.",
+                "curve": "curve",
+                "input": { "label": "Folder", "kindCompact": "pill", "icon": "video", "meta": "Your files" },
+                "core": { "label": "Lanterna", "icon": "ui:film" },
+                "lanes": [
+                  { "label": "Video", "kindCompact": "pill", "icon": "ui:film", "meta": "MP4, MKV" },
+                  { "label": "Music", "kindCompact": "pill", "icon": "ui:play", "meta": "MP3, FLAC" },
+                  { "label": "Photos", "kindCompact": "pill", "icon": "ui:aperture", "meta": "JPG, WebP" }
+                ],
+                "output": { "label": "New files", "kindCompact": "pill", "icon": "ui:play", "done": true }
+              }</script></div>
+            </div>
+          </article>
+        </div>
       </div>
     </div>
   </section>
@@ -854,7 +876,7 @@
           <ul class="rows" aria-label="Where VLC is ahead of Lanterna">
             <li><span class="rows__name">Discs and capture</span><span class="rows__value">DVD, Blu-ray, Audio CD, capture devices</span></li>
             <li><span class="rows__name">Network</span><span class="rows__value">NAS shares, UPnP servers, Chromecast</span></li>
-            <li><span class="rows__name">Conversion</span><span class="rows__value">Convert, record and stream out</span></li>
+            <li><span class="rows__name">Streaming and recording</span><span class="rows__value">Stream out and record</span></li>
             <li><span class="rows__name">Sound and picture</span><span class="rows__value">Equalizer, spatializer, picture filters</span></li>
             <li><span class="rows__name">Add-ons</span><span class="rows__value">Extensions, skins, custom keys, bookmarks</span></li>
           </ul>
@@ -1052,7 +1074,7 @@
           </div>
           <div class="faq__item">
             <h3>Does the photo editor change my original?</h3>
-            <p>Not by default. Save a copy writes a new file named like the original with <code>-edited</code> added, next to it: a JPEG for JPEG, HEIC and RAW pictures, a PNG for the rest. Overwrite replaces the original only for JPEG to JPEG and PNG to PNG, and always asks first. Camera RAW, HDR, motion photos and Live Photos are never overwritten. One thing does touch a JPEG: turning it with R saves its new orientation in the file, without recompressing the picture. Other formats turn in the view only.</p>
+            <p>Not by default. Save a copy writes a new file named like the original with <code>-edited</code> added, next to it: a JPEG for JPEG, HEIC and RAW pictures, a PNG for the rest. Overwrite replaces the original only for JPEG to JPEG and PNG to PNG, and always asks first. Camera RAW, HDR, motion photos and Live Photos are never overwritten. One thing does touch a JPEG, HEIC or TIFF: turning it with R saves its new orientation in the file, without recompressing the picture. Other formats turn in the view only.</p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna send my videos anywhere to make subtitles?</h3>
