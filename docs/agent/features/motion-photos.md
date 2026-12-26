@@ -5,12 +5,12 @@ description: The short clip of a photo (Google, Samsung, HEIF, iPhone) - how it 
 tags: [core, windows, macos, linux, image, playback, playlist]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:43:37+01:00
+timestamp: 2026-12-25T19:35:37+01:00
 covers: [core/src/image/motion.rs, core/src/image/motion/**, core/src/common/xmp.rs, core/src/engine/player/motion.rs, core/src/engine/player/clip_steps.rs, core/tests/integration/motion.rs]
-src_hash: 70cb067702fe
+src_hash: 6c0b1a5f9f52
 ---
 PURPOSE: play the clip that a phone stores with a photo, once and with sound, then show the photo again as it was.
-ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs); `Player::toggle_motion`, `play_motion`, `stop_motion`, `motion_available` (engine/player/motion.rs); `Shared::step_playlist` (engine/player/clip_steps.rs).
+ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs; `find_motion_in` takes the format found by content, for what a copy loses); `Player::toggle_motion`, `play_motion`, `stop_motion`, `motion_available` (engine/player/motion.rs); `Shared::step_playlist` (engine/player/clip_steps.rs).
 - Apps: command `ToggleMotion`; Windows `App::toggle_motion` and `motion_offered` (windows/src/image_mode/view.rs); macOS and Linux beside their other picture commands (features/image-mode).
 FLOW:
 1. Load of a JPEG, HEIF or AVIF: the detection worker (`detect_file`, engine/player.rs) reads the metadata once for the panorama (features/video-360) and for the clip. `on_loaded` stores `FileCtx.motion` and says `ImageDetails.motion`.

@@ -107,6 +107,11 @@ impl Format {
         }
     }
 
+    /// Whether the format holds a picture that moves, with its sound.
+    pub(crate) const fn is_video(self) -> bool {
+        matches!(self, Format::Mp4 | Format::Mkv | Format::Mov | Format::WebM)
+    }
+
     /// Whether the format loses nothing, so there is no quality to choose.
     pub const fn lossless(self) -> bool {
         matches!(
@@ -121,6 +126,12 @@ impl Format {
                 | Format::Tga
                 | Format::Qoi
         )
+    }
+
+    /// Whether there is a quality to choose when a file of `kind` becomes one of this format.
+    pub const fn has_quality(self, kind: Kind) -> bool {
+        // A GIF has 256 colours, whatever is asked.
+        !(self.lossless() || matches!((kind, self), (Kind::Picture | Kind::Video, Format::Gif)))
     }
 
     /// The formats a file of `kind` can be converted to, in the order they are listed.
@@ -176,6 +187,25 @@ pub struct Choices {
     pub audio: Choice,
     pub picture: Choice,
     pub video: Choice,
+}
+
+impl Choices {
+    /// The choice for the files of `kind`.
+    pub const fn of(&self, kind: Kind) -> Choice {
+        match kind {
+            Kind::Audio => self.audio,
+            Kind::Picture => self.picture,
+            Kind::Video => self.video,
+        }
+    }
+
+    pub(crate) fn of_mut(&mut self, kind: Kind) -> &mut Choice {
+        match kind {
+            Kind::Audio => &mut self.audio,
+            Kind::Picture => &mut self.picture,
+            Kind::Video => &mut self.video,
+        }
+    }
 }
 
 impl Default for Choices {

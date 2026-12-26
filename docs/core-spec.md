@@ -15,15 +15,18 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 
 ## File conversion
 
-"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs and the sound of videos** (see [Conversion of sound](#conversion-of-sound)); pictures can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs, videos and pictures**: sounds and the sound of videos as in [Conversion of sound](#conversion-of-sound), videos also to MP4, MKV, MOV, WebM and GIF, pictures as in [Conversion of pictures](#conversion-of-pictures). A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
 
 - **The list.** It starts with the open file, or empty. Files are added with the file picker, by folder (its own files, not those of its subfolders) or by dropping them on the panel; a file added twice is listed once. Only files on this computer: web addresses, subtitles and 3D models are refused.
-- **What a song becomes.** The sound of its default track. A song already in WAV is skipped. The cover and chapters are lost, and the panel says for how many files before the start. Title, artist, album, date, genre, track and comment are kept; album artist, composer, disc, lyrics, performer and publisher have no place in a WAV file, and the tags of Ogg and Opus files are not carried over: neither is warned about. A video gives nothing yet.
+- **What a song becomes.** See [Conversion of sound](#conversion-of-sound).
+- **What a picture becomes.** See [Conversion of pictures](#conversion-of-pictures).
+- **What a video becomes.** MP4, MKV, MOV, WebM, GIF, or only its sound. At High, what already fits the new format is copied, and the panel says how many files need no encoding and lose nothing. The rest is encoded by the graphics card, or by the processor (AV1) in MP4, MKV and WebM where the card cannot; HDR is never turned into normal colours, except in a GIF, which has no other. While the computer is asked what its card encodes, the videos show "Getting ready…". A file a format cannot take is listed at the end with the reason. A GIF is of a video of 60 seconds at most, 480 wide at most, without sound.
+- **What a video loses** is told before the start and counted at the end: subtitle styles, subtitles made of pictures or of another kind, the mark of forced ones, Dolby Vision, HDR (GIF), the 360 mark, camera data, other video tracks, and what sound can lose. At the end it also says how many were encoded without the graphics card, where the computer has one.
 - **Where.** Beside each original, or in a folder the user chooses. A new file never replaces one: a name already taken gets " (2)", " (3)" and so on. Originals are only read. When a folder cannot be written the panel asks for another one.
 - **The batch.** Several files at once (half of the logical processors, at most 8), at a priority a little below normal; the computer does not sleep by itself. A file that fails is listed with its reason and the others go on; a full disk stops the batch. Cancel keeps the files already made and removes the unfinished ones, and so does the next batch after a crash.
 - **The panel is not needed** while the batch runs: closed, the result is announced on screen. Closing the window asks first; the end of the session (log out, shutdown) stops the batch without asking.
 - **Remembered:** the format and quality of each kind, and the chosen folder.
-- **Speed.** A batch may take at most 10% longer than the same `ffmpeg` commands run by hand, as many at once.
+- **Speed.** A batch may take at most 10% longer than the same work done without it: for sound, the same `ffmpeg` commands run by hand, as many at once; for pictures, the time of the pictures converted one at a time, divided by how many run at once.
 
 ## Pictures
 
@@ -59,6 +62,19 @@ Songs and the sound of videos can be saved as new files; the originals are only 
 - **What can be lost,** told before the start and counted at the end: the cover (WAV, pictures a format cannot hold, and one that cannot be read as a picture), the chapters (FLAC and WAV; more than 255 in MP3 and AIFF), sound channels (MP3 has two at most; another format that cannot hold a layout folds it into 5.1) and some information (usual tags a format has no place for).
 - **A damaged file** is converted as far as it can be read, and the end of the batch counts it: a new file may then be shorter than its original. This is looked for in songs of FLAC, WAV, AIFF and M4A, whose length can be trusted; damage in an MP3, an Ogg or Opus file, a video or a recording is not told.
 - **A sound that starts after the picture** gets silence up to its start, so the new file lasts as long as the film and its chapters fall where they do in the film. Into WAV, AIFF and FLAC the sound is therefore encoded, sample for sample, even where it could be copied. Where the sound is copied, no silence can be added: MP3 and OGG at High keep the copy, as encoding again would lose quality, and their chapters move to the sound; M4A, ALAC and Opus keep the start of an MKV or MP4; the copy of a TS is shorter by the delay, as is that of a FLAC which only a copy keeps whole (32-bit samples, or channels a new FLAC cannot hold). A track that starts past the first minute or the first 100 MB of its file may not be found, and then gets no silence. A sound that starts before the picture is not cut.
+
+## Conversion of pictures
+
+Pictures can be saved as new files; the originals are only read. They are made in the panel of [File conversion](#file-conversion).
+
+- **Formats.** JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, TGA and QOI, from every picture Lanterna opens but the ones below.
+- **Quality.** High, Medium or Small for JPG, WebP and AVIF; the others have no choice.
+- **What is left as it is.** A file already in the chosen format is skipped; a JPG, WebP or AVIF only at High, else it is made again.
+- **What the new file keeps.** The pixels upright, at full size; the colour profile where the format holds one; date, place and the other EXIF in JPG, PNG, WebP, AVIF and TIFF; transparency in PNG, WebP, AVIF, TIFF, TGA, QOI and, on or off only, GIF.
+- **Animations.** A GIF, PNG or WebP that moves stays one in GIF and WebP, with its durations and loops; in any other format its first frame is converted.
+- **What can be lost,** told before the start where the headers say it and counted at the end: transparency (a white background), the light of an HDR photo, the clip of a motion photo, the frames after the first, other information, colour depth beyond 8 bits, colours beyond the 256 of a GIF.
+- **Not converted,** with the reason: OpenEXR, Radiance, DPX, PFM and JPEG in CMYK; JPEG XR outside Windows; HDR pictures with a PQ or HLG curve; damaged or cut files; a picture larger than the new format holds (16383 a side for WebP, 65535 for JPG, GIF and TGA; for AVIF, beyond what the fast encoder takes, more than 24 megapixels).
+- **Speed and memory.** Several pictures at once, within an eighth of the memory of the computer (1 to 4 GiB); a picture that needs more runs alone.
 
 ## File associations
 

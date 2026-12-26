@@ -3,6 +3,9 @@
 pub(crate) mod convert;
 mod decoder;
 pub mod edit;
+// Only the tests read through it yet.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod export;
 pub mod format;
 pub mod hdr;
 mod heif;
@@ -28,7 +31,7 @@ pub use heif::TileColours;
 pub(crate) use info::file_size_text;
 pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
 pub use meta::{Exif, ImageMeta, Taken};
-pub use motion::{MotionSource, find_motion};
+pub use motion::{MotionSource, clip_belongs_to, find_motion, photos_beside};
 pub use orientation::rotation;
 pub use playback::{TIMELINE_MIN_SECS, has_timeline, load_options};
 pub use slideshow::Slideshow;

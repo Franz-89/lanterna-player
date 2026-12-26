@@ -15,6 +15,36 @@ use crate::error::{CoreError, Result};
 use super::png_out::{Animation, ColorProfile, PngSpec, PngWriter};
 use super::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
 
+/// Most bytes read to find the header: it may follow a profile or a preview.
+const MAX_HEADER_BYTES: u64 = 4 * 1024 * 1024;
+
+pub(super) fn header(source: &Path) -> Result<super::JxlHeader> {
+    let mut data = Vec::new();
+    File::open(source)?
+        .take(MAX_HEADER_BYTES)
+        .read_to_end(&mut data)?;
+    let mut input = data.as_slice();
+    let mut options = JxlDecoderOptions::default();
+    options.adjust_orientation = true;
+    options.skip_preview = true;
+    options.max_profile_level = ProfileLevel::Main10;
+    let mut decoder = JxlDecoder::new(options);
+    advance(&mut decoder, &mut input, None)?;
+    let info = decoder
+        .basic_info()
+        .ok_or_else(|| CoreError::Io("missing JPEG XL basic info".into()))?;
+    let side = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+    Ok(super::JxlHeader {
+        size: (side(info.size.0), side(info.size.1)),
+        alpha: info
+            .extra_channels
+            .iter()
+            .any(|c| c.ec_type == ExtraChannel::Alpha),
+        deep: !matches!(info.bit_depth, JxlBitDepth::Int { bits_per_sample } if bits_per_sample <= 8),
+        animated: info.animation.is_some(),
+    })
+}
+
 pub(super) fn convert(source: &Path, out: &Path) -> Result<()> {
     check_file_size(source, MAX_SOURCE_BYTES)?;
     let mut data = Vec::new();

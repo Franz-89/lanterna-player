@@ -13,29 +13,6 @@ pub enum Pipeline {
     Safe,
 }
 
-/// The system `ffmpeg` runs on: it decides how frames are decoded on the GPU (D3D11VA on Windows;
-/// VideoToolbox on a Mac; on Linux VA-API with the VA-API encoder, the first working method with NVENC,
-/// the CPU otherwise).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Host {
-    Windows,
-    Mac,
-    Linux,
-}
-
-impl Host {
-    pub(crate) const CURRENT: Host = if cfg!(windows) {
-        Host::Windows
-    } else if cfg!(target_os = "macos") {
-        Host::Mac
-    } else {
-        Host::Linux
-    };
-}
-
-/// The decoder acceleration `ffmpeg` is asked for on Windows: Direct3D 11.
-pub(crate) const HWACCEL: &str = "d3d11va";
-
 /// Builds `ffmpeg` command lines.
 pub struct FfmpegArgs;
 
@@ -257,33 +234,6 @@ pub(super) fn gop_for(fps: Option<f64>) -> u32 {
 
 fn kbps(bps: u64) -> String {
     format!("{}k", bps / 1000)
-}
-
-/// Decoding on the GPU before the encoder; the decoder quietly falls back to the CPU for what it cannot do.
-/// With `gpu` the frames stay on the GPU.
-fn decode_args(host: Host, encoder: Option<HwEncoder>, gpu: bool) -> Vec<String> {
-    let mut a: Vec<&str> = Vec::new();
-    match (host, encoder) {
-        (Host::Windows, _) => {
-            a.extend(["-hwaccel", HWACCEL]);
-            if gpu {
-                a.extend(["-hwaccel_output_format", "d3d11"]);
-            }
-        }
-        (Host::Mac, _) => a.extend(["-hwaccel", "videotoolbox"]),
-        (Host::Linux, Some(HwEncoder::Vaapi)) => {
-            a.extend(VAAPI_DEVICE);
-            a.extend(["-hwaccel", "vaapi", "-hwaccel_device", "va"]);
-            if gpu {
-                a.extend(["-hwaccel_output_format", "vaapi"]);
-            }
-        }
-        // NVENC on Linux: CUDA, VA-API or VDPAU, whichever works.
-        (Host::Linux, Some(HwEncoder::Nvenc)) => a.extend(["-hwaccel", "auto"]),
-        // The software encoders decode on the CPU as well: the GPU may have no driver at all.
-        (Host::Linux, _) => {}
-    }
-    a.into_iter().map(String::from).collect()
 }
 
 /// The filter chain from the source picture to what the encoder takes.

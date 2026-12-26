@@ -122,6 +122,7 @@ extension AppDelegate {
     /// Holds or releases the display wake according to what is playing now.
     func updateSleepInhibitor() {
         sleepInhibitor.update(nowPlaying?.snapshot ?? MediaSnapshot())
+        controls?.createdConvert?.playbackChanged()
     }
 
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.

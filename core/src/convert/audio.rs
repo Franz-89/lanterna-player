@@ -6,13 +6,17 @@ use std::time::Duration;
 
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Whole, Work};
-use super::read::{AudioFacts, Chapter, MediaFacts, USUAL_TAGS, usual_tag};
-use super::{Choice, Format, Quality, Refusal};
+use super::read::{AudioFacts, Chapter, MediaFacts, usual_tag};
+use super::{Capabilities, Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
 
 #[cfg(test)]
 mod tests;
 
+/// Given as the codec of a track that must not be copied: no format holds it.
+pub(super) static UNHELD: AudioCodec = AudioCodec::Other(String::new());
+/// The usual tags the muxer of MOV writes no more.
+const NOT_IN_MOV: [&str; 5] = ["album_artist", "composer", "lyrics", "track", "disc"];
 /// The tags the INFO list of a WAV has a place for.
 const WAV_TAGS: [&str; 7] = [
     "title", "artist", "album", "track", "date", "genre", "comment",
@@ -116,9 +120,11 @@ pub(crate) fn sound_args(
         Format::Ogg => high && *codec == AudioCodec::Vorbis,
         Format::Flac => *codec == AudioCodec::Flac,
         Format::Alac => is_alac(codec),
-        Format::Wav => track.codec_name == pcm,
+        Format::Wav => *codec == AudioCodec::Pcm && track.codec_name == pcm,
         // AIFF does not say every layout, so a copy could move channels.
-        Format::Aiff => track.codec_name == pcm && placed.filter.is_none(),
+        Format::Aiff => {
+            *codec == AudioCodec::Pcm && track.codec_name == pcm && placed.filter.is_none()
+        }
         _ => false,
     };
     // A copy of these cannot be given the silence of a late start, and each has an encoder that
@@ -365,7 +371,12 @@ fn bits(speakers: u16) -> impl Iterator<Item = u16> {
         .filter(move |bit| speakers & bit != 0)
 }
 
-fn is_alac(codec: &AudioCodec) -> bool {
+/// Why a file is refused whose sound is all of codecs like `codec`, that nothing here reads.
+pub(super) fn no_decoder(codec: &str) -> Refusal {
+    Refusal::Unreadable(format!("no decoder for {codec:?}"))
+}
+
+pub(super) fn is_alac(codec: &AudioCodec) -> bool {
     matches!(codec, AudioCodec::Other(name) if name == "alac")
 }
 
@@ -415,17 +426,20 @@ pub(super) fn past_limit(format: Format, bytes: u64) -> bool {
 }
 
 /// Which track of `facts` is converted: the one of stream `heard` when the file has it, else the
-/// default one, else the first.
-pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>) -> usize {
-    heard
-        .and_then(|stream| {
-            facts
-                .audio
-                .iter()
-                .position(|track| track.ff_index == stream)
+/// default one, else the first. One that nothing reads, which nobody hears either, gives way to the
+/// next of these, and then to the first that can be read.
+pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>, caps: &Capabilities) -> usize {
+    let place = |stream| facts.audio.iter().position(|t| t.ff_index == stream);
+    let heard = heard.and_then(place);
+    let default = facts.media.audio.iter().position(|track| track.default);
+    let mut wanted = heard.into_iter().chain(default).chain(0..facts.audio.len());
+    let first = wanted.clone().next().unwrap_or(0);
+    wanted
+        .find(|&at| {
+            let track = facts.audio.get(at);
+            track.is_some_and(|track| caps.reads(facts, track))
         })
-        .or_else(|| facts.media.audio.iter().position(|track| track.default))
-        .unwrap_or(0)
+        .unwrap_or(first)
 }
 
 /// Puts silence before the sound of an encode, so that the new file begins where the source does.
@@ -464,9 +478,14 @@ fn earlier(chapters: &[Chapter], delay: Duration) -> Vec<Chapter> {
 }
 
 /// The plan for the sound of `facts` in the sound format of `choice`, of the track [`chosen`].
-pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Plan {
+pub(super) fn plan(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    heard: Option<i64>,
+) -> Plan {
     let tracks = &facts.media.audio;
-    let chosen = chosen(facts, heard);
+    let chosen = chosen(facts, heard, caps);
     let (Some(track), Some(sound_facts)) = (tracks.get(chosen), facts.audio.get(chosen)) else {
         return Plan::Refuse(Refusal::NoSound);
     };
@@ -476,7 +495,14 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     {
         return Plan::Skip(Skip::SameFormat);
     }
-    let mut sound = sound_args(sound_facts, &track.codec, track.channels, choice, format);
+    if !caps.reads(facts, sound_facts) {
+        return Plan::Refuse(no_decoder(&sound_facts.codec_name));
+    }
+    let hidden = facts
+        .video_facts
+        .copy_shows_more(sound_facts.ff_index, format);
+    let codec = if hidden { &UNHELD } else { &track.codec };
+    let mut sound = sound_args(sound_facts, codec, track.channels, choice, format);
     let delay = sound_facts.delay;
     if !sound.copied && !delay.is_zero() {
         delayed(&mut sound.args, delay);
@@ -634,19 +660,34 @@ struct Tags {
     lost: bool,
 }
 
+/// Whether `format`, of sound or of video, has a place for the usual tag `tag`.
+fn holds_tag(format: Format, tag: &str) -> bool {
+    match format {
+        Format::Wav => WAV_TAGS.contains(&tag),
+        Format::Mov => !NOT_IN_MOV.contains(&tag),
+        _ => true,
+    }
+}
+
+/// Whether `format` writes the usual tag `tag` where the source calls it `name`, so that it says the
+/// same.
+fn writes_name(format: Format, name: &str, tag: &str) -> bool {
+    use Format::*;
+    name.eq_ignore_ascii_case(tag) || !matches!(format, M4a | Alac | Wav | Mp4 | Mov)
+}
+
+/// Whether some usual tag of `facts`, carried over by `ffmpeg` as it is, is not in a file of `format`.
+pub(super) fn loses_tags(facts: &MediaFacts, format: Format) -> bool {
+    facts.tags.iter().any(|(name, _)| {
+        usual_tag(name)
+            .is_some_and(|tag| !holds_tag(format, tag) || !writes_name(format, name, tag))
+    })
+}
+
 /// A tag under another name than the usual one gets that name where `format` needs it. What is
 /// not ASCII, or has several values, is set from what the reader decoded, as `ffmpeg` copies bytes
 /// that are no UTF-8 as they are. Then what `format` has no place for is looked for.
 fn tags(facts: &MediaFacts, format: Format) -> Tags {
-    let held: &[&str] = match format {
-        Format::Wav => &WAV_TAGS,
-        _ => &USUAL_TAGS,
-    };
-    // Whether `format` writes a tag under `name` so that it says the same.
-    let writes = |name: &str, tag: &str| {
-        name.eq_ignore_ascii_case(tag)
-            || !matches!(format, Format::M4a | Format::Alac | Format::Wav)
-    };
     let mut set = Vec::new();
     let mut dropped = Vec::new();
     let mut renamed = Vec::new();
@@ -692,7 +733,7 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
         .enumerate()
         .map(|(at, (name, _))| {
             usual_tag(name).is_some_and(|tag| {
-                held.contains(&tag) && (renamed.contains(&at) || writes(name, tag))
+                holds_tag(format, tag) && (renamed.contains(&at) || writes_name(format, name, tag))
             })
         })
         .collect();

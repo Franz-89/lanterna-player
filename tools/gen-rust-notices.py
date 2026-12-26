@@ -49,7 +49,8 @@ def cargo_metadata(manifest, targets, offline):
             cmd += ["--filter-platform", target]
         if offline:
             cmd.append("--offline")
-        out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+        # cargo writes UTF-8, whatever the code page of the system says.
+        out = subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8").stdout
         meta = json.loads(out)
         for pkg in meta["packages"]:
             result["packages"][pkg["id"]] = pkg
@@ -136,6 +137,12 @@ def notice_texts(pkg):
             f"ufbx (Rust bindings and the bundled ufbx C library): Copyright (c) {authors}. Licensed under the MIT "
             "license or the Unlicense, at your option.\n\n" + MIT_TEXT
         )
+    if pkg["name"] == "libwebp-sys":
+        # The crate's own files cover the bindings; the bundled libwebp C code has its BSD licence here.
+        for name in ("COPYING", "PATENTS"):
+            yield read_text(os.path.join(folder, "vendor", name))
+    if pkg["name"] == "rav1e":
+        yield read_text(os.path.join(folder, "PATENTS"))
     if pkg["name"] == "webrtc-vad":
         for name in ("LICENSE", "PATENTS", "AUTHORS"):
             yield read_text(os.path.join(folder, "resources", "libfvad", name))
@@ -217,6 +224,8 @@ def main():
             licence = "GPL-3.0-or-later per source notice"
         if name == "webrtc-vad" and version == "0.4.0":
             licence = "MIT, with BSD-3-Clause libfvad"
+        if name == "libwebp-sys":
+            licence = "MIT, with BSD-3-Clause libwebp"
         lines.append(f"{name} {version}  ({licence})  https://crates.io/crates/{name}/{version}")
     lines.append("")
     for index, (digest, (text, crates)) in enumerate(

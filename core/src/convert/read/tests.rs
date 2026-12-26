@@ -77,6 +77,7 @@ fn a_song_gives_codec_rate_channels_and_cover() {
                 depth: 16,
                 language: None,
                 title: None,
+                bitrate: Some(64_000),
                 delay: std::time::Duration::ZERO,
                 over_24_bits: false,
             }]
@@ -164,8 +165,10 @@ fn a_file_read_late_is_still_there() {
             let mut load = Load {
                 mpv,
                 cancel: &cancel,
+                limit: LOAD_LIMIT,
                 started: false,
                 ended: false,
+                settled: false,
             };
             mpv.command(&["loadfile", file.to_str().unwrap()]).unwrap();
             load.wait_loaded(Instant::now() + LOAD_LIMIT).unwrap();
@@ -222,21 +225,71 @@ fn a_w64_is_told_from_a_wav() {
     });
 }
 
-/// The demuxer does not know the sample format of ALAC: only a decoder does, one track at a time.
+/// The demuxer does not know the sample format of ALAC. Of the only track of a song the decoder says
+/// it; of one of several nobody does here, and it is never taken for less than it may be.
 #[test]
-fn every_alac_track_gets_its_depth() {
+fn a_depth_that_is_not_known_is_24() {
     let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
+    let bytes = fs::read(&file).unwrap();
+    // The settings of the codec of the second track, broken: the bits of a sample.
+    let settings = (0..bytes.len() - 4)
+        .filter(|&at| &bytes[at..at + 4] == b"alac")
+        .nth(3)
+        .unwrap();
+    let mut broken = bytes.clone();
+    assert_eq!(broken[settings + 13], 24);
+    broken[settings + 13] = 77;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken.m4a");
+    fs::write(&path, broken).unwrap();
+    // Without the box of the first track, or of the second, the other is a song by itself.
+    let track = |nth: usize| {
+        let found = |at: &usize| &bytes[*at..at + 4] == b"trak";
+        (0..bytes.len() - 4).filter(found).nth(nth).unwrap()
+    };
+    let songs = [1, 0].map(|left_out| {
+        let mut song = bytes.clone();
+        song[track(left_out)..][..4].copy_from_slice(b"free");
+        let path = dir.path().join(format!("song-{left_out}.m4a"));
+        fs::write(&path, song).unwrap();
+        path
+    });
     with_reader(move |reader| {
-        for _ in 0..2 {
-            let facts = read(reader, &file).unwrap();
-            let tracks: Vec<_> = facts
-                .audio
-                .iter()
-                .map(|a| (a.ff_index, a.depth, a.language.as_deref()))
-                .collect();
-            assert_eq!(tracks, [(0, 16, Some("eng")), (1, 24, Some("ita"))]);
+        let _dir = dir;
+        for _ in 0..10 {
+            let mut depths = |path: &Path| -> Vec<u8> {
+                let facts = read(reader, path).unwrap();
+                facts.audio.iter().map(|a| a.depth).collect()
+            };
+            assert_eq!(depths(&file), [24, 24]);
+            assert_eq!(depths(&path), [24, 24]);
+            assert_eq!(depths(&songs[0]), [16]);
+            assert_eq!(depths(&songs[1]), [24]);
         }
     });
+}
+
+/// Runs the test `name` of this module again on one processor, where the threads of libmpv take turns
+/// and what comes late always does. `true` in that second run, which is to do the work.
+#[cfg(windows)]
+fn on_one_processor(name: &str) -> bool {
+    const CHILD: &str = "LANTERNA_ONE_PROCESSOR";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let done = std::process::Command::new("cmd")
+        .args(["/c", "start", "", "/affinity", "1", "/b", "/wait"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("convert::read::tests::{name}")])
+        .arg("--nocapture")
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    let why = String::from_utf8_lossy(&done.stderr);
+    let passed = done.status.success() && said.contains("1 passed");
+    assert!(passed, "{said}\n{why}");
+    false
 }
 
 #[test]
@@ -400,35 +453,84 @@ fn the_file_is_closed_when_the_answer_comes() {
     });
 }
 
-/// A pipe that is opened and never written to stands for a dead share or a pulled disk.
+/// A pipe, which stands for a file on a disk that answers late or never, and its name.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-#[test]
-fn a_file_whose_read_blocks_costs_only_its_own_time() {
-    use windows::Win32::Foundation::CloseHandle;
+fn pipe(name: &str) -> (fs::File, String) {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
     use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
     use windows::core::HSTRING;
 
+    let path = format!(r"\\.\pipe\lanterna-{name}-{}", std::process::id());
+    let (mode, space) = (PIPE_ACCESS_OUTBOUND, 1 << 20);
+    // SAFETY: the name outlives the call, and the handle, which is checked, is owned from here on.
+    let handle = unsafe {
+        let name = HSTRING::from(path.as_str());
+        let handle = CreateNamedPipeW(&name, mode, PIPE_TYPE_BYTE, 1, space, 0, 0, None);
+        assert!(!handle.is_invalid());
+        OwnedHandle::from_raw_handle(handle.0)
+    };
+    (handle.into(), path)
+}
+
+/// A reader of a video whose pictures come `late` after the rest, or never, given `limit` for each
+/// of its waits: what it says of the video.
+#[cfg(windows)]
+fn of_late_pictures(late: Option<Duration>, limit: Duration) -> VideoFacts {
+    use std::io::Write;
+
+    let file = paths::repo_root().join("core/tests/fixtures/convert/alpha-vp9.webm");
+    let mut bytes = fs::read(file).unwrap();
+    let find = |name: [u8; 4]| bytes.windows(4).position(|w| w == name).unwrap();
+    let (segment, cluster) = (
+        find([0x18, 0x53, 0x80, 0x67]),
+        find([0x1f, 0x43, 0xb6, 0x75]),
+    );
+    // Of no known length, as there will be more in it.
+    bytes[segment + 4..segment + 12].copy_from_slice(&[1, 255, 255, 255, 255, 255, 255, 255]);
+    // What libmpv needs to say that the file is loaded: two blocks of different times, which hold no
+    // picture that can be decoded, and nothing in such an amount that no buffer waits to be filled.
+    let mut first = vec![0x1f, 0x43, 0xb6, 0x75, 0x9d, 0xe7, 0x81, 0];
+    for time in [0, 1] {
+        first.extend([0xa3, 0x8b, 0x81, 0, time, 0x80, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    first.extend([0xec, 0x24, 0, 0]);
+    first.extend([0; 0x4_0000]);
+    let at = cluster + first.len();
+    bytes.splice(cluster..cluster, first);
+    let (mut pipe, name) = pipe(&format!("late-{}", late.is_some()));
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        // Refused until the pipe is opened to be read.
+        while pipe.write_all(&bytes[..at]).is_err() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if let Some(late) = late {
+            std::thread::sleep(late);
+            let _ = pipe.write_all(&bytes[at..]);
+        } else {
+            let _ = wait.recv();
+        }
+    });
+    let (send, facts) = std::sync::mpsc::channel();
+    with_reader(move |reader| {
+        let read = reader.load(&name, 0, &AtomicBool::new(false), limit);
+        send.send(read.unwrap().video_facts).unwrap();
+    });
+    drop(done);
+    writer.join().unwrap();
+    facts.recv().unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_whose_read_blocks_costs_only_its_own_time() {
     let Some(files) = samples(&[SONG]) else {
         return;
     };
-    let name = format!(r"\\.\pipe\lanterna-read-{}", std::process::id());
     with_reader(move |reader| {
-        // SAFETY: the name outlives the call; the handle is closed below.
-        let pipe = unsafe {
-            CreateNamedPipeW(
-                &HSTRING::from(name.as_str()),
-                PIPE_ACCESS_OUTBOUND,
-                PIPE_TYPE_BYTE,
-                1,
-                0,
-                0,
-                0,
-                None,
-            )
-        };
-        assert!(!pipe.is_invalid());
+        let (_pipe, name) = pipe("read");
         let start = Instant::now();
         let limit = Duration::from_millis(500);
         let stuck = reader.load(&name, 0, &AtomicBool::new(false), limit);
@@ -437,8 +539,41 @@ fn a_file_whose_read_blocks_costs_only_its_own_time() {
         let next = Instant::now();
         assert_song(&read(reader, &files[0]).unwrap());
         assert!(next.elapsed() < Duration::from_secs(1));
-        // SAFETY: the handle made above, closed once.
-        let _ = unsafe { CloseHandle(pipe) };
+    });
+}
+
+/// The decoder of a busy computer, or of a slow disk, may take seconds for the first picture.
+#[cfg(windows)]
+#[test]
+fn a_picture_that_comes_late_is_waited_for() {
+    let facts = of_late_pictures(Some(Duration::from_secs(3)), LOAD_LIMIT);
+    assert_eq!(
+        (facts.colour.transfer, facts.unseen),
+        (Some("bt709"), false)
+    );
+}
+
+/// What a picture that never came would have said is not taken for something it does not say.
+#[cfg(windows)]
+#[test]
+fn a_picture_that_never_comes_is_told() {
+    let facts = of_late_pictures(None, Duration::from_secs(1));
+    assert_eq!((facts.colour.transfer, facts.unseen), (None, true));
+}
+
+/// Whether a picture is interlaced is known only once it is shown, which is later than its colours
+/// are.
+#[cfg(windows)]
+#[test]
+fn an_interlaced_picture_is_always_told() {
+    if !on_one_processor("an_interlaced_picture_is_always_told") {
+        return;
+    }
+    let file = paths::repo_root().join("core/tests/fixtures/convert/interlaced.ts");
+    with_reader(move |reader| {
+        for _ in 0..10 {
+            assert!(read(reader, &file).unwrap().video_facts.interlaced);
+        }
     });
 }
 
@@ -589,4 +724,140 @@ fn a_hundred_songs() {
             eprintln!("100 x {}: {best:?}", file.display());
         }
     });
+}
+
+#[test]
+fn a_video_says_how_it_is_turned_scanned_and_shown() {
+    let Some(files) = samples(&[
+        "h264-1080p.mp4",
+        "rotated-90.mp4",
+        "mpeg2-interlaced.ts",
+        "360-equirect-mono.mp4",
+        "360-equirect-mono.mkv",
+    ]) else {
+        return;
+    };
+    with_reader(move |reader| {
+        let facts: Vec<_> = files
+            .iter()
+            .map(|file| read(reader, file).unwrap().video_facts)
+            .collect();
+        assert_eq!(facts[0].extension, "mp4");
+        assert_eq!(facts[0].other_videos, 0);
+        assert_eq!(facts[0].pixel_format.as_deref(), Some("yuv420p"));
+        // The header says it.
+        assert!((6_000_000..7_000_000).contains(&facts[0].bitrate.unwrap()));
+        assert_eq!(
+            facts.iter().map(|f| f.rotation).collect::<Vec<_>>(),
+            [0, 270, 0, 0, 0]
+        );
+        assert_eq!(
+            facts.iter().map(|f| f.interlaced).collect::<Vec<_>>(),
+            [false, false, true, false, false]
+        );
+        assert_eq!(
+            facts.iter().map(|f| f.spherical).collect::<Vec<_>>(),
+            [false, false, false, true, true]
+        );
+    });
+}
+
+/// Every name mpv gives for the colours of a picture, or nothing for it, is one `setparams` takes.
+#[test]
+fn every_colour_name_of_mpv_is_one_ffmpeg_takes() {
+    let Some(ffmpeg) = paths::bundled_ffmpeg() else {
+        return;
+    };
+    let levels = ["auto", "limited", "full"];
+    let matrices = [
+        "auto",
+        "bt.601",
+        "bt.709",
+        "smpte-240m",
+        "bt.2020-ncl",
+        "bt.2020-cl",
+        "bt.2100-pq",
+        "bt.2100-hlg",
+        "dolbyvision",
+        "rgb",
+        "xyz",
+        "ycgco",
+        "ycgco-re",
+        "ycgco-ro",
+    ];
+    let primaries = [
+        "auto",
+        "bt.601-525",
+        "bt.601-625",
+        "bt.709",
+        "bt.2020",
+        "bt.470m",
+        "apple",
+        "adobe",
+        "prophoto",
+        "cie1931",
+        "dci-p3",
+        "display-p3",
+        "v-gamut",
+        "s-gamut",
+        "ebu3213",
+        "film-c",
+        "aces-ap0",
+        "aces-ap1",
+    ];
+    let gammas = [
+        "auto", "bt.1886", "srgb", "linear", "gamma1.8", "gamma2.0", "gamma2.2", "gamma2.4",
+        "gamma2.6", "gamma2.8", "prophoto", "pq", "hlg", "v-log", "s-log1", "s-log2", "st428",
+    ];
+    let mut given = Vec::new();
+    for n in 0..primaries.len().max(gammas.len()).max(matrices.len()) {
+        let of = |names: &[&'static str]| names[n % names.len()];
+        let said = colour(of(&levels), of(&matrices), of(&primaries), of(&gammas));
+        given.push(said);
+    }
+    // What the SD curve of the screen stands for.
+    given.push(colour("limited", "bt.601", "bt.601-625", "bt.1886"));
+    let dir = tempfile::tempdir().unwrap();
+    let raw = dir.path().join("grey.raw");
+    std::fs::write(&raw, [128u8; 64 * 64 * 3 / 2]).unwrap();
+    for said in given {
+        let params: Vec<String> = [
+            ("range", said.range),
+            ("colorspace", said.matrix),
+            ("color_primaries", said.primaries),
+            ("color_trc", said.transfer),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some(format!("{key}={}", value?)))
+        .collect();
+        if params.is_empty() {
+            continue;
+        }
+        let mut filter = format!("setparams={}", params.join(":"));
+        if !said.unscaled {
+            filter.push_str(",format=nv12");
+        }
+        let run = std::process::Command::new(&ffmpeg)
+            .args([
+                "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+            ])
+            .args(["-s", "64x64", "-i"])
+            .arg(&raw)
+            .args([
+                "-vf",
+                &filter,
+                "-c:v",
+                "libsvtav1",
+                "-f",
+                "matroska",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{filter}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
 }

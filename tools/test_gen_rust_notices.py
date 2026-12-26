@@ -77,6 +77,22 @@ class LicenceFiles(unittest.TestCase):
                 ["MIT", "libfvad LICENSE", "libfvad PATENTS", "libfvad AUTHORS"],
             )
 
+    def test_crates_with_bundled_texts_outside_the_usual_names(self):
+        for crate, folder, names in (
+            ("libwebp-sys", "vendor", ("COPYING", "PATENTS")),
+            ("rav1e", "", ("PATENTS",)),
+        ):
+            with self.subTest(crate), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                (root / "LICENSE").write_text("own", encoding="utf-8")
+                (root / folder).mkdir(exist_ok=True)
+                for name in names:
+                    (root / folder / name).write_text(f"{crate} {name}", encoding="utf-8")
+                self.assertEqual(
+                    list(gen.notice_texts({"name": crate, "manifest_path": str(root / "Cargo.toml")})),
+                    ["own", *(f"{crate} {name}" for name in names)],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

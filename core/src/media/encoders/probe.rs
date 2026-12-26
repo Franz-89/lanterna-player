@@ -1,6 +1,15 @@
 //! Which encoders this machine's ffmpeg has, and which of them work.
 
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
 use super::*;
+use crate::common::process::{TIMED_OUT, run_capture, run_capture_cancellable};
+
+/// Longest a probe encode may take.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One probe: a tiny encode with one encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,6 +18,15 @@ pub(crate) struct ProbeCase {
     pub codec: OutVideo,
     /// HEVC Main10 from `p010le` input.
     pub ten_bit: bool,
+}
+
+impl ProbeCase {
+    /// Makes the tiny encode, in 10 seconds at most; the error is [`CANCELLED`](crate::common::process::CANCELLED)
+    /// when `cancel` ended it.
+    pub(crate) fn run(self, ffmpeg: &Path, cancel: &AtomicBool) -> Result<(), String> {
+        let args: Vec<OsString> = probe_args(self).into_iter().map(OsString::from).collect();
+        run_capture_cancellable(ffmpeg, &args, PROBE_TIMEOUT, cancel).map(|_| ())
+    }
 }
 
 /// Encoder names from the output of `ffmpeg -encoders`.
@@ -25,8 +43,8 @@ pub(crate) fn parse_encoder_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// The probes to run: every encoder the build has, 8-bit; HEVC also in 10-bit (the software encoders make
-/// H.264 only).
+/// The probes to run: every encoder the build has, 8-bit; HEVC also in 10-bit, but for Media Foundation
+/// (the software encoders make H.264 only).
 pub(crate) fn probe_cases(available: &HashSet<String>) -> Vec<ProbeCase> {
     probe_cases_on(Host::CURRENT, available)
 }
@@ -48,7 +66,9 @@ pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<Pro
                 codec,
                 ten_bit: false,
             });
-            if codec == OutVideo::Hevc {
+            // `hevc_mf` takes 8-bit pictures only: `ffmpeg` converts what it is given, so that
+            // the probe of 10 bit would pass and prove nothing.
+            if codec == OutVideo::Hevc && encoder != HwEncoder::MediaFoundation {
                 cases.push(ProbeCase {
                     encoder,
                     codec,
@@ -85,6 +105,10 @@ pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
     if case.ten_bit {
         a.extend(["-profile:v", "main10"].map(String::from));
     }
+    // As every encode asks: without it the system may answer with its software encoder.
+    if case.encoder == HwEncoder::MediaFoundation {
+        a.extend(["-hw_encoding", "1"].map(String::from));
+    }
     a.extend(["-f", "mpegts", "pipe:1"].map(String::from));
     a
 }
@@ -113,25 +137,37 @@ pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
     )
 }
 
-/// The VA-API device of a probe or a conversion: the default one (the first render node), named `va`, and
-/// the device of `hwupload`.
-pub(super) const VAAPI_DEVICE: [&str; 4] =
-    ["-init_hw_device", "vaapi=va", "-filter_hw_device", "va"];
-
-/// The pixel format the encoder takes from the CPU filters (VA-API uploads it afterwards).
-pub(super) fn pixel_format(encoder: HwEncoder, ten_bit: bool) -> &'static str {
-    match (encoder.is_software(), ten_bit) {
-        (true, _) => "yuv420p",
-        (false, true) => "p010le",
-        (false, false) => "nv12",
+/// What the encoders said of themselves.
+pub(super) fn answer(found: &[(ProbeCase, Result<(), String>)]) -> Answer {
+    let results: Vec<_> = found
+        .iter()
+        .map(|(case, result)| (*case, result.is_ok()))
+        .collect();
+    let caps = caps_from_results(&results);
+    let late = |result: &Result<(), String>| {
+        result
+            .as_ref()
+            .is_err_and(|error| error.starts_with(TIMED_OUT))
+    };
+    match found.iter().any(|(_, result)| late(result)) {
+        true => Answer::Partly(caps),
+        false => Answer::Whole(caps),
     }
 }
 
 impl EncoderCaps {
     /// Finds out which hardware encoders work on this PC: each one the build has is tried once with a tiny
-    /// encode (timeout 10 s), all at the same time. Takes a fraction of a second; the UI should cache the
-    /// result. An `ffmpeg` that cannot run gives no encoders at all.
+    /// encode (timeout 10 s), all at the same time. Takes a fraction of a second, each time it is called: the
+    /// answer that is kept is that of [`shared_caps`]. An `ffmpeg` that cannot run gives no encoders at all.
     pub fn probe(ffmpeg: &Path) -> EncoderCaps {
+        match EncoderCaps::try_probe(ffmpeg) {
+            Answer::Nothing => EncoderCaps::default(),
+            Answer::Partly(caps) | Answer::Whole(caps) => caps,
+        }
+    }
+
+    /// [`EncoderCaps::probe`], saying how much of an answer it is.
+    pub(super) fn try_probe(ffmpeg: &Path) -> Answer {
         let list = match run_capture(
             ffmpeg,
             &["-hide_banner", "-encoders"].map(OsString::from),
@@ -139,30 +175,28 @@ impl EncoderCaps {
         ) {
             Ok(out) => String::from_utf8_lossy(&out).into_owned(),
             Err(e) => {
-                log::warn!("cast: cannot list the encoders: {e}");
-                return EncoderCaps::default();
+                log::warn!("encoders: cannot list the encoders: {e}");
+                return Answer::Nothing;
             }
         };
         let cases = probe_cases(&parse_encoder_list(&list));
-        let results: Vec<(ProbeCase, bool)> = thread::scope(|scope| {
+        let results: Vec<_> = thread::scope(|scope| {
             let handles: Vec<_> = cases
                 .iter()
                 .map(|case| {
                     scope.spawn(move || {
-                        let args: Vec<OsString> =
-                            probe_args(*case).into_iter().map(OsString::from).collect();
-                        let result = run_capture(ffmpeg, &args, PROBE_TIMEOUT);
+                        let result = case.run(ffmpeg, &AtomicBool::new(false));
                         if let Err(e) = &result {
-                            log::debug!("cast: probe {:?} failed: {e}", case);
+                            log::debug!("encoders: probe {:?} failed: {e}", case);
                         }
-                        (*case, result.is_ok())
+                        (*case, result)
                     })
                 })
                 .collect();
             handles.into_iter().filter_map(|h| h.join().ok()).collect()
         });
-        let caps = caps_from_results(&results);
-        log::info!("cast: encoders {caps:?}");
-        caps
+        let answer = answer(&results);
+        log::info!("encoders: {answer:?}");
+        answer
     }
 }

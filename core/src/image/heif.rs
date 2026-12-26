@@ -196,6 +196,113 @@ pub(super) fn main_picture<R: Read + Seek>(r: &mut R, len: u64) -> Option<Main> 
     })
 }
 
+/// What the headers say of the main picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shape {
+    /// Its stored size.
+    pub(super) size: Option<(u32, u32)>,
+    /// It has an alpha plane.
+    pub(super) alpha: bool,
+    /// More than 8 bits for each sample.
+    pub(super) deep: bool,
+}
+
+/// `None` when the file has no main picture that can be read.
+pub(super) fn header<R: Read + Seek>(r: &mut R, len: u64) -> Option<Shape> {
+    let items = Items::read(r, len)?;
+    let id = items.primary;
+    let own = items.of(id);
+    let size = stored_size(r, &own, len);
+    let iref = items.content(r, b"iref", len);
+    let alpha = iref
+        .as_deref()
+        .and_then(|iref| auxiliary(r, &items, iref, len, &ALPHA_NAMES))
+        .is_some();
+    // The configuration of the coded picture, or of the first tile of one put together.
+    let tile = iref.as_deref().and_then(|iref| first_tile(iref, id));
+    let coded = tile.map(|id| items.of(id)).unwrap_or(own);
+    let deep = coded.iter().any(|p| {
+        let Some(config) = matches!(&p.kind, b"hvcC" | b"av1C")
+            .then(|| payload(r, p, len))
+            .flatten()
+        else {
+            return false;
+        };
+        match &p.kind {
+            // The luma depth less 8.
+            b"hvcC" => config.get(17).is_some_and(|b| b & 7 > 0),
+            // `high_bitdepth`.
+            _ => config.get(2).is_some_and(|b| b & 0x40 != 0),
+        }
+    });
+    Some(Shape { size, alpha, deep })
+}
+
+/// The first auxiliary picture of the main one that `auxC` calls one of `names`.
+fn auxiliary<R: Read + Seek>(
+    r: &mut R,
+    items: &Items,
+    iref: &[u8],
+    len: u64,
+    names: &[&[u8]],
+) -> Option<u32> {
+    let mut others = auxiliaries(iref, items.primary).into_iter();
+    others.by_ref().take(MAX_AUXILIARY).find(|id| {
+        items.of(*id).iter().any(|p| {
+            &p.kind == b"auxC"
+                && payload(r, p, len).is_some_and(|b| {
+                    let name = b.get(4..).and_then(|n| n.split(|b| *b == 0).next());
+                    name.is_some_and(|name| names.contains(&name))
+                })
+        })
+    })
+}
+
+/// The alpha plane of the main picture, an auxiliary picture of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AlphaItem {
+    pub(super) item: u32,
+    /// Its turn and mirror as an EXIF orientation.
+    pub(super) orientation: u8,
+    /// For one put together from tiles, its place among such pictures of the file.
+    pub(super) group: Option<usize>,
+    /// The colour is stored multiplied by the alpha.
+    pub(super) premultiplied: bool,
+    /// The file has the tracks of an animation as well.
+    pub(super) moving: bool,
+}
+
+/// `None` when the main picture has no alpha plane.
+pub(super) fn alpha_item<R: Read + Seek>(r: &mut R, len: u64) -> Option<AlphaItem> {
+    let items = Items::read(r, len)?;
+    let iref = items.content(r, b"iref", len)?;
+    let item = auxiliary(r, &items, &iref, len, &ALPHA_NAMES)?;
+    let iinf = items.content(r, b"iinf", len)?;
+    let put_together = matches!(&item_kind(&iinf, item)?, b"grid" | b"iovl");
+    // libmpv lists them as `dimg` does.
+    let group = references(&iref, b"dimg")
+        .iter()
+        .position(|(from, _)| *from == item)
+        .filter(|_| put_together);
+    let premultiplied = references(&iref, b"prem")
+        .iter()
+        .any(|(from, to)| *from == items.primary && to.contains(&item));
+    let moving = child(r, 0, len, len, &mut 0, b"moov").is_some();
+    Some(AlphaItem {
+        item,
+        orientation: turn_and_mirror(r, &items.of(item), len),
+        group,
+        premultiplied,
+        moving,
+    })
+}
+
+/// What `auxC` calls an alpha plane.
+pub(super) const ALPHA_NAMES: [&[u8]; 2] = [
+    b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+    b"urn:mpeg:hevc:2015:auxid:1",
+];
+
 /// The colours of the main picture as the file describes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PictureColours {
@@ -223,18 +330,7 @@ pub(super) fn apple_gain_map<R: Read + Seek>(r: &mut R, len: u64) -> Option<Gain
     let items = Items::read(r, len)?;
     let primary = items.primary;
     let iref = items.content(r, b"iref", len)?;
-    let item = auxiliaries(&iref, primary)
-        .into_iter()
-        .take(MAX_AUXILIARY)
-        .find(|id| {
-            items.of(*id).iter().any(|p| {
-                &p.kind == b"auxC"
-                    && payload(r, p, len).is_some_and(|b| {
-                        let name = b.get(4..).and_then(|n| n.split(|b| *b == 0).next());
-                        name == Some(APPLE_GAIN_MAP)
-                    })
-            })
-        })?;
+    let item = auxiliary(r, &items, &iref, len, &[APPLE_GAIN_MAP])?;
     let (own, map) = (items.of(primary), items.of(item));
     let size = stored_size(r, &map, len)?;
     let picture = stored_size(r, &own, len)?;

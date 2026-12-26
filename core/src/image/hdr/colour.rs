@@ -4,16 +4,10 @@
 
 use crate::common::binary::bytes::be32;
 use crate::image::matrix::{
-    D50, D65, DISPLAY_P3, Matrix, Primaries, SRGB, apply, d65_to_d50, invert, mul, narrow,
+    BT2020, D50, DISPLAY_P3, Matrix, Primaries, SRGB, apply, d65_to_d50, invert, mul, narrow,
     rgb_to_xyz, xyz_of,
 };
 
-const BT2020: Primaries = Primaries {
-    red: (0.708, 0.292),
-    green: (0.170, 0.797),
-    blue: (0.131, 0.046),
-    white: D65,
-};
 const ICC_NAME: &[u8] = b"ICC_PROFILE\0";
 /// Largest profile put together from its chunks.
 const MAX_PROFILE: usize = 8 * 1024 * 1024;

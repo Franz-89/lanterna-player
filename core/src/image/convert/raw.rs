@@ -147,6 +147,26 @@ pub(super) fn first(source: &Path, out: &Path) -> Result<Made> {
     }
 }
 
+/// The size of the developed picture of `source`, upright. The file is mapped and only its
+/// description read; a maker whose decoder needs the sensor data for that gives an error.
+pub(super) fn size(source: &Path) -> Result<(u32, u32)> {
+    check_file_size(source, MAX_SOURCE_BYTES)?;
+    let file = RawSource::new(source)?;
+    let decoder = rawler::get_decoder(&file).map_err(rawler_error)?;
+    let shape = decoder
+        .raw_image(&file, &RawDecodeParams::default(), true)
+        .map_err(rawler_error)?;
+    let area = shape.crop_area.or(shape.active_area);
+    let (width, height) = area.map_or((shape.width, shape.height), |a| (a.d.w, a.d.h));
+    let side = |v: usize| u32::try_from(v).map_err(|_| CoreError::Io("image too large".into()));
+    let (width, height) = (side(width)?, side(height)?);
+    Ok(if matches!(shape.orientation.to_u16(), 5..=8) {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
 /// Writes into `out` the development of the camera file `source`, toned to the picture it embeds.
 pub(super) fn full(source: &Path, out: &Path) -> Result<()> {
     let bytes = read(source)?;

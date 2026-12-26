@@ -7,7 +7,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ mod tests;
 /// file name may have.
 const STEM_BYTES: usize = 207;
 const UNFINISHED_SUFFIX: &str = ".converting.tmp";
+/// What the name of a claim on its way to be removed ends with. Not that of a temporary file:
+/// what has this name may be a finished file, which clearing must not remove.
+const ASIDE_SUFFIX: &str = ".converting.aside";
 const JOURNAL_EXTENSION: &str = "journal";
 /// A journal that is not locked yet.
 const NEW_EXTENSION: &str = "new";
@@ -32,6 +36,9 @@ const RENAME_TRIES: u32 = 8;
 const RENAME_PAUSE: Duration = Duration::from_millis(40);
 /// How long a journal waits for a folder it lists, on a disk that may come back.
 const AWAY_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long the start and the end of a batch wait for what journals list to be removed: a network
+/// path that does not answer says so only after tens of seconds.
+const CLEAR_WAIT: Duration = Duration::from_millis(500);
 
 /// Hands out names in list order, so that a batch always gives the same ones.
 #[derive(Debug, Default)]
@@ -101,7 +108,7 @@ fn numbered(dir: &Path, stem: &OsStr, number: u32, extension: &str) -> PathBuf {
 }
 
 /// What makes two paths the same file on the usual file system of this computer.
-fn name_key(path: &Path) -> OsString {
+pub(super) fn name_key(path: &Path) -> OsString {
     if cfg!(any(windows, target_os = "macos")) {
         path.to_string_lossy().to_lowercase().into()
     } else {
@@ -134,14 +141,8 @@ impl Unfinished {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = std::path::absolute(folder(&reservation.target()))?;
         loop {
-            let mut name = OsString::from(".");
-            name.push(&reservation.stem);
-            name.push(format!(
-                ".{}-{}{UNFINISHED_SUFFIX}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            let path = dir.join(name);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(temporary_name(&reservation.stem, std::process::id(), n));
             // A file that is there already is not this batch's, so it must not be listed.
             if fs::symlink_metadata(&path).is_ok() {
                 continue;
@@ -258,6 +259,17 @@ impl Unfinished {
     }
 }
 
+/// The name of a temporary file of the process `pid`, with a random part: process ids repeat, in
+/// a sandbox from one run to the next, and a journal that is cleared late may list the file of a
+/// process with the same one. `n`, the files made before, stands in should the system give none.
+fn temporary_name(stem: &OsStr, pid: u32, n: u64) -> OsString {
+    let mut name = OsString::from(".");
+    name.push(stem);
+    let part = getrandom::u64().unwrap_or(n);
+    name.push(format!(".{pid}-{part:016x}{UNFINISHED_SUFFIX}"));
+    name
+}
+
 /// Whether `path` is a regular file, not a link, with nothing in it.
 fn is_empty_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0)
@@ -278,20 +290,48 @@ impl Drop for Unfinished {
 pub(crate) struct Journal(Arc<OwnJournal>);
 
 impl Journal {
-    /// Removes what dead batches left, then starts the list of this one.
+    /// Starts the list of this batch and removes what dead ones left.
     pub fn open(cache_dir: &Path) -> io::Result<Journal> {
+        Journal::open_clearing(cache_dir, clear_dead)
+    }
+
+    /// [`Journal::open`] with `clearing` in place of the removal of what dead batches left.
+    fn open_clearing(
+        cache_dir: &Path,
+        clearing: impl FnOnce(&Path) + Send + 'static,
+    ) -> io::Result<Journal> {
         let dir = cache_dir.join("convert");
         fs::create_dir_all(&dir)?;
-        clear_dead(&dir);
         // Random, as a journal that was kept may carry the process id of this one.
         let (path, file) = new_journal(&dir, || {
             let random = getrandom::u64().unwrap_or_default();
             format!("{}-{random:016x}", std::process::id())
         })?;
+        // Once this one is locked, so that it is not taken for dead.
+        off_thread(move || clearing(&dir));
         Ok(Journal(Arc::new(OwnJournal {
             path,
-            file: Mutex::new(file),
+            file: Arc::new(Mutex::new(file)),
         })))
+    }
+}
+
+/// Runs `clearing` on a thread of its own and waits for it for [`CLEAR_WAIT`] at most: it goes on
+/// past that, and what it has not removed when Lanterna closes is left to a later batch.
+fn off_thread(clearing: impl FnOnce() + Send + 'static) {
+    // Nothing is sent: the end of the thread closes the channel.
+    let (running, ended) = mpsc::channel::<()>();
+    let spawned = thread::Builder::new()
+        .name("convert journal".into())
+        .spawn(move || {
+            let _running = running;
+            clearing();
+        });
+    match spawned {
+        Ok(_) => {
+            let _ = ended.recv_timeout(CLEAR_WAIT);
+        }
+        Err(e) => log::warn!("convert: cannot start a thread: {e}"),
     }
 }
 
@@ -333,7 +373,8 @@ fn new_journal(dir: &Path, mut name: impl FnMut() -> String) -> io::Result<(Path
 /// The journal of a running batch: locked as long as `file` is open.
 struct OwnJournal {
     path: PathBuf,
-    file: Mutex<File>,
+    /// Shared with the thread that clears it, which keeps it locked until it has.
+    file: Arc<Mutex<File>>,
 }
 
 impl OwnJournal {
@@ -347,7 +388,8 @@ impl OwnJournal {
 
 impl Drop for OwnJournal {
     fn drop(&mut self) {
-        clear(&mut lock(&self.file), &self.path);
+        let (file, path) = (Arc::clone(&self.file), std::mem::take(&mut self.path));
+        off_thread(move || clear(&mut lock(&file), &path));
     }
 }
 
@@ -445,9 +487,10 @@ fn clear(file: &mut File, journal: &Path) {
             .or_insert_with_key(|folder| folder.is_dir());
         if !*there {
             away = true;
-        } else if (!claim || is_empty_file(path))
-            && let Err(e) = fs::remove_file(path)
-            && e.kind() != io::ErrorKind::NotFound
+        } else if let Err(e) = match claim {
+            true => remove_claim(path, |_| {}),
+            false => fs::remove_file(path),
+        } && e.kind() != io::ErrorKind::NotFound
         {
             log::warn!("convert: cannot remove {}: {e}", path.display());
             left = true;
@@ -465,7 +508,59 @@ fn clear(file: &mut File, journal: &Path) {
     }
 }
 
-/// `.<name>.<pid>-<n>.converting.tmp`, the name [`Unfinished`] gives its file.
+/// Where [`remove_claim`] is, told to what a test has step in there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moment {
+    /// The claim has been seen empty.
+    Seen,
+    /// It is out of its place, and not yet removed.
+    Aside,
+}
+
+/// Removes the empty file a claim made at `path`, never a file with something in it. A finished
+/// file may take that name at any moment, of this process or of another, and there is no removal
+/// of a file only while it is empty: so it is first moved to a name of its own, where nothing else
+/// writes, and looked at there.
+fn remove_claim(path: &Path, mut at: impl FnMut(Moment)) -> io::Result<()> {
+    if !is_empty_file(path) {
+        return Ok(());
+    }
+    at(Moment::Seen);
+    let random = getrandom::u64().map_err(io::Error::other)?;
+    let aside = folder(path).join(format!(".{random:016x}{ASIDE_SUFFIX}"));
+    fs::rename(path, &aside)?;
+    at(Moment::Aside);
+    if is_empty_file(&aside) {
+        fs::remove_file(&aside)
+    } else {
+        put_back(&aside, path).inspect_err(|_| {
+            log::warn!("convert: a finished file is left as {}", aside.display());
+        })
+    }
+}
+
+/// Gives the file at `aside` the name `path` again, or that name with a number when it has been
+/// taken meanwhile: the name is claimed first, so that nothing is replaced.
+fn put_back(aside: &Path, path: &Path) -> io::Result<()> {
+    let stem = path.file_stem().unwrap_or(OsStr::new("file"));
+    let extension = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+    let mut number = 1;
+    loop {
+        let target = numbered(folder(path), stem, number, extension);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(_) => return fs::rename(aside, &target),
+            Err(e) if fs::symlink_metadata(&target).is_err() => return Err(e),
+            // A file or a folder has the name.
+            Err(_) => number += 1,
+        }
+    }
+}
+
+/// `.<name>.<pid>-<random>.converting.tmp`, the name [`temporary_name`] makes.
 fn is_unfinished_name(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     let Some((stem, numbers)) = name
@@ -476,8 +571,9 @@ fn is_unfinished_name(name: &OsStr) -> bool {
         return false;
     };
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
     !stem.is_empty()
         && numbers
             .split_once('-')
-            .is_some_and(|(pid, n)| digits(pid) && digits(n))
+            .is_some_and(|(pid, part)| digits(pid) && hex(part))
 }
