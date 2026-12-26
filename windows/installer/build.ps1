@@ -92,6 +92,7 @@ function Sign-File([string[]]$paths) {
     & $signtool.FullName @signArgs @paths
     if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($paths -join ', ')" }
 }
+Assert-NoVisualCppRuntime @(Get-PeFile $stage)
 # Every program and library, before they are packed into the setup.
 Sign-File @(Get-PeFile $stage)
 
@@ -111,6 +112,7 @@ try {
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $out = Join-Path $OutDir (Get-InstallerName $Version)
+Assert-NoVisualCppRuntime (Join-Path $release 'lanterna-setup.exe')
 Copy-Item (Join-Path $release 'lanterna-setup.exe') $out -Force
 Sign-File $out
 
