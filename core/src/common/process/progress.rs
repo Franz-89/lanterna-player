@@ -273,6 +273,15 @@ fn read_tail(mut err: impl Read, limit: u64) -> (Vec<u8>, Ended) {
     (tail, ended)
 }
 
+/// How much of what `ffmpeg` said goes in the log of a failed run.
+const LOGGED: usize = 4096;
+
+/// The end of what `ffmpeg` said, as the log has it.
+fn logged(said: &[u8]) -> String {
+    let end = &said[said.len().saturating_sub(LOGGED)..];
+    String::from_utf8_lossy(end).trim_end().to_string()
+}
+
 /// The last line with something on it, unchanged: it may name a path.
 fn last_line(text: &[u8]) -> String {
     String::from_utf8_lossy(text)
@@ -541,8 +550,11 @@ fn run_ended_by(
     };
     // The error is one line, and the cause is often another.
     if failed {
-        let said = String::from_utf8_lossy(&stderr);
-        log::warn!("ffmpeg failed ({status:?}): {args:?}\n{}", said.trim_end());
+        log::warn!(
+            "ffmpeg failed ({status:?}): {} {args:?}\n{}",
+            program.display(),
+            logged(&stderr)
+        );
     }
     let status = status?;
     if says_disk_full(&stderr) {

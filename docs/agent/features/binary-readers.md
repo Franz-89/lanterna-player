@@ -5,9 +5,9 @@ description: The one set of byte, box, EBML and JPEG readers that read untrusted
 tags: [mp4, bmff, ebml, jpeg, ffmpeg, process, priority]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T03:25:53+01:00
+timestamp: 2026-12-26T05:27:12+01:00
 covers: [core/src/common/binary.rs, core/src/common/binary/**, core/src/common/process.rs, core/src/common/process/**, core/src/common/priority.rs, core/src/common/memory.rs, core/src/common/memory/**, core/src/common/priority/**, core/src/common/srt_file.rs, core/src/common/srt_file/**]
-src_hash: 84c925077d82
+src_hash: 90477ec44012
 ---
 PURPOSE: every file reader of core (image metadata, motion photos, 360 detection, camera files, split recordings, cast HLS, RAW previews) walks untrusted bytes; one set of readers with explicit limits means a fix or a cap is made once. One runner starts every ffmpeg so each child is tied to the app the same way.
 ENTRY: core/src/common/binary/bmff.rs `box_header`, `children`, `all_children`, `find_moov`, `mem_boxes`, `track_entry`, `movie_duration`; bmff/tables.rs `parse_mvhd` (also `mdhd`), `parse_stts`, `parse_ctts`, `parse_elst`, `sample_raw_pts` (casting and the converter); bytes.rs `Endian`, `be16/be32/be64/be_i32/le32`; ebml.rs `ebml_at`, `find_segment`, `ebml_iter`; jpeg.rs `marker`; binary.rs `read_at`. core/src/common/process.rs `run_capture`, `run_fed` (bytes on stdin, background priority), `run_pipe_cancellable`, `run_pipe_spawned`, `run_stderr_cancellable`, `run_stderr_spawned`, `CANCELLED`; process/pcm.rs `pcm_args`; process/wait.rs `Countdown`, `Reaped`; process/children.rs `set_child_hook`; process/progress.rs `run_progress_seen`, `file_arg`, with `STALLED`, `ENOUGH`, `STUCK`, `DISK_FULL` and `UNREADABLE` beside `CANCELLED` (crate only, used by `convert`); memory.rs `Memory::now` (what the computer has and what is free: Windows, `MemAvailable` on Linux, the free and the inactive pages on macOS, with no program run), `physical` (used by `convert` and the run of Blender); priority.rs `lower_child`, `lower_thread` (used by `run_progress_seen`, the conversion workers and the bench of the conversion); srt_file.rs `decode_srt`, `read_srt_file`, `extract_srt_args`.
@@ -26,7 +26,7 @@ RULES:
 - `common::process` spawns every ffmpeg that runs to its end; the live cast stream (core/src/cast/transcode/source.rs) spawns its own, because its child passes from one thread to another and must not get `PR_SET_PDEATHSIG`. The child hook runs on every platform, and on Linux the runner also sets `PR_SET_PDEATHSIG` so the kernel ends the child when Lanterna dies (macOS has no such setting).
 - `PR_SET_PDEATHSIG` fires when the thread that spawned the child exits: the runner waits for the child on the thread that spawned it.
 GOTCHAS:
-- The error of a failed `run_progress_seen` is one line; the log has (warning) the whole command line and the end of what `ffmpeg` said. The conversion tests print the log, so a failure seen only in CI shows it.
+- The error of a failed `run_progress_seen` is one line; the log has (warning) the whole command line and the last 4 KB of what `ffmpeg` said. The conversion tests print the log, so a failure seen only in CI shows it.
 - `run_progress_seen` paths go in as `file_arg(path)` (`file:<absolute path>`), so no name is read as an option or a protocol; an absolute path is kept as is (`std::path::absolute` drops a trailing dot on Windows). It does not stop patterns: the image2 muxer and demuxer read `%d` in a name (the WAV muxer does not).
 - `out_time_ms` of `-progress` holds microseconds; only `out_time_us` is read.
 - The bundled `ffmpeg` has no `lavfi` and no `null` muxer: tests of `run_progress_seen` write their own WAV.

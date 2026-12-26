@@ -103,6 +103,10 @@ pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
     if case.ten_bit {
         a.extend(["-profile:v", "main10"].map(String::from));
     }
+    // As every encode asks: without it the system may answer with its software encoder.
+    if case.encoder == HwEncoder::MediaFoundation {
+        a.extend(["-hw_encoding", "1"].map(String::from));
+    }
     a.extend(["-f", "mpegts", "pipe:1"].map(String::from));
     a
 }

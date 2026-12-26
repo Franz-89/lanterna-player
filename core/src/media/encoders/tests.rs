@@ -102,6 +102,24 @@ fn probe_command_lines() {
 }
 
 #[test]
+fn the_probe_of_media_foundation_asks_for_the_card() {
+    for codec in [OutVideo::H264, OutVideo::Hevc] {
+        let args = probe_args(ProbeCase {
+            encoder: HwEncoder::MediaFoundation,
+            codec,
+            ten_bit: false,
+        });
+        assert!(has_seq(&args, &["-hw_encoding", "1", "-f"]), "{args:?}");
+    }
+    let amf = probe_args(ProbeCase {
+        encoder: HwEncoder::Amf,
+        codec: OutVideo::H264,
+        ten_bit: false,
+    });
+    assert!(!amf.contains(&"-hw_encoding".to_string()));
+}
+
+#[test]
 fn caps_from_probe_results() {
     let case = |encoder, codec, ten_bit| ProbeCase {
         encoder,

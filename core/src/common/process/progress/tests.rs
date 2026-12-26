@@ -10,6 +10,15 @@ use super::*;
 use crate::convert::paths::ffmpeg;
 
 #[test]
+fn the_log_keeps_the_end_of_what_was_said() {
+    assert_eq!(logged("one\ntwo\n".as_bytes()), "one\ntwo");
+    let long = format!("first{}last\n", "x".repeat(2 * LOGGED));
+    let kept = logged(long.as_bytes());
+    assert_eq!(kept.len(), LOGGED - 1);
+    assert!(kept.ends_with("xlast") && !kept.contains("first"));
+}
+
+#[test]
 fn a_refusal_of_the_muxer_is_told_from_a_fault_of_the_disk() {
     let refusal = "[webm @ 0x1] Only VP8 or VP9 or AV1 video is supported\n\
         [out#0/webm @ 0x2] Could not write header (incorrect codec parameters ?): Invalid argument\n\
