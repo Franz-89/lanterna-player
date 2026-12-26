@@ -152,7 +152,7 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 - [ ] The rest on the three apps, with an MKV copied on macOS and Linux; the results play in the system player, on a phone and on the TV
 - [ ] Linux without VA-API: MP4 through SVT-AV1 works, MOV says why not
 - [x] `README.md`, `docs/vlc-comparison.md`, `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, the cards
-- [ ] The site pages (`site/index.html`, `formats.html`, `compare.html`): merge `initial-development-convert-site` when 1.1.0 is released
+- [x] The site pages (`site/index.html`, `formats.html`, `compare.html`): merge `initial-development-convert-site` when 1.1.0 is released
 - [x] Ask the owner in which version "Convert…" becomes visible (1.1.0); the apps always offer it, and the switch and its test are removed
 - [x] CI green; pull requests of the four parts opened, reviewed, and merged once `v1.0.0` is published
-- [ ] Merge the pull request that opens the entry (374)
+- [x] Merge the pull request that opens the entry (374)
