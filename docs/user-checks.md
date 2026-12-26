@@ -71,8 +71,6 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 
 ## File conversion (Windows)
 
-A release build shows the entry only when started with the environment variable `LANTERNA_CONVERT=1`.
-
 - [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
 - [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
 - [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
@@ -87,7 +85,7 @@ A release build shows the entry only when started with the environment variable 
 
 ## File conversion (Linux)
 
-Nothing of the Linux panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`; the Flatpak, after quitting one that runs, with `flatpak run --env=LANTERNA_CONVERT=1 io.github.franz_89.lanterna-player`.
+Nothing of the Linux panel has been run on a screen.
 
 - [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
 - [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected.
@@ -100,7 +98,7 @@ Nothing of the Linux panel has been run on a screen. A release build shows the e
 
 ## File conversion (macOS)
 
-Nothing of the Mac panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`: quit a running one, then `open -n --env LANTERNA_CONVERT=1 /Applications/Lanterna.app`.
+Nothing of the Mac panel has been run on a screen.
 
 - [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once.
 - [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected.
@@ -410,8 +408,6 @@ Work on copies of your photos.
 
 ## Conversion of sound (all platforms)
 
-A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
-
 - [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
 - [ ] Convert an audiobook with chapters to M4A (WAV and FLAC hold no chapters): the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
 - [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A at Medium (at High an AAC sound is copied, without the silence): the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
@@ -424,8 +420,6 @@ A release build shows the "Convert…" entry only when started with `LANTERNA_CO
 - [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
 
 ## Conversion of pictures (all platforms)
-
-A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
 
 - [ ] Convert a folder of iPhone photos (HEIC, portrait and landscape) to JPG: every one is upright, has the colours, date and place of the original, and opens in the system's viewer.
 - [ ] Convert a folder of screenshots to WebP and a camera RAW file to TIFF: the new files open in the system's viewer and look like the originals.

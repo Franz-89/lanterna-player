@@ -15,7 +15,7 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 
 ## File conversion
 
-"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs, videos and pictures**: sounds and the sound of videos as in [Conversion of sound](#conversion-of-sound), videos also to MP4, MKV, MOV, WebM and GIF, pictures as in [Conversion of pictures](#conversion-of-pictures). A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **It converts songs, videos and pictures**: sounds and the sound of videos as in [Conversion of sound](#conversion-of-sound), videos also to MP4, MKV, MOV, WebM and GIF, pictures as in [Conversion of pictures](#conversion-of-pictures).
 
 - **The list.** It starts with the open file, or empty. Files are added with the file picker, by folder (its own files, not those of its subfolders) or by dropping them on the panel; a file added twice is listed once. Only files on this computer: web addresses, subtitles and 3D models are refused.
 - **What a song becomes.** See [Conversion of sound](#conversion-of-sound).

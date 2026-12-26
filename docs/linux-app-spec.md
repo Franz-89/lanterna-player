@@ -40,9 +40,10 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 
 ## File conversion
 
-- **Open ▸ Convert…** and the "Convert…" button of the start screen open the panel of the Windows app: the same parts, texts, keys and order, drawn in the side slot, with every part and the list of failed files exposed to a screen reader. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+- **Open ▸ Convert…** and the "Convert…" button of the start screen open the panel of the Windows app: the same parts, texts, keys and order, drawn in the side slot, with every part and the list of failed files exposed to a screen reader.
 - A batch goes on with the panel closed, keeps the PC from suspending and ends with a notice; closing the window during one asks first. Files dropped on the panel are added to its list.
 - **Flatpak:** the sandbox only reads the host, so "beside the originals" is refused and the panel asks for a folder; the folder picked in the system dialog (the portal) is where the new files are written.
+- **Outside the Flatpak** the system's `ffmpeg` does the work: what it cannot write is not offered, and without one nothing is.
 
 ## Phone remote control
 
