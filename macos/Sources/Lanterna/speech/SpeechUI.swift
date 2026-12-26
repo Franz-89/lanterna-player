@@ -150,17 +150,19 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     }
 
     func ask(id: UInt64, answers: SpeechAnswers, text: String, link: String?) {
-        DispatchQueue.main.async { [self] in
+        Self.outsideTheMainQueue { [self] in
             let yes = Self.runQuestion(text: text, answers: answers, link: link)
             controller?.answer(id: id, yes: yes)
+            closeWithdrawn()
         }
     }
 
     func confirmDelete(megabytes: UInt64) {
-        DispatchQueue.main.async { [self] in
+        Self.outsideTheMainQueue { [self] in
             controls.dismissTransient()
             let yes = ConfirmDialog.ask(Strings.format(.speechDeleteConfirm, ["size": "\(megabytes)"]), buttons: .yesNo)
             controller?.answerDelete(yes: yes)
+            closeWithdrawn()
         }
     }
 
@@ -172,7 +174,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     /// the words of the buttons and the box are those of the Windows window. A question the core withdraws
     /// closes, and its answer counts for nothing.
     func autoAsk(id: UInt64, source: String, target: String) {
-        DispatchQueue.main.async { [self] in
+        Self.outsideTheMainQueue { [self] in
             #if DEBUG
             // `LANTERNA_DEBUG_SPEECH=1`: the question is answered No without a dialog (checks with nobody at the keyboard).
             if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
@@ -181,20 +183,51 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
                 return
             }
             #endif
+            guard !isWithdrawn(id) else {
+                controller?.answerAuto(id: id, yes: false, never: false)
+                return
+            }
             let alert = Self.autoAlert(source: source, target: target)
             openQuestions[id] = alert
             controls.dismissTransient()
             let answer = ConfirmDialog.askWithCheck(alert)
             openQuestions[id] = nil
             controller?.answerAuto(id: id, yes: answer.agreed, never: answer.checked)
+            closeWithdrawn()
         }
     }
 
     func autoWithdraw(id: UInt64) {
-        DispatchQueue.main.async { [self] in
-            guard openQuestions[id] != nil else { return }
-            NSApp.abortModal()
+        // Noted at once: the question may still be on its way to the screen.
+        lock.withLock { _ = withdrawn.insert(id) }
+        DispatchQueue.main.async { [self] in closeWithdrawn() }
+    }
+
+    private func isWithdrawn(_ id: UInt64) -> Bool { lock.withLock { withdrawn.contains(id) } }
+
+    /// Closes the question on screen when it was withdrawn. One that lies under another question waits: it is
+    /// looked at again when that one is answered.
+    private func closeWithdrawn() {
+        guard let modal = NSApp.modalWindow,
+            let open = openQuestions.first(where: { $0.value.window === modal }), isWithdrawn(open.key)
+        else { return }
+        NSApp.stopModal(withCode: .abort)
+        // The modal loop looks at the stop only after an event.
+        if let wake = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            subtype: 0, data1: 0, data2: 0)
+        {
+            NSApp.postEvent(wake, atStart: false)
         }
+    }
+
+    /// Runs a question on the main thread but not as a block of the main queue: that queue takes nothing else until
+    /// its block ends, so the player, the panels and the withdrawal of the question itself would wait for the answer.
+    private static func outsideTheMainQueue(_ question: @escaping @MainActor () -> Void) {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated(question)
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
     func workingChanged(visible: Bool) {
@@ -211,6 +244,8 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     /// The questions that are on screen (main thread).
     private var openQuestions: [UInt64: NSAlert] = [:]
+    /// The offers the core took back (under the lock).
+    private var withdrawn: Set<UInt64> = []
 
     /// The alert of the offer: "The subtitles of this video are in {source}. ... {target} ...", with the box.
     @MainActor

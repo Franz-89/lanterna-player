@@ -83,9 +83,19 @@ fn the_line_stays_current_in_a_silence() {
     }
 }
 
+/// A seek to the start of a line may stop a packet before it: 23 ms for AAC, 93 ms for FLAC.
+#[test]
+fn a_seek_that_stops_just_before_a_line_makes_it_current() {
+    let lines = two();
+    for early in [0.023, 0.093] {
+        assert_eq!(line_at(&lines, 3.0 - early), Some(1), "{early}");
+    }
+    assert_eq!(line_at(&lines, 2.85), Some(0));
+}
+
 #[test]
 fn nothing_is_current_before_the_first_line() {
-    assert_eq!(line_at(&two(), 0.999), None);
+    assert_eq!(line_at(&two(), 0.85), None);
     assert_eq!(line_at(&two(), f64::NAN), None);
     assert_eq!(line_at(&[], 1.0), None);
 }

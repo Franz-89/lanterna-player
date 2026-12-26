@@ -182,6 +182,8 @@ final class TranscriptView: NSView {
             element.setAccessibilityFrame(screenFrame(of: rect))
             element.setAccessibilityRole(role)
             element.setAccessibilityLabel(label)
+            // An element made in code is off until told: VoiceOver would call every line dimmed.
+            element.setAccessibilityEnabled(true)
             element.showFocus(part != nil && snapshot.focus == part)
             now[key] = element
             order.append(element)

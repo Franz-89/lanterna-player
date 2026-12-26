@@ -33,11 +33,12 @@ extension ControlsController {
         // A press takes the keyboard off the bar, which would otherwise stay up for as long as it has the focus.
         if event.type == .leftMouseDown || event.type == .rightMouseDown { clearBarFocus() }
         if event.type == .leftMouseDown { barPressed() }
+        // The countdown of the next episode takes Esc and Return before the transcript panel.
+        if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
         if handleTranscript(event) {
             activity()
             return nil
         }
-        if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
         if event.type == .keyDown, handleBarKey(event) { return nil }
         activity()
         return event

@@ -38,7 +38,7 @@ pub struct AudioView {
     pub details: String,
     /// The cover, or None for the lantern.
     pub cover: Option<gdk::Texture>,
-    /// The transcript panel is under the player: the player keeps its own height at the top.
+    /// The transcript panel is under the player.
     pub panel: bool,
 }
 
@@ -47,10 +47,17 @@ impl AudioView {
     pub fn geometry(&self, w: f32, h: f32) -> AudioLayout {
         audio_window::layout(
             w,
-            audio_window::player_height((h - self.top).max(0.0), self.panel),
+            self.player_height(h),
             self.compact,
             !self.details.is_empty(),
         )
+    }
+
+    /// The height of the player in a layer `h` tall. The compact one keeps its own height, with the
+    /// panel or without: when the panel closes the window is still tall for a moment, and a cover
+    /// grown to fill it would leave the bar no room for its last buttons, which lose the keyboard.
+    fn player_height(&self, h: f32) -> f32 {
+        audio_window::player_height((h - self.top).max(0.0), self.compact)
     }
 
     /// Where the block of the cover and texts is, in layer coordinates.
@@ -160,9 +167,7 @@ impl Model {
             BarMode::Compact => BarMode::Timeline,
             mode => mode,
         };
-        let window_h = compact.map_or(h, |a| {
-            audio_window::player_height((h - a.top).max(0.0), a.panel)
-        });
+        let window_h = compact.map_or(h, |a| a.player_height(h));
         let space = BarSpace {
             window_w: w,
             window_h,
