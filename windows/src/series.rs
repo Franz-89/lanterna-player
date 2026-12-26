@@ -82,6 +82,7 @@ impl App {
             sleep_action: self.settings.sleep_action,
             can_suspend: true,
             can_shutdown: true,
+            converting: self.convert.busy(),
         }
     }
 

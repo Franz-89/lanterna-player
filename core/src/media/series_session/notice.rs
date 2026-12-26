@@ -8,6 +8,7 @@ use crate::media::intro::IntroError;
 use crate::media::intro::session::MarkRefusal;
 use crate::media::sleep::{SleepAction, SleepSetting};
 use crate::menu::sleep_state;
+use crate::theme::OSD_HOLD_NOTICE;
 
 /// Something the user is told, as a notice over the video.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,6 +18,8 @@ pub enum Notice {
     SleepSet(SleepSetting),
     SleepPaused,
     SleepCancelled,
+    /// The sleep timer ended and the shutdown waits for the batch of conversions.
+    SleepWaitsForConversion,
     /// The seconds left before the computer goes down.
     SleepIn {
         action: SleepAction,
@@ -59,7 +62,12 @@ impl Notice {
 
     /// How long the notice stays, when not as long as others of its severity.
     pub fn hold_ms(self) -> Option<u64> {
-        matches!(self, Self::SleepIn { .. }).then_some(1_500)
+        match self {
+            Self::SleepIn { .. } => Some(1_500),
+            // Said once, with nobody necessarily looking: as long as a problem.
+            Self::SleepWaitsForConversion => Some(OSD_HOLD_NOTICE.as_millis() as u64),
+            _ => None,
+        }
     }
 
     pub fn text(self, text: Texts) -> String {
@@ -85,6 +93,7 @@ impl Notice {
             Self::NextCancelled => "next_episode_cancelled",
             Self::SleepPaused => "osd_sleep_paused",
             Self::SleepCancelled => "osd_sleep_cancelled",
+            Self::SleepWaitsForConversion => "osd_sleep_waits_conversion",
             Self::PowerFailed => "error_power",
             Self::IntroUnavailable => "intro_unavailable",
             Self::IntroNoStart => "intro_no_start",

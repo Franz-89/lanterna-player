@@ -77,6 +77,7 @@ impl Inner {
         let is_last = self.is_last_file();
         let can_step = self.can_step_file(true);
         let selection = self.plays_selection();
+        let converting = self.convert.borrow().busy();
         let s = self.s.borrow();
         Facts {
             now_ms: s.epoch.elapsed().as_millis() as u64,
@@ -101,6 +102,7 @@ impl Inner {
             sleep_action: settings.sleep_action,
             can_suspend: power.can_suspend(),
             can_shutdown: power.can_shutdown(),
+            converting,
         }
     }
 

@@ -38,6 +38,9 @@ final class ConvertController: NSObject {
 
     var isAwake: Bool { awake != nil }
 
+    /// A batch runs or is about to: the sleep timer's shutdown waits for it.
+    var batchBusy: Bool { converter?.busy() ?? false }
+
     private func session() -> Converter? {
         if let converter { return converter }
         guard let settings = controls.player?.settings else { return nil }

@@ -216,3 +216,262 @@ fn a_second_countdown_gets_its_own_id() {
     let out = r.run_out_the_timer(1);
     assert!(matches!(out[1], Effect::AskPower { id: 2, .. }), "{out:?}");
 }
+
+// ------------------------------------------------------------------------ a batch of conversions
+
+const WAITS: Fx = Effect::Notice(Notice::SleepWaitsForConversion);
+
+fn question(id: u64) -> Fx {
+    Effect::AskPower {
+        id,
+        action: SleepAction::Shutdown,
+        seconds: 30,
+    }
+}
+
+/// The timer set to shut down ran out while a batch runs; the player reported its pause.
+fn waiting() -> Rig {
+    let mut r = Rig::plain();
+    r.f.sleep_action = SleepAction::Shutdown;
+    r.f.converting = true;
+    let out = r.run_out_the_timer(1);
+    assert_eq!(out, [Effect::Pause, WAITS]);
+    r.f.paused = true;
+    r.state_changed();
+    r.take();
+    r
+}
+
+/// The batch ends and time passes: nothing asks or shuts down.
+fn batch_ends_and_nothing_happens(r: &mut Rig) {
+    r.f.converting = false;
+    r.beats(200);
+    let out = r.take();
+    assert!(
+        !out.iter()
+            .any(|e| matches!(e, Effect::AskPower { .. } | Effect::RunPower(_))),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_shutdown_waits_for_the_batch_and_then_asks_with_the_full_time() {
+    let mut r = waiting();
+    r.beats(2_000);
+    assert!(r.take().is_empty(), "one notice only");
+    assert!(r.needs_clock());
+    r.f.converting = false;
+    r.beat();
+    assert_eq!(r.take(), [question(1)]);
+    // The 30 s start here.
+    assert_eq!(
+        r.beats_until(200, |e| matches!(e, Effect::ClosePower { .. })),
+        120
+    );
+    assert_eq!(
+        r.s.power_answered(1, PowerAnswer::Expired),
+        [Effect::RunPower(SleepAction::Shutdown)]
+    );
+}
+
+#[test]
+fn a_batch_that_ended_before_the_timer_changes_nothing() {
+    let mut r = Rig::plain();
+    r.f.sleep_action = SleepAction::Shutdown;
+    r.f.converting = true;
+    r.beats(4);
+    r.f.converting = false;
+    assert_eq!(r.run_out_the_timer(1), [Effect::Pause, question(1)]);
+}
+
+#[test]
+fn a_batch_started_while_the_question_is_open_closes_it_and_waits_again() {
+    let mut r = asked(SleepAction::Shutdown);
+    r.beats(40);
+    r.take();
+    r.f.converting = true;
+    r.beat();
+    assert_eq!(r.take(), [Effect::ClosePower { id: 1 }, WAITS]);
+    // The answer of the closed question does nothing.
+    for answer in [
+        PowerAnswer::Now,
+        PowerAnswer::Expired,
+        PowerAnswer::Cancelled,
+    ] {
+        assert!(r.s.power_answered(1, answer).is_empty());
+    }
+    r.beats(400);
+    assert!(r.take().is_empty());
+    r.f.converting = false;
+    r.beat();
+    assert_eq!(r.take(), [question(2)]);
+    assert!(r.s.power_answered(1, PowerAnswer::Now).is_empty());
+    assert_eq!(
+        r.s.power_answered(2, PowerAnswer::Now),
+        [Effect::RunPower(SleepAction::Shutdown)]
+    );
+}
+
+#[test]
+fn a_batch_running_at_the_end_of_the_countdown_keeps_the_computer_on() {
+    let mut r = asked(SleepAction::Shutdown);
+    r.beats(119);
+    r.take();
+    r.f.converting = true;
+    r.beat();
+    assert_eq!(r.take(), [Effect::ClosePower { id: 1 }, WAITS]);
+    assert!(r.s.power_answered(1, PowerAnswer::Expired).is_empty());
+}
+
+#[test]
+fn what_cancels_the_countdown_cancels_the_waiting() {
+    let said = [Effect::Notice(Notice::SleepCancelled)];
+    let mut r = waiting();
+    assert_eq!(r.s.file_requested(), said);
+    batch_ends_and_nothing_happens(&mut r);
+    let mut r = waiting();
+    assert_eq!(r.s.closed(), said);
+    batch_ends_and_nothing_happens(&mut r);
+    let mut r = waiting();
+    assert_eq!(r.s.cast_started(), said);
+    batch_ends_and_nothing_happens(&mut r);
+    let mut r = waiting();
+    r.open_file(4, Path::new("/show/e2.mkv"), &[], None, None);
+    assert_eq!(r.take(), said);
+    batch_ends_and_nothing_happens(&mut r);
+    let mut r = waiting();
+    assert_eq!(
+        r.s.set_sleep(SleepSetting::Off, &r.f),
+        [
+            Effect::Notice(Notice::SleepCancelled),
+            Effect::Notice(Notice::SleepSet(SleepSetting::Off))
+        ]
+    );
+    batch_ends_and_nothing_happens(&mut r);
+}
+
+#[test]
+fn resuming_playback_cancels_the_waiting() {
+    let mut r = waiting();
+    r.f.paused = false;
+    assert_eq!(r.state_changed(), [Effect::Notice(Notice::SleepCancelled)]);
+    r.f.paused = true;
+    r.state_changed();
+    r.take();
+    batch_ends_and_nothing_happens(&mut r);
+    // Seen by the clock, in the very beat the batch ends.
+    let mut r = waiting();
+    r.f.paused = false;
+    r.f.converting = false;
+    r.beat();
+    assert_eq!(r.take(), [Effect::Notice(Notice::SleepCancelled)]);
+    batch_ends_and_nothing_happens(&mut r);
+}
+
+#[test]
+fn a_new_timer_replaces_the_waiting_with_only_its_own_notice() {
+    for setting in [SleepSetting::Minutes(30), SleepSetting::EndOfFile] {
+        let mut r = waiting();
+        assert_eq!(
+            r.s.set_sleep(setting, &r.f),
+            [Effect::Notice(Notice::SleepSet(setting))]
+        );
+        batch_ends_and_nothing_happens(&mut r);
+    }
+    // The new timer counts alone and waits in its turn.
+    let mut r = waiting();
+    assert_eq!(r.run_out_the_timer(1), [WAITS]);
+    r.f.converting = false;
+    r.beat();
+    assert_eq!(r.take(), [question(1)]);
+}
+
+#[test]
+fn a_suspend_does_not_wait_for_a_batch() {
+    let mut r = Rig::plain();
+    r.f.converting = true;
+    r.f.sleep_action = SleepAction::Suspend;
+    assert!(matches!(
+        r.run_out_the_timer(1)[..],
+        [
+            Effect::Pause,
+            Effect::AskPower {
+                action: SleepAction::Suspend,
+                ..
+            }
+        ]
+    ));
+    r.beats(8);
+    assert!(
+        !r.take()
+            .iter()
+            .any(|e| matches!(e, Effect::ClosePower { .. }))
+    );
+}
+
+#[test]
+fn a_computer_that_cannot_shut_down_says_so_at_once_during_a_batch() {
+    let mut r = Rig::plain();
+    r.f.sleep_action = SleepAction::Shutdown;
+    r.f.converting = true;
+    r.f.can_shutdown = false;
+    assert_eq!(
+        r.run_out_the_timer(1),
+        [Effect::Pause, Effect::Notice(Notice::PowerFailed)]
+    );
+    r.f.paused = true;
+    r.state_changed();
+    batch_ends_and_nothing_happens(&mut r);
+}
+
+#[test]
+fn a_reload_of_the_same_file_keeps_the_waiting() {
+    let mut r = waiting();
+    r.s.preview_loaded(2);
+    r.open_as(2, &[], None);
+    r.open_as(3, &[], None);
+    assert!(r.take().is_empty());
+    r.f.converting = false;
+    r.beat();
+    assert_eq!(r.take(), [question(1)]);
+}
+
+#[test]
+fn the_end_of_the_file_stays_there_while_the_shutdown_waits() {
+    let mut r = Rig::plain();
+    r.f.sleep_action = SleepAction::Shutdown;
+    r.f.converting = true;
+    r.f.selection = true;
+    r.s.set_sleep(SleepSetting::EndOfFile, &r.f);
+    r.take();
+    r.at(40.0);
+    r.f.eof_reached = true;
+    // The end is reported before the pause that `keep-open` brings with it.
+    let (end, out) = r.file_ended(None);
+    assert_eq!(end, FileEnd::Stop);
+    assert_eq!(out, [Effect::Pause, WAITS]);
+    assert!(r.needs_clock());
+    r.f.paused = true;
+    r.state_changed();
+    r.take();
+    assert_eq!(r.file_ended(None).0, FileEnd::Stop);
+    r.beats(40);
+    assert!(r.take().is_empty());
+    r.f.converting = false;
+    r.beat();
+    assert_eq!(r.take(), [question(1)]);
+}
+
+#[test]
+fn pause_and_close_do_not_look_at_a_batch() {
+    let mut r = Rig::plain();
+    r.f.converting = true;
+    assert_eq!(
+        r.run_out_the_timer(1),
+        [Effect::Pause, Effect::Notice(Notice::SleepPaused)]
+    );
+    let mut r = Rig::plain();
+    r.f.converting = true;
+    r.f.sleep_action = SleepAction::Close;
+    assert!(r.run_out_the_timer(1).ends_with(&[Effect::Close]));
+}

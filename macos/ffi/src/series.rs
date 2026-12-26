@@ -222,6 +222,8 @@ pub struct SeriesFacts {
     /// The setting "next episode automatically".
     pub auto_next: bool,
     pub sleep_action: SleepAction,
+    /// A batch of file conversions runs or is about to.
+    pub converting: bool,
 }
 
 impl From<SeriesFacts> for ss::Facts {
@@ -249,6 +251,7 @@ impl From<SeriesFacts> for ss::Facts {
             sleep_action: f.sleep_action.into(),
             can_suspend: true,
             can_shutdown: true,
+            converting: f.converting,
         }
     }
 }
@@ -637,6 +640,7 @@ mod tests {
             skip_mode: SkipMode::Ask,
             auto_next: true,
             sleep_action: SleepAction::Pause,
+            converting: false,
         }
     }
 

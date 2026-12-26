@@ -7,17 +7,35 @@ use crate::media::sleep::{
 };
 use crate::media::volume_fade::{fade_allowed, gain_to_ask};
 
-/// The countdown before suspend or shutdown, with its question on screen.
+/// A suspend or shutdown on its way: its question is on screen, or a shutdown waits for a batch of
+/// conversions before asking.
 pub(super) struct PowerCountdown<L> {
+    action: SleepAction,
+    /// The load that was open when the timer fired: only another load counts as the user being awake.
+    pub(super) load: Option<L>,
+    /// `None` while the shutdown waits.
+    question: Option<PowerQuestion>,
+}
+
+/// The countdown before the computer goes down, with its question on screen.
+struct PowerQuestion {
     /// Tells the answer of this question from a late one of an earlier question.
     id: u64,
-    action: SleepAction,
     deadline_ms: u64,
     /// The deadline passed and the app was told to close the question.
     expired: bool,
-    /// The load that was open when the timer fired: only another load counts as the user being awake.
-    pub(super) load: Option<L>,
     shown_secs: u32,
+}
+
+impl<L> PowerCountdown<L> {
+    pub(super) fn is_waiting(&self) -> bool {
+        self.question.is_none()
+    }
+}
+
+/// Only a shutdown would cut a batch off: a suspended computer goes on with it when it wakes.
+fn waits_for_batch(action: SleepAction, f: &Facts) -> bool {
+    action == SleepAction::Shutdown && f.converting
 }
 
 /// What the sleep timer's pause is doing to the next-episode countdown, the skips and the end of the file.
@@ -76,6 +94,9 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
         if setting == SleepSetting::Off {
             self.cancel_power("the timer was turned off");
             self.restore_volume();
+        } else {
+            // The new timer counts alone: a shutdown that waited is dropped without a word of its own.
+            self.countdown.take_if(|c| c.is_waiting());
         }
         // The end-of-file setting stops the next-episode countdown, so the button may go now.
         self.refresh_prompts(f);
@@ -157,15 +178,36 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
             self.notice(Notice::PowerFailed);
             return;
         }
+        self.countdown = Some(PowerCountdown {
+            action,
+            load: self.load,
+            question: None,
+        });
+        if waits_for_batch(action, f) {
+            self.wait_for_batch();
+        } else {
+            self.ask_power(f);
+        }
+    }
+
+    fn wait_for_batch(&mut self) {
+        log::info!("sleep timer: the shutdown waits for the conversion");
+        self.notice(Notice::SleepWaitsForConversion);
+    }
+
+    /// Shows the question of the pending action, with its full time.
+    fn ask_power(&mut self, f: &Facts) {
+        let Some(c) = self.countdown.as_mut() else {
+            return;
+        };
+        let action = c.action;
         log::info!("sleep timer: countdown before {action:?} started");
         self.countdown_seq += 1;
         let id = self.countdown_seq;
-        self.countdown = Some(PowerCountdown {
+        c.question = Some(PowerQuestion {
             id,
-            action,
             deadline_ms: f.now_ms + u64::from(POWER_COUNTDOWN_SECS) * 1000,
             expired: false,
-            load: self.load,
             shown_secs: POWER_COUNTDOWN_SECS,
         });
         self.out.push(Effect::AskPower {
@@ -175,37 +217,67 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
         });
     }
 
+    /// Playback that goes on while a shutdown waits means the user is awake. A pause of the timer that is
+    /// not reported yet is not that.
+    pub(super) fn cancel_waiting_if_resumed(&mut self, f: &Facts) {
+        let playing = f.has_media && !f.loading && !f.paused && !f.eof_reached;
+        if playing
+            && !self.hold.advance(f.paused, f.now_ms).is_pausing()
+            && self.countdown.as_ref().is_some_and(|c| c.is_waiting())
+        {
+            self.cancel_power("playback was resumed");
+        }
+    }
+
     fn tick_power(&mut self, f: &Facts) {
+        self.cancel_waiting_if_resumed(f);
         let Some(c) = self.countdown.as_mut() else {
             return;
         };
-        let left = c.deadline_ms.saturating_sub(f.now_ms);
+        let action = c.action;
+        let Some(q) = c.question.as_mut() else {
+            if !waits_for_batch(action, f) {
+                self.ask_power(f);
+            }
+            return;
+        };
+        // Before the deadline is looked at: a batch that started meanwhile keeps the computer on.
+        if waits_for_batch(action, f) {
+            let id = q.id;
+            c.question = None;
+            self.out.push(Effect::ClosePower { id });
+            self.wait_for_batch();
+            return;
+        }
+        let left = q.deadline_ms.saturating_sub(f.now_ms);
         if left == 0 {
-            if !c.expired {
+            if !q.expired {
                 // The answer arrives from the closed question, as an unanswered deadline.
-                c.expired = true;
-                self.out.push(Effect::ClosePower { id: c.id });
-            } else if f.now_ms >= c.deadline_ms + FORCED_CLOSE_GRACE_MS {
+                q.expired = true;
+                let id = q.id;
+                self.out.push(Effect::ClosePower { id });
+            } else if f.now_ms >= q.deadline_ms + FORCED_CLOSE_GRACE_MS {
                 // The question was never shown, or ignored the close: never read as "do it".
                 self.cancel_power("the dialog gave no answer");
             }
             return;
         }
         let seconds = left.div_ceil(1000) as u32;
-        if seconds != c.shown_secs {
-            c.shown_secs = seconds;
-            let action = c.action;
+        if seconds != q.shown_secs {
+            q.shown_secs = seconds;
             self.out.push(Effect::PowerSeconds { action, seconds });
             self.notice(Notice::SleepIn { action, seconds });
         }
     }
 
-    /// Ends the countdown and leaves the computer alone: the user is awake, or the question gave no answer.
-    /// A late answer finds no countdown with its number.
+    /// Ends the countdown, or the waiting, and leaves the computer alone: the user is awake, or the question
+    /// gave no answer. A late answer finds no countdown with its number.
     pub(super) fn cancel_power(&mut self, why: &str) {
         if let Some(c) = self.countdown.take() {
             log::info!("sleep timer: countdown cancelled, {why}");
-            self.out.push(Effect::ClosePower { id: c.id });
+            if let Some(q) = c.question {
+                self.out.push(Effect::ClosePower { id: q.id });
+            }
             self.notice(Notice::SleepCancelled);
         }
     }
@@ -213,8 +285,10 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
     /// The question `id` closed. The app reads `answer` at that moment (`sleep::read_power_answer`), so an
     /// Escape just before the deadline still cancels.
     pub fn power_answered(&mut self, id: u64, answer: PowerAnswer) -> Vec<Effect<L>> {
-        if let Some(c) = self.countdown.take_if(|c| c.id == id) {
-            if power_goes_ahead(answer, c.expired) {
+        let asked = |c: &mut PowerCountdown<L>| c.question.as_ref().is_some_and(|q| q.id == id);
+        if let Some(c) = self.countdown.take_if(asked) {
+            let expired = c.question.is_some_and(|q| q.expired);
+            if power_goes_ahead(answer, expired) {
                 log::info!("sleep timer: {:?}", c.action);
                 self.out.push(Effect::RunPower(c.action));
             } else {

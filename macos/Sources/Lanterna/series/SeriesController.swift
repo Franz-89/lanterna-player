@@ -108,7 +108,8 @@ final class SeriesController {
             seriesProfile: controls.profile.series, pip: controls.window.isPip, casting: controls.cast.isActive,
             overlayOpen: overlayOpen, questionOpen: hooks.questionOpen(), isLast: isLastFile,
             canStep: controls.canStep(forward: true), selection: hooks.playsSelection(), repeat: controls.repeatMode,
-            abLoop: controls.abLoop != .off, skipMode: skipMode, autoNext: autoNextEnabled, sleepAction: sleepAction)
+            abLoop: controls.abLoop != .off, skipMode: skipMode, autoNext: autoNextEnabled, sleepAction: sleepAction,
+            converting: controls.createdConvert?.batchBusy ?? false)
     }
 
     /// Calls the session with the facts, then carries out what it returns (the session is not borrowed by then, so
