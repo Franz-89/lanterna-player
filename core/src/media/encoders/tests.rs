@@ -40,8 +40,8 @@ fn encoder_list_parsing() {
 #[test]
 fn probe_cases_cover_the_encoders_of_the_build() {
     let cases = probe_cases(&parse_encoder_list(ENCODERS));
-    // h264: amf, nvenc, mf; hevc: amf and mf, each also in 10-bit; no hevc_nvenc in this list.
-    assert_eq!(cases.len(), 3 + 2 * 2);
+    // h264: amf, nvenc, mf; hevc: amf, also in 10-bit, and mf; no hevc_nvenc in this list.
+    assert_eq!(cases.len(), 3 + 2 + 1);
     assert!(cases.contains(&ProbeCase {
         encoder: HwEncoder::Amf,
         codec: OutVideo::Hevc,
@@ -117,6 +117,20 @@ fn the_probe_of_media_foundation_asks_for_the_card() {
         ten_bit: false,
     });
     assert!(!amf.contains(&"-hw_encoding".to_string()));
+}
+
+#[test]
+fn media_foundation_is_never_probed_for_10_bit() {
+    // `hevc_mf` takes 8-bit pictures only, so that its probe of 10 bit passes by converting them.
+    let cases = probe_cases(&parse_encoder_list(ENCODERS));
+    let mf: Vec<&ProbeCase> = cases
+        .iter()
+        .filter(|case| case.encoder == HwEncoder::MediaFoundation)
+        .collect();
+    assert_eq!(mf.len(), 2, "h264 and hevc: {mf:?}");
+    let all_pass: Vec<(ProbeCase, bool)> = cases.iter().map(|case| (*case, true)).collect();
+    let caps = caps_from_results(&all_pass);
+    assert!(caps.mf.hevc && !caps.mf.hevc_10bit, "{:?}", caps.mf);
 }
 
 #[test]

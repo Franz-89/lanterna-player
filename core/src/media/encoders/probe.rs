@@ -43,8 +43,8 @@ pub(crate) fn parse_encoder_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// The probes to run: every encoder the build has, 8-bit; HEVC also in 10-bit (the software encoders make
-/// H.264 only).
+/// The probes to run: every encoder the build has, 8-bit; HEVC also in 10-bit, but for Media Foundation
+/// (the software encoders make H.264 only).
 pub(crate) fn probe_cases(available: &HashSet<String>) -> Vec<ProbeCase> {
     probe_cases_on(Host::CURRENT, available)
 }
@@ -66,7 +66,9 @@ pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<Pro
                 codec,
                 ten_bit: false,
             });
-            if codec == OutVideo::Hevc {
+            // `hevc_mf` takes 8-bit pictures only: `ffmpeg` converts what it is given, so that
+            // the probe of 10 bit would pass and prove nothing.
+            if codec == OutVideo::Hevc && encoder != HwEncoder::MediaFoundation {
                 cases.push(ProbeCase {
                     encoder,
                     codec,
