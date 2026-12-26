@@ -28,6 +28,8 @@ pub(super) struct Said {
     /// How long after the file the track starts; zero when that is not said or is not worth acting
     /// on.
     pub delay: Duration,
+    /// The samples take 16 bits or fewer.
+    pub up_to_16_bits: bool,
     /// The samples are integers that take more than 24 bits.
     pub over_24_bits: bool,
 }
@@ -43,6 +45,7 @@ pub(super) fn ask(
     Ok(
         header(program, source, &LOOK, cancel)?.map_or_else(Said::default, |header| Said {
             delay: late(&header, stream),
+            up_to_16_bits: up_to_16_bits(&header, stream),
             over_24_bits: over_24_bits(&header, stream),
         }),
     )
@@ -99,13 +102,22 @@ fn stream_line(header: &str, stream: i64) -> Option<&str> {
     })
 }
 
-/// Whether the stream has 32-bit samples of which no fewer bits are said to be used.
-fn over_24_bits(header: &str, stream: i64) -> bool {
+/// Whether the stream has samples of one of `formats`.
+fn has_samples(header: &str, stream: i64, formats: &[&str]) -> bool {
     stream_line(header, stream).is_some_and(|line| {
         line.split(", ")
-            .any(|part| matches!(part.split(' ').next(), Some("s32" | "s32p")))
-            && !line.contains(" bit)")
+            .any(|part| part.split(' ').next().is_some_and(|f| formats.contains(&f)))
     })
+}
+
+fn up_to_16_bits(header: &str, stream: i64) -> bool {
+    has_samples(header, stream, &["u8", "u8p", "s16", "s16p"])
+}
+
+/// Whether the stream has 32-bit samples of which no fewer bits are said to be used.
+fn over_24_bits(header: &str, stream: i64) -> bool {
+    has_samples(header, stream, &["s32", "s32p"])
+        && stream_line(header, stream).is_some_and(|line| !line.contains(" bit)"))
 }
 
 /// The seconds that `header` says the file lasts.

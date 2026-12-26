@@ -2407,35 +2407,47 @@ fn a_sound_that_starts_very_late_is_found() {
     });
 }
 
-/// libmpv is asked about one track after the other, and what it says of one is not to be taken for
-/// another, nor its silence for an answer.
+/// Of a lossless track libmpv may not say how wide its samples are, least of all beside one that
+/// cannot be decoded: the new file has the bits of the track all the same.
 #[test]
-fn each_lossless_track_of_a_short_file_has_its_own_depth() {
+fn a_lossless_track_keeps_its_bits_beside_a_broken_one() {
     with_tools(|ffmpeg, lib| {
         if !offered(&ffmpeg).contains(&Format::Alac) {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let (sound, file) = (dir.path().join("noise.wav"), dir.path().join("four.m4a"));
+        let (sound, whole) = (dir.path().join("noise.wav"), dir.path().join("whole.m4a"));
         noise(&sound, 1);
-        let mut args = vec!["-t", "0.3", "-c:a", "alac"];
-        args.extend(["-map", "0"].repeat(4));
-        args.extend(["-sample_fmt:a:0", "s32p", "-sample_fmt:a:1", "s16p"]);
-        args.extend(["-sample_fmt:a:2", "s32p", "-sample_fmt:a:3", "s16p"]);
-        run(&ffmpeg, &sound, &args, &file);
-        // Together, so that the threads of libmpv meet in every order.
-        thread::scope(|scope| {
-            for _ in 0..8 {
-                scope.spawn(|| {
-                    let mut reader = Reader::new(&lib).unwrap();
-                    for _ in 0..40 {
-                        let facts = reader.media(&file, &AtomicBool::new(false)).unwrap();
-                        let depths: Vec<u8> = facts.audio.iter().map(|a| a.depth).collect();
-                        assert_eq!(depths, [24, 16, 24, 16]);
-                    }
-                });
+        let mut args = vec!["-c:a", "alac", "-map", "0", "-map", "0", "-map", "0"];
+        args.extend(["-sample_fmt:a:0", "s32p", "-sample_fmt:a:1", "s32p"]);
+        args.extend(["-sample_fmt:a:2", "s16p"]);
+        run(&ffmpeg, &sound, &args, &whole);
+        let broken = dir.path().join("broken.m4a");
+        let mut bytes = fs::read(&whole).unwrap();
+        // The second time the name is that of the settings of the codec; the bits of a sample come
+        // after the version and the length of a frame.
+        let bits = (0..bytes.len() - 4)
+            .filter(|&at| &bytes[at..at + 4] == b"alac")
+            .nth(1)
+            .unwrap()
+            + 13;
+        assert_eq!(bytes[bits], 24);
+        bytes[bits] = 77;
+        fs::write(&broken, bytes).unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        for file in [&whole, &broken] {
+            for (stream, depth) in [(1, 24), (2, 16)] {
+                let mut panel = Panel::new(&ffmpeg, &lib);
+                panel.session.add(std::slice::from_ref(file));
+                panel.choose(Kind::Audio, Format::Flac);
+                let open = Some((vec![file.clone()], Some(stream)));
+                panel.session.set_open_file(open);
+                let summary = panel.convert();
+                assert_eq!(summary.failed, [], "{file:?} {stream}");
+                let made = reader.media(&summary.made[0], &AtomicBool::new(false));
+                assert_eq!(made.unwrap().audio[0].depth, depth, "{file:?} {stream}");
             }
-        });
+        }
     });
 }
 

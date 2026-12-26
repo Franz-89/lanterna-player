@@ -67,6 +67,21 @@ fn a_start_printed_for_a_stream_not_yet_read_says_nothing() {
 }
 
 #[test]
+fn samples_of_16_bits_are_told_from_those_that_may_be_wider() {
+    let of = |shape: &str| {
+        let header = format!("  Stream #0:1: Audio: alac, 48000 Hz, stereo{shape}\n");
+        up_to_16_bits(&header, 1)
+    };
+    assert!(of(", s16p, 1536 kb/s"));
+    assert!(of(", s16"));
+    assert!(of(", u8 (default)"));
+    assert!(!of(", s32p (24 bit), 2304 kb/s"));
+    assert!(!of(", fltp"));
+    // Of one that cannot be decoded.
+    assert!(!of(", 1536 kb/s"));
+}
+
+#[test]
 fn samples_wider_than_24_bits_are_told() {
     let of = |shape: &str| {
         let header = format!("  Stream #0:1: Audio: flac, 48000 Hz, stereo, {shape}\n");

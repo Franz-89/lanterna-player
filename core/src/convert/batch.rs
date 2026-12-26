@@ -1398,6 +1398,9 @@ impl Shared {
             let said = start::ask(program, source, track.ff_index, &self.cancel)?;
             track.delay = said.delay;
             track.over_24_bits = said.over_24_bits;
+            if said.up_to_16_bits {
+                track.depth = 16;
+            }
         }
         Ok(())
     }

@@ -259,7 +259,7 @@ pub struct AudioFacts {
     /// The speakers of the channels, as mpv and `ffmpeg` name them (`5.1(side)`); `None` when the
     /// file does not say.
     pub layout: Option<String>,
-    /// Bits per sample worth writing: 24 for lossless sound wider than 16, else 16.
+    /// Bits per sample worth writing: 24 for lossless sound that is wider than 16, or may be, else 16.
     pub depth: u8,
     pub language: Option<String>,
     pub title: Option<String>,
@@ -342,7 +342,6 @@ impl Reader {
             limit,
             started: false,
             ended: false,
-            seeking: false,
             settled: false,
         };
         let facts = mpv
@@ -367,10 +366,7 @@ struct Load<'a> {
     limit: Duration,
     started: bool,
     ended: bool,
-    /// A seek was asked for and has not begun.
-    seeking: bool,
-    /// Every selected track has given its first frame, or has come to its end without one, since the
-    /// file was loaded or the last seek began.
+    /// Every selected track has given its first frame, or has come to its end without one.
     settled: bool,
 }
 
@@ -381,9 +377,7 @@ impl Load<'_> {
         match event {
             MpvEvent::StartFile => self.started = true,
             MpvEvent::EndFile { .. } => self.ended = true,
-            MpvEvent::Seek => self.seeking = false,
-            // That of the load may still come after a seek was asked for.
-            MpvEvent::PlaybackRestart if !self.seeking => self.settled = true,
+            MpvEvent::PlaybackRestart => self.settled = true,
             _ => {}
         }
         event
@@ -443,12 +437,15 @@ impl Load<'_> {
             .map_or_else(|_| Vec::new(), |list| chapters(&list));
         // The transfer curve, and often the pixel format, show only on a decoded frame, and whether
         // that is interlaced only once it is shown.
+        // Nothing is asked of the sound beside it, which may start very late.
+        if picture.is_some() {
+            self.mpv.set_property_string("aid", "no").map_err(tool)?;
+        }
         let shown = picture.is_none() || self.wait_until(|load| load.has_said_all("vid"))?;
         let gamma = match picture {
             Some(_) => self.mpv.get_property_string("video-params/gamma").ok(),
             None => None,
         };
-        // One may be decoded and wait to be shown for a sound that starts very late.
         let unseen = !shown && gamma.is_none();
         let decoded_format = self
             .mpv
@@ -471,6 +468,7 @@ impl Load<'_> {
         if media.video.is_none() && media.audio.is_empty() {
             return Err(not_media());
         }
+        let alone = media.video.is_none() && media.audio.len() == 1;
         let mut audio = Vec::with_capacity(media.audio.len());
         for stream in &media.audio {
             let track = tracks
@@ -491,7 +489,7 @@ impl Load<'_> {
                 layout: text(track, "demux-channels")
                     .filter(|name| !name.starts_with("unknown"))
                     .map(str::to_string),
-                depth: self.depth(track, stream.id)?,
+                depth: self.depth(track, alone)?,
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),
                 bitrate: bitrate(track),
@@ -598,36 +596,25 @@ impl Load<'_> {
         }
     }
 
-    fn depth(&mut self, track: &MpvNode, id: i64) -> Result<u8, Failure> {
-        if !lossless(track) {
+    /// The depth of `track`, which is `alone` in a song or not. What is not known is 24: `ffmpeg`,
+    /// which is asked about a file of more than that, tells the samples of 16 bits.
+    fn depth(&mut self, track: &MpvNode, alone: bool) -> Result<u8, Failure> {
+        let codec = text(track, "codec").unwrap_or_default();
+        let named = ["pcm_s16", "pcm_u16", "pcm_s8", "pcm_u8"];
+        if !lossless(track) || named.iter().any(|name| codec.starts_with(name)) {
             return Ok(16);
         }
-        let format = match text(track, "format-name") {
-            Some(format) => Some(format.to_string()),
-            // ALAC among others: only the decoder of the selected track says it.
-            None => {
-                let id = id.to_string();
-                if self.mpv.get_property_string("aid").ok().as_ref() != Some(&id) {
-                    // The events of a seek for the track before are not to be taken for those of this.
-                    if !self.wait_until(|load| load.settled || load.ended)? {
-                        return Err(Failure::Stalled);
-                    }
-                    // Off first, so that the format of the track before is not taken for this one.
-                    self.mpv.set_property_string("aid", "no").map_err(tool)?;
-                    self.mpv.set_property_string("aid", &id).map_err(tool)?;
-                    // Once mpv has read the file to its end, as it soon does with one shorter than
-                    // what it reads ahead, a track chosen then may never be given a packet. A seek
-                    // makes it read again.
-                    self.settled = false;
-                    // Refused when no track can be decoded, for which mpv closes the file: the wait
-                    // below sees it.
-                    self.seeking = self.mpv.command(&["seek", "0", "absolute"]).is_ok();
-                }
-                self.sample_format()?
-            }
-        };
-        let wide = format.is_some_and(|f| !matches!(f.as_str(), "u8" | "u8p" | "s16" | "s16p"));
-        Ok(if wide { 24 } else { 16 })
+        let mut format = text(track, "format-name").map(str::to_string);
+        // Of ALAC among others only the decoder says it.
+        if format.is_none() && alone {
+            let said = |load: &Self| load.mpv.get_property_string(SAMPLE_FORMAT).ok();
+            // The property is observed, so its arrival is an event too.
+            self.wait_until(|load| said(load).is_some() || load.has_said_all("aid"))?;
+            // Whatever ended the wait, the value is asked for after it.
+            format = said(self);
+        }
+        let narrow = format.is_some_and(|f| matches!(f.as_str(), "u8" | "u8p" | "s16" | "s16p"));
+        Ok(if narrow { 16 } else { 24 })
     }
 
     /// Waits until `done`; `false` when that does not come in time.
@@ -654,20 +641,6 @@ impl Load<'_> {
                 .mpv
                 .get_property_string(selection)
                 .is_ok_and(|track| track == "no")
-    }
-
-    /// The sample format of the selected sound track once its decoder gives it; `None` when mpv has
-    /// tried and has none. Never a guess: a decoder that does not come to an answer in time fails the
-    /// file, whose sound would else lose bits without a word.
-    fn sample_format(&mut self) -> Result<Option<String>, Failure> {
-        let format = |load: &Self| load.mpv.get_property_string(SAMPLE_FORMAT).ok();
-        // The property is observed, so its arrival is an event too.
-        if self.wait_until(|load| format(load).is_some() || load.has_said_all("aid"))? {
-            // Whatever ended the wait, the value is asked for after it.
-            Ok(format(self))
-        } else {
-            Err(Failure::Stalled)
-        }
     }
 
     /// Stops the file and waits until the instance has closed it, leaving no event of it behind.

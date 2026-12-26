@@ -168,7 +168,6 @@ fn a_file_read_late_is_still_there() {
                 limit: LOAD_LIMIT,
                 started: false,
                 ended: false,
-                seeking: false,
                 settled: false,
             };
             mpv.command(&["loadfile", file.to_str().unwrap()]).unwrap();
@@ -226,48 +225,46 @@ fn a_w64_is_told_from_a_wav() {
     });
 }
 
-/// The demuxer does not know the sample format of ALAC: only a decoder does, one track at a time.
+/// The demuxer does not know the sample format of ALAC. Of the only track of a song the decoder says
+/// it; of one of several nobody does here, and it is never taken for less than it may be.
 #[test]
-fn every_alac_track_gets_its_depth() {
+fn a_depth_that_is_not_known_is_24() {
     let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
-    with_reader(move |reader| {
-        for _ in 0..2 {
-            let facts = read(reader, &file).unwrap();
-            let tracks: Vec<_> = facts
-                .audio
-                .iter()
-                .map(|a| (a.ff_index, a.depth, a.language.as_deref()))
-                .collect();
-            assert_eq!(tracks, [(0, 16, Some("eng")), (1, 24, Some("ita"))]);
-        }
-    });
-}
-
-/// libmpv closes a file when the track chosen cannot be decoded, and then takes no order for it.
-#[test]
-fn a_track_that_cannot_be_decoded_does_not_fail_the_others() {
-    let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
-    let mut bytes = fs::read(file).unwrap();
-    // Each track has the name twice: of its sample entry and of the settings of the codec in it.
-    let names: Vec<usize> = (0..bytes.len() - 4)
+    let bytes = fs::read(&file).unwrap();
+    // The settings of the codec of the second track, broken: the bits of a sample.
+    let settings = (0..bytes.len() - 4)
         .filter(|&at| &bytes[at..at + 4] == b"alac")
-        .collect();
-    assert_eq!(names.len(), 4);
-    // The bits of a sample, after the version and the length of a frame.
-    let bits = names[3] + 13;
-    assert_eq!(bytes[bits], 24);
-    bytes[bits] = 77;
+        .nth(3)
+        .unwrap();
+    let mut broken = bytes.clone();
+    assert_eq!(broken[settings + 13], 24);
+    broken[settings + 13] = 77;
     let dir = tempfile::tempdir().unwrap();
-    let broken = dir.path().join("broken.m4a");
-    fs::write(&broken, bytes).unwrap();
+    let path = dir.path().join("broken.m4a");
+    fs::write(&path, broken).unwrap();
+    // Without the box of the first track, or of the second, the other is a song by itself.
+    let track = |nth: usize| {
+        let found = |at: &usize| &bytes[*at..at + 4] == b"trak";
+        (0..bytes.len() - 4).filter(found).nth(nth).unwrap()
+    };
+    let songs = [1, 0].map(|left_out| {
+        let mut song = bytes.clone();
+        song[track(left_out)..][..4].copy_from_slice(b"free");
+        let path = dir.path().join(format!("song-{left_out}.m4a"));
+        fs::write(&path, song).unwrap();
+        path
+    });
     with_reader(move |reader| {
         let _dir = dir;
         for _ in 0..10 {
-            let start = Instant::now();
-            let facts = read(reader, &broken).unwrap();
-            let depths: Vec<u8> = facts.audio.iter().map(|a| a.depth).collect();
-            assert_eq!(depths, [16, 16]);
-            assert!(start.elapsed() < Duration::from_secs(1));
+            let mut depths = |path: &Path| -> Vec<u8> {
+                let facts = read(reader, path).unwrap();
+                facts.audio.iter().map(|a| a.depth).collect()
+            };
+            assert_eq!(depths(&file), [24, 24]);
+            assert_eq!(depths(&path), [24, 24]);
+            assert_eq!(depths(&songs[0]), [16]);
+            assert_eq!(depths(&songs[1]), [24]);
         }
     });
 }
@@ -293,24 +290,6 @@ fn on_one_processor(name: &str) -> bool {
     let passed = done.status.success() && said.contains("1 passed");
     assert!(passed, "{said}\n{why}");
     false
-}
-
-/// Of a file shorter than what libmpv reads ahead, a track chosen once it has been read to its end
-/// gets no packets by itself.
-#[cfg(windows)]
-#[test]
-fn a_track_chosen_after_the_end_was_read_gets_its_depth() {
-    if !on_one_processor("a_track_chosen_after_the_end_was_read_gets_its_depth") {
-        return;
-    }
-    let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
-    with_reader(move |reader| {
-        for _ in 0..10 {
-            let facts = read(reader, &file).unwrap();
-            let depths: Vec<u8> = facts.audio.iter().map(|a| a.depth).collect();
-            assert_eq!(depths, [16, 24]);
-        }
-    });
 }
 
 #[test]
