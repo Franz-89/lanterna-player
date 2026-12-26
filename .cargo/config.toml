@@ -1,0 +1,6 @@
+# The Visual C++ runtime goes inside the Windows programs. Linked the usual way they need
+# VCRUNTIME140.dll, which is not part of Windows: on a PC without it the setup stops at a system
+# error before its first line. Used by cargo when it runs from this folder or below;
+# windows/installer/build.ps1 refuses to pack a program that needs the library.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

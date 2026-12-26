@@ -89,6 +89,17 @@ function Sign-File($path) {
     & $signtool.FullName @signArgs $path
     if ($LASTEXITCODE -ne 0) { throw "Signing $path failed" }
 }
+# Stops when one of $Paths needs the Visual C++ runtime. It is not part of Windows: on a PC without it
+# the program shows a system error and never starts, so a silent installation waits for ever.
+# The names are looked for in the whole file, which also finds libraries loaded on demand.
+function Assert-NoVisualCppRuntime([string[]]$Paths) {
+    foreach ($path in $Paths) {
+        $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($path))
+        $found = [regex]::Match($text, '(?i)(vcruntime|msvcp|concrt|vcomp)\d+\w*\.dll')
+        if ($found.Success) { throw "$path needs $($found.Value), which is not part of Windows (see .cargo\config.toml)" }
+    }
+}
+Assert-NoVisualCppRuntime @(Get-ChildItem "$stage\*.exe", "$stage\*.dll" | ForEach-Object FullName)
 # The program and the uninstaller, before they are packed into the setup.
 Sign-File (Join-Path $stage 'lanterna.exe')
 Sign-File (Join-Path $stage 'lanterna-uninstall.exe')
@@ -109,6 +120,7 @@ try {
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $out = Join-Path $OutDir (Get-InstallerName $Version)
+Assert-NoVisualCppRuntime (Join-Path $release 'lanterna-setup.exe')
 Copy-Item (Join-Path $release 'lanterna-setup.exe') $out -Force
 Sign-File $out
 
