@@ -188,6 +188,10 @@ pub(crate) trait Writer: Send + Sync {
         None
     }
 
+    /// Told before the name of the file `index` is given out, so that a test can hold it there.
+    #[cfg(test)]
+    fn naming(&self, _index: usize) {}
+
     /// Whether new files can go into `folder`; a `chosen` one has to be there.
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
         (!chosen || folder.is_dir()) && is_writable(folder)
@@ -894,6 +898,8 @@ struct Shared {
 struct Queue {
     /// Files not read yet, with the name of their output.
     unread: VecDeque<(usize, Reservation)>,
+    /// Names are still being given out: more files are to come to `unread`.
+    naming: bool,
     /// How many are being read.
     reading: usize,
     /// Planned files that have not started.
@@ -1030,16 +1036,15 @@ impl End {
                 return;
             }
         };
-        let mut names = Names::default();
-        let mut unread = VecDeque::with_capacity(shared.files.len());
-        for (index, (source, kind)) in shared.files.iter().enumerate() {
-            if shared.cancelled() {
-                return;
-            }
-            let format = shared.choice(*kind).format;
-            unread.push_back((index, names.reserve(source, &shared.dest, format)));
+        lock(&shared.queue).naming = true;
+        let named = Arc::clone(shared);
+        if let Err(e) = thread::Builder::new()
+            .name("convert names".into())
+            .spawn(move || named.give_names())
+        {
+            log::error!("convert: cannot start a thread: {e}");
+            shared.give_names();
         }
-        lock(&shared.queue).unread = unread;
         self.start_workers(&journal);
         // Here, so that it goes on while the first files are read.
         let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1067,7 +1072,9 @@ impl End {
         }
         if lock(&self.shared.board).workers == 0 {
             // No thread could be started, or all have ended already.
-            let unread = !lock(&self.shared.queue).unread.is_empty();
+            let queue = lock(&self.shared.queue);
+            let unread = queue.naming || !queue.unread.is_empty();
+            drop(queue);
             if unread {
                 work(Leaving::enter(&self.shared), Arc::clone(journal));
             }
@@ -1170,6 +1177,16 @@ impl Drop for Leaving {
     }
 }
 
+/// The giving out of names, over when this is dropped: the workers then wait for no more files.
+struct Naming<'a>(&'a Shared);
+
+impl Drop for Naming<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.queue).naming = false;
+        self.0.work.notify_all();
+    }
+}
+
 /// Reads, plans and converts files until none is left for this worker.
 fn work(leaving: Leaving, journal: Arc<Journal>) {
     priority::lower_thread();
@@ -1197,6 +1214,24 @@ impl Shared {
             Kind::Audio => self.choices.audio,
             Kind::Picture => self.choices.picture,
             Kind::Video => self.choices.video,
+        }
+    }
+
+    /// Gives each file the name of its output, in list order, and hands it to the workers: the
+    /// disk is asked about each name, which on a slow folder takes long with many files.
+    fn give_names(&self) {
+        let _naming = Naming(self);
+        let mut names = Names::default();
+        for (index, (source, kind)) in self.files.iter().enumerate() {
+            if self.cancelled() || lock(&self.queue).stopped {
+                return;
+            }
+            #[cfg(test)]
+            self.writer.naming(index);
+            let format = self.choice(*kind).format;
+            let reservation = names.reserve(source, &self.dest, format);
+            lock(&self.queue).unread.push_back((index, reservation));
+            self.work.notify_all();
         }
     }
 
@@ -1238,7 +1273,7 @@ impl Shared {
                     continue;
                 }
             }
-            let all_read = queue.unread.is_empty() && queue.reading == 0;
+            let all_read = !queue.naming && queue.unread.is_empty() && queue.reading == 0;
             let needs: Vec<Need> = queue.waiting.iter().map(Job::need).collect();
             let running: Vec<Need> = queue.running.iter().map(|running| running.need).collect();
             // The other lanes wait until every file is planned.

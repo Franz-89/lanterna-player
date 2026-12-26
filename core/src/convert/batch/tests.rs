@@ -59,6 +59,9 @@ struct Fake {
     meet: Option<Arc<Meeting>>,
     /// The names of the sources written and each `close`, in their order.
     order: Arc<Mutex<Vec<String>>>,
+    /// The name of the file at this place is not given out until told, or the other end is
+    /// dropped.
+    held_name: Option<(usize, Mutex<Receiver<()>>)>,
 }
 
 /// The extensions of the sources being written, and whether a song and a picture have been there
@@ -165,6 +168,14 @@ impl Writer for Fake {
 
     fn close(&self) {
         lock(&self.order).push("close".into());
+    }
+
+    fn naming(&self, index: usize) {
+        if let Some((held, told)) = &self.held_name
+            && *held == index
+        {
+            let _ = lock(told).recv_timeout(LONGEST);
+        }
     }
 
     fn decoded(&self, source: &Path, _: i64, _: &AtomicBool) -> Option<f64> {
@@ -609,6 +620,63 @@ fn names_follow_the_list_whichever_file_ends_first() {
         let _batch = bench.start_to(files, fake, 2, Destination::Folder(out.clone()));
         let summary = bench.summary();
         assert_eq!(summary.made, [out.join("x.wav"), out.join("x (2).wav")]);
+    });
+}
+
+/// A writer that holds the name of the second file until the end returned is used or dropped.
+fn holding_the_second_name() -> (Fake, Receiver<PathBuf>, Sender<()>) {
+    let (release, held) = channel();
+    let (mut fake, started) = told();
+    fake.held_name = Some((1, Mutex::new(held)));
+    (fake, started, release)
+}
+
+#[test]
+fn the_first_files_run_while_the_later_names_are_given_out() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["one/x", "two/x", "three/x"]);
+        let out = bench.path("out");
+        fs::create_dir(&out).unwrap();
+        let (fake, started, release) = holding_the_second_name();
+        let batch = bench.start_to(files, fake, 2, Destination::Folder(out.clone()));
+        let first = started.recv_timeout(Duration::from_secs(5));
+        assert_eq!(first.ok(), Some(bench.path("one/x.m4a")));
+        // The first has its final name before the second is given one.
+        let deadline = Instant::now() + LONGEST;
+        while batch.progress().done < 1 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        release.send(()).unwrap();
+        let summary = bench.summary();
+        let mut made = summary.made;
+        made.sort();
+        let mut expected = ["x.wav", "x (2).wav", "x (3).wav"].map(|name| out.join(name));
+        expected.sort();
+        assert_eq!(made, expected);
+    });
+}
+
+#[test]
+fn a_cancel_does_not_wait_for_the_names() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["a", "b", "c"]);
+        let (fake, _started, release) = holding_the_second_name();
+        let batch = bench.start(files, fake, 2);
+        let deadline = Instant::now() + LONGEST;
+        while batch.progress().done < 1 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        let asked = Instant::now();
+        batch.cancel();
+        let summary = bench.summary();
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(summary.cancelled);
+        assert_eq!((summary.made.len(), summary.left), (1, 2));
+        drop(release);
     });
 }
 
