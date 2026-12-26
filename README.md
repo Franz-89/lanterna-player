@@ -23,7 +23,7 @@ Named after the *lanterna magica*, the projector that put moving pictures on the
 ## What it does
 
 - **Raw 360° camera files.** Open Insta360 `.insv`, DJI `.osv` and 5.6K GoPro MAX `.360` files straight from the camera: Lanterna stitches the lenses while they play, and you drag to look around. [Camera models](https://lanternaplayer.com/formats.html)
-- **Subtitles made on your computer.** Generate them from speech, translate them into ten languages, sync them with the audio or show two at once, and write out the text of audio files. The video is never uploaded; the models download only when you ask. On a Mac this needs Apple Silicon, and the Linux Flatpak does not translate.
+- **Subtitles made on your computer.** Generate them from speech, translate them, sync them with the audio or show two at once. Write out the text of audio files too, with a translation into ten languages. The video is never uploaded; the models download only when you ask. On a Mac this needs Apple Silicon, and the Linux Flatpak does not translate.
 - **Conversion.** Turn video, music and photos into other formats, many files at once: you pick a format and a quality, and the originals are never changed.
 - **Fast start.** 30% faster than VLC 3.0.24 from launch to first frame with a 1080p video, in [our benchmark](https://lanternaplayer.com/#speed) on a single Windows PC.
 - **Series.** A folder is a playlist, in episode order, with intro skipping and a countdown to the next episode.
