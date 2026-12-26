@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T17:45:05+01:00
+timestamp: 2026-12-26T07:41:17+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: 2d7cd5c6ec84
+src_hash: a873de3a57a7
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,session,commands,bar}.rs` (`impl Inner`, the UI side) around core's `cast::session::Cast` (`CastState::mode`)
@@ -16,12 +16,12 @@ ENTRY: `linux/src/cast.rs` (module root: `events`, `machine`, `media_keys`, `net
 - next file of a selection: `cast_goes_on` (from `cast_left` on `Message::Ended`, when `series_tv_ended` says so) opens it, `cast_next_loaded` (end of the file load) casts it to the same TV; the player forgets it by itself when it does not open (features/cast-session)
 - events: `main_loop_sink` queues `CastEvent`s for the main loop (`cast/events.rs`) → `on_cast_event`; transport commands in `cast/ui/commands.rs`; media keys (MPRIS) routed by `cast/media_keys.rs` (`MediaKey`)
 FLOW:
-1. Search: first 3 s after launch, then every 5 min while not casting, refreshed before the list opens (button 10 s, menus 60 s). `search_addresses()` → `CastEvent::Devices`; the main loop stores the remembered TVs in settings.
+1. Search (setting `cast_auto_search`, on by default; off, only the cast button and the Cast submenu's entry search, and turning it on searches at once through `cast_auto_search_changed`): first 3 s after launch, then every 5 min while not casting, refreshed before the list opens (button 10 s, menus 60 s). `search_addresses()` → `CastEvent::Devices`; the main loop stores the remembered TVs in settings.
 2. `start_cast`: not while casting, with no media, for an address, or after close; the `Request` takes `find_ffmpeg()`, prefs (`cast_quality`, tracks, `keep_sub_style`) and the shared `LanHttp`. Once started it stops the subtitle alignment, the intro workers (`series_cast_started`), speech generation and translation (they do not come back by themselves); 1 s tick timer.
 3. The worker is core's (features/cast-session): encoders (≈ 0.3 s on a PC, up to ≈ 5 s in a VM) and the `subtitles` filter (libass, for burnt-in subtitles) are found out once per ffmpeg. `Failure::NoFfmpeg` → "Install FFmpeg to cast this file" (key `cast_no_ffmpeg`).
 4. Reports go to `Cast::report` with `loading > 0` (a cast that ends while another file opens does not move that file); `message_text` and `phase_key` (`cast/machine.rs`) give the i18n keys and how serious a message is.
 5. While casting a `SleepGuard` (the reason it shows is its argument; the conversion of files holds one too) holds a GTK `SUSPEND` inhibitor for the whole cast (portal inside the Flatpak); the screen may blank because the local video is paused. Exit waits ≤ `STOP_WAIT` 3.2 s for the TV to stop, 1 s when the session ends.
-DATA: `CastState` (`mode`, `keep_sub_style`, `sleep`, the search and re-cast timers); settings `cast_quality`, `cast_known_tvs`.
+DATA: `CastState` (`mode`, `keep_sub_style`, `sleep`, the search and re-cast timers); settings `cast_quality`, `cast_auto_search`, `cast_known_tvs`.
 CONTRACT: core `cast::{session, machine, interfaces}` (features/cast-session, cast-discovery); i18n keys `cast_*` (the Windows-only `cast_firewall_*` and `cast_public_network` keys exist in the files but this app does not use them).
 RULES:
 - `commands_work()` is false while the TV connects or stops: volume, mute and jumps then do nothing and show no OSD.

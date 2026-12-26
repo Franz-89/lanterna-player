@@ -58,6 +58,7 @@ pub enum RowId {
     SpeechSpace = 16,
     SaveSubtitles = 110,
     SlideshowInterval = 111,
+    CastAutoSearch = 112,
     UpdateCheck = 19,
     TranslateAuto = 20,
     TranslationModel = 21,

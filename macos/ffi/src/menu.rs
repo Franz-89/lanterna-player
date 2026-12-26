@@ -401,6 +401,9 @@ pub struct CastMenuState {
     pub casting: bool,
     #[uniffi(default = false)]
     pub searching: bool,
+    /// No search ran since the launch, so an empty list does not mean that there is no TV.
+    #[uniffi(default = false)]
+    pub never_searched: bool,
 }
 
 /// The "keep the subtitle style" entry.
@@ -702,6 +705,7 @@ pub fn empty_menu_state() -> MenuState {
             devices: Vec::new(),
             casting: false,
             searching: false,
+            never_searched: false,
         },
         recents: Vec::new(),
         remember_recent: true,
@@ -735,6 +739,7 @@ impl From<CastMenuState> for core::CastMenu {
                 .collect(),
             casting: c.casting,
             searching: c.searching,
+            never_searched: c.never_searched,
         }
     }
 }

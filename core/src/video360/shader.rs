@@ -13,7 +13,15 @@
 //!   GLES 3.0; the `WITH_FLIP` ones take a `uFlip` uniform for a target whose rows run either way
 //!   (a flag on the one that never needs it would add a select to every pixel).
 //!
+//! [`SphereUniforms`] holds the values the host passes and mpv's options take from a projection.
+//!
 //! The vertex shader is not here: it is three lines that draw one triangle over the target.
+
+use super::gopro::EacLayout;
+use super::projection::{
+    DualFisheye, FisheyeLens, Projection, ProjectionKind, Rotation, StereoLayout,
+};
+use super::view360::{ViewState, offset_of};
 
 /// The mpv user shader.
 pub const MPV: &str = concat!(
@@ -48,6 +56,73 @@ pub const GLES_WITH_FLIP: &str = concat!(
     include_str!("../../shaders/sphere.glsl"),
     include_str!("../../shaders/sphere-host-flip-tail.glsl"),
 );
+
+/// What the sphere shader of a host pass takes for one picture and one view, in the units the
+/// shader's names use (degrees for angles). [`shader_opts`](super::view360::shader_opts) writes the
+/// same values as mpv options, so the Windows user shader and the host passes of macOS and Linux
+/// cannot read a projection differently.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SphereUniforms {
+    pub view: ViewState,
+    /// Coverage of the picture on the sphere, horizontal and vertical, degrees.
+    pub cov: (f64, f64),
+    /// Where the middle of the picture lies on the sphere, (right, up) degrees; 0 unless the
+    /// picture is equirectangular.
+    pub offset: (f64, f64),
+    /// 0 mono (or the host shows one eye), 1 top-bottom, 2 left-right.
+    pub stereo: i32,
+    /// 0 equirectangular, 1 dual fisheye, 2 cubemap.
+    pub mode: i32,
+    /// Always set: the nominal lenses when the picture is not a dual fisheye.
+    pub lenses: [FisheyeLens; 2],
+    /// Cubemap layout: face core, margin, overlap and strip height in pixels.
+    pub eac: [f64; 4],
+    /// Levelling rotation, every entry within -1..=1 (the identity when off).
+    pub level: Rotation,
+}
+
+impl SphereUniforms {
+    /// The values for `view` of `p` with the levelling `level`. `first_eye_only` says that the
+    /// host's picture already is one eye (mpv cropped it), so the shader must not crop again.
+    pub fn new(view: &ViewState, p: &Projection, level: Rotation, first_eye_only: bool) -> Self {
+        let stereo = match p.stereo {
+            _ if first_eye_only => 0,
+            StereoLayout::Mono => 0,
+            StereoLayout::TopBottom => 1,
+            StereoLayout::LeftRight => 2,
+        };
+        let dual = p.kind == ProjectionKind::DualFisheye;
+        let lenses = p
+            .lenses
+            .filter(|_| dual)
+            .unwrap_or_else(|| DualFisheye::nominal(200.0))
+            .lenses;
+        let mode = match p.kind {
+            ProjectionKind::DualFisheye => 1,
+            ProjectionKind::Eac => 2,
+            _ => 0,
+        };
+        let eac = p.eac.unwrap_or_else(EacLayout::max_5k);
+        Self {
+            view: *view,
+            cov: (p.coverage_h, p.coverage_v),
+            offset: (
+                offset_of(p, p.center_h, 180.0),
+                offset_of(p, p.center_v, 90.0),
+            ),
+            stereo,
+            mode,
+            lenses,
+            eac: [
+                f64::from(eac.core),
+                f64::from(eac.margin),
+                f64::from(eac.overlap),
+                f64::from(eac.height),
+            ],
+            level: level.map(|row| row.map(|x| x.clamp(-1.0, 1.0))),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

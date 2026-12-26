@@ -83,7 +83,7 @@ final class GLVideoLayer: CAOpenGLLayer {
             let afterCheck = !pending && renderer.renderAfterCheck
             if !pending { renderer.renderAfterCheck = false }
             let fallbackSize = renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize
-            if let projection, projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
+            if let projection, projection.isSphere, renderer.sphere.prepare(projection: projection, video: fallbackSize, target: (width, height), float: edr) {
                 // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
                 // frame), then the layer shows the perspective view of it.
                 let pass = renderer.sphere
@@ -97,9 +97,9 @@ final class GLVideoLayer: CAOpenGLLayer {
                     glClearColor(0, 0, 0, 1)
                     glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
                 } else {
-                    pass.draw(.init(player: player, projection: projection, level: renderer.levelHorizon), width: width, height: height)
+                    pass.draw(view: player.view(), projection: projection, level: renderer.levelHorizon, target: GLuint(framebuffer), width: width, height: height)
                 }
-            } else if let edit = renderer.edit.prepare(player: player, width: width, height: height, float: edr) {
+            } else if renderer.edit.prepare(player: player, width: UInt32(width), height: UInt32(height), float: edr) {
                 // The photo editor: mpv renders the picture into the offscreen texture, and the layer shows it with
                 // the changes. mpv redraws its last frame when there is no new one, as below.
                 let pass = renderer.edit
@@ -110,7 +110,7 @@ final class GLVideoLayer: CAOpenGLLayer {
                     glClearColor(0, 0, 0, 1)
                     glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
                 } else {
-                    pass.draw(edit, width: width, height: height)
+                    pass.draw(target: GLuint(framebuffer), width: width, height: height)
                 }
             } else {
                 // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame

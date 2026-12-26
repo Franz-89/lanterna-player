@@ -111,6 +111,8 @@ pub struct Settings {
     pub level_horizon: bool,
     /// Quality of the video sent to a TV when it has to be converted.
     pub cast_quality: CastQuality,
+    /// Look for TVs without being asked. Off, only what the user does for casting searches.
+    pub cast_auto_search: bool,
     /// TVs found before, most recent first (probed directly when the TV does not answer the search).
     pub cast_known_tvs: Vec<KnownTv>,
     /// Which speech model generates subtitles.
@@ -194,6 +196,7 @@ impl From<lc::Settings> for Settings {
             window: s.window.map(Into::into),
             level_horizon: s.level_horizon,
             cast_quality: s.cast_quality.into(),
+            cast_auto_search: s.cast_auto_search,
             cast_known_tvs: s.cast_known_tvs.into_iter().map(Into::into).collect(),
             speech_model: s.speech_model.into(),
             speech_language: s.speech_language,
@@ -242,6 +245,7 @@ impl Settings {
             window: self.window.map(Into::into),
             level_horizon: self.level_horizon,
             cast_quality: self.cast_quality.into(),
+            cast_auto_search: self.cast_auto_search,
             cast_known_tvs: self.cast_known_tvs.into_iter().map(Into::into).collect(),
             speech_model: self.speech_model.into(),
             speech_language: self.speech_language,

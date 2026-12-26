@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T21:08:02+01:00
+timestamp: 2026-12-25T18:39:23+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: f440a4e4ed40
+src_hash: cfabdcb49b03
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`, `set_model_error_handler`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).
@@ -25,15 +25,16 @@ CONTRACT: core `Player::attach_gl_renderer`, `render_frame`, `report_swap` (feat
 RULES:
 - The model pass never calls mpv; a model frame is not reported as an mpv swap (`report_swap`).
 - On a CPU rasterizer (`gl::is_software_renderer` on `GL_RENDERER`: llvmpipe, softpipe, software) the GLArea path sets the `SOFTWARE_RENDERER_OPTIONS` mpv options (glarea.rs) before attaching: `fbo-format=rgba8` (with the default 16-bit float buffer about one start in 25 under llvmpipe drew black frames for the whole run) and `scale`/`dscale`/`cscale=bilinear` (mpv's default upscaler draws dark lines on pictures and video enlarged from about 300%, its downscaler on pictures of about 2400x1600 or more, and the default chroma scaler sometimes leaves a 360 photo green with a per-pixel hatch). A real graphics card keeps mpv's defaults. Not applied on the offload path.
+- GTK sets the viewport of the GLArea only on a resize and `render` reads the size of its buffer from it, so `render` puts the framebuffer and the viewport back after every draw: mpv leaves those of the last picture it drew, which is the offscreen one of a pass.
 - libgbm and all EGL extensions are resolved at run time; the binary starts where they are missing and the GLArea path is used.
 - Everything in dmabuf lives on the main thread; GTK may drop a texture on another thread, which only lowers the buffer use count, and the buffer is freed on main later.
 - A buffer is reused only after GTK released every texture made from it and the compositor finished reading (sync files in `targets.rs`).
-- The 360 sphere pass draws offscreen then to the area (view360/sphere, features/video-360).
-- Photo editor: while `Player::edit_pass` is `Some`, `EditPassGl` (edit_pass.rs) has mpv draw offscreen and draws that picture over the target with the changes, in both video paths; it saves and restores the GL state GTK relies on.
+- The 360 sphere pass is core's `gl_pass::SpherePass` (features/gl-passes) behind the wrapper in `view360/sphere.rs`: `render` is core `prepare`, mpv's draw into the framebuffer `prepare` returns, then core `draw`. The wrapper keeps what is the app's: `Rows::Either`, RGBA8, one eye (`first_eye_only`), one new try after a failure for each file generation (`sync_generation`), and the offscreen picture freed for a flat video. A failed pass is logged (`lanterna: 360 view: ...`) and the flat picture is drawn.
+- Photo editor: while `Player::edit_pass` is `Some`, `EditPassGl` (edit_pass.rs, over core's `gl_pass::EditPreviewPass`) has mpv draw offscreen and draws that picture over the target with the changes, in both video paths; the core pass saves and restores the GL state GTK relies on and makes no GL call on a frame that changes nothing. A failure frees the pass until the session ends.
 GOTCHAS:
 - No HDR handling: mpv defaults only (macOS has EDR, Windows none).
 - Offload needs a Wayland session; on X11 it refuses and GLArea is used.
 - Offload is opt-in by env var only; nothing selects it automatically.
 - Tests: linux/src/video/dmabuf/tests.rs; `render_sphere_png` helper reuses the 360 test renderer.
-CHANGE: new backend behaviour → keep the `Hooks` contract in video.rs; fallback rules in `Inner::fall_back`. Verify: `cargo test -p lanterna-linux` (needs GL/libmpv, headless limits apply).
-SEE: features/playback-engine, features/video-render-windows, features/video-render-macos, features/video-360, features/audio-mode, integrations/libmpv-render, system/build-linux
+CHANGE: new backend behaviour → keep the `Hooks` contract in video.rs; fallback rules in `Inner::fall_back`. Verify: `cargo test -p lanterna-linux` (needs GL/libmpv, headless limits apply). `video/gl_test.rs` makes a surfaceless EGL context (llvmpipe in CI, GL 3.2 core and ES 3.0; without one the checks skip locally and fail when `CI` is set); `video/gl_passes.rs` draws a synthetic picture through this app's sphere pass and core's edit pass and compares the pixels with the reference pictures in `core/tests/fixtures/gl_pass/linux` (at most 3 a channel, at most 0.2 percent of the pixels off by more than 1; `LANTERNA_UPDATE_GOLDEN=1` rewrites them from the desktop flavour), and checks the GL state each pass gives back (see features/gl-passes); the new, reference and difference pictures go to `LANTERNA_GL_PARITY_OUT`.
+SEE: features/gl-passes, features/playback-engine, features/video-render-windows, features/video-render-macos, features/video-360, features/audio-mode, integrations/libmpv-render, system/build-linux

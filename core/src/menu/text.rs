@@ -183,6 +183,7 @@ pub fn text_ids(platform: Platform) -> Vec<&'static str> {
         "menu_aspect",
         "menu_audio",
         "menu_cast",
+        "menu_cast_find",
         "menu_cast_none",
         "menu_cast_search",
         "menu_cast_searching",

@@ -943,6 +943,13 @@ fn the_cast_list_offers_the_tvs_or_the_way_to_stop() {
         labels(&list(&c)),
         ["menu_cast_none", "-", "menu_cast_search"]
     );
+    // Nothing looked for a TV yet: the list does not say that there is none.
+    c.never_searched = true;
+    assert_eq!(labels(&list(&c)), ["menu_cast_find"]);
+    assert!(item(&list(&c), &Action::CastSearch).unwrap().1);
+    c.searching = true;
+    assert_eq!(labels(&list(&c))[2], "menu_cast_searching");
+    c = CastMenu::default();
     c.devices = vec![CastDeviceItem {
         id: 7,
         name: "Sala".into(),

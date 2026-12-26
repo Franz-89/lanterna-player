@@ -5,9 +5,9 @@ description: Core's model of the editor's panel and of the crop frame over the p
 tags: [panels, image, editor, core, windows, macos, linux, accessibility]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T17:44:41+01:00
+timestamp: 2026-12-25T20:46:17+01:00
 covers: [core/src/panels/photo_edit.rs, core/src/panels/photo_edit/**, windows/src/panels/photo_edit.rs, windows/src/panels/photo_edit/**, linux/src/panels/photo_edit.rs, linux/src/panels/photo_edit/**, macos/ffi/src/photo_edit.rs, macos/ffi/src/photo_edit/**, macos/Sources/Lanterna/panels/photo_edit/**, macos/Tests/LanternaTests/panels/photo_edit/**]
-src_hash: 376d134dbb0e
+src_hash: 840039bfc083
 ---
 PURPOSE: one model of the whole interface of the photo editor; an app paints what it lists and forwards pointer and keys.
 ENTRY: `EditPanel` (panels/photo_edit.rs): `new(&EditStart, EditState, height, PanelTexts)`; `parts()` → `PartView`s in Tab order; `spoken()` + `newly_spoken(before, after)` → the texts a screen reader reads aloud when they come or change (Windows, Linux; Swift filters `PartView.spoken` itself); `pointer_*`, `key`, `wheel`, `press`, `set_value` (screen readers), `editor_key` (keys of the whole editor); over the picture `set_picture`, `picture_down/move/up`, `picture_cursor`, `crop_frame()` → `CropFrame`. The open editor beside it: `EditFlow` (panels/photo_edit/flow.rs) with `EditOpening`, `EditQueue`, `HistogramThread`; places in place.rs, the painted crop frame in shape.rs (`CropFrame::shape`).
@@ -29,7 +29,7 @@ RULES:
 - Windows: whoever would close the editor (another panel, another file, closing the window) goes through `leave_editor_for(next)`; `next` runs once the changes are saved or given up, never when the user stays.
 - While editing the picture gets the space beside the panel (`picture_width`; Windows `place_container`), so the crop frame is never under it; `MediaProfile::while_editing` switches off rotation, slideshow, 360, fill, aspect and cast for bar, menus and keys.
 - The histogram has a thread of its own (flow/histogram.rs) that starts with the first question and ends with the session.
-- macOS and Linux draw the preview themselves: `EditPassDrawer` (macos/Sources/Lanterna/video) and linux/src/video/edit_pass.rs make their GL objects with the first pass and free them when `edit_pass` is `None`; when the shader does not build, the picture shows without the changes and the log says so.
+- macOS and Linux draw the preview themselves: `EditPassDrawer` (macos/Sources/Lanterna/video) and linux/src/video/edit_pass.rs, both over core's `gl_pass::EditPreviewPass`, make their GL objects with the first pass and free them when `edit_pass` is `None`; when the shader does not build, the picture shows without the changes and the log says so.
 GOTCHAS:
 - `EditFlow::hold()` keeps its value after the end, so that Windows can let the mouse go.
 - Backspace is the panel's Delete key on macOS only; elsewhere the app sets `EditKeyDown::delete`.

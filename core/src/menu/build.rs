@@ -657,8 +657,16 @@ fn recent(c: &Ctx) -> Vec<Entry> {
     items
 }
 
-/// The TVs (or the way to stop while one plays), then the search.
+/// The TVs (or the way to stop while one plays), then the search. Before the first search only the search: an empty
+/// list would say that there is no TV when nothing looked for one.
 fn cast(c: &Ctx, state: &CastMenu) -> Vec<Entry> {
+    if state.never_searched && !state.searching && !state.casting && state.devices.is_empty() {
+        return vec![Entry::plain(
+            Action::CastSearch,
+            c.text("menu_cast_find"),
+            true,
+        )];
+    }
     let mut items: Vec<Entry> = if state.casting {
         vec![Entry::plain(
             Action::CastStop,

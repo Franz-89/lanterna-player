@@ -214,6 +214,7 @@ impl App {
                             self.clear_recent()
                         }
                         RowId::RememberRecent => self.refresh_recent(),
+                        RowId::CastAutoSearch => self.on_cast_search_timer(),
                         RowId::ClearerDialogue => self.clearer_dialogue_notice(),
                         RowId::SkipIntro | RowId::AutoNextEpisode => self.series_settings_changed(),
                         _ => {}
