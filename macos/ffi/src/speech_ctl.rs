@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use lanterna_core as lc;
 use lanterna_core::speech::catalog;
@@ -82,6 +83,9 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// How often a question on screen looks whether the run that asks was stopped.
+const WITHDRAW_POLL: Duration = Duration::from_millis(150);
+
 /// A command for the player, with the title of the track it adds.
 type Job = (PlayerJob<MacPlatform>, String);
 
@@ -96,7 +100,7 @@ pub(crate) struct Shared {
     todo: Mutex<Todo>,
     /// The thread that runs the commands for the player, in order: some take a while.
     jobs: Sender<Job>,
-    questions: Mutex<HashMap<u64, Question>>,
+    questions: Arc<Mutex<HashMap<u64, Question>>>,
     next_question: AtomicU64,
 }
 
@@ -152,7 +156,7 @@ impl Shared {
             saving: Mutex::default(),
             todo: Mutex::default(),
             jobs,
-            questions: Mutex::default(),
+            questions: Arc::default(),
             next_question: AtomicU64::new(1),
         });
         spawn("lanterna-speech-player", move || {
@@ -313,8 +317,21 @@ impl Shared {
     fn ask(&self, question: Question) {
         let id = self.next_question.fetch_add(1, Ordering::SeqCst);
         let (answers, text) = (question.kind.into(), question.text.clone());
+        let withdrawn = Arc::clone(question.withdrawn());
         lock(&self.questions).insert(id, question);
         self.host.ask(id, answers, text, None);
+        // The run may be stopped while the user reads, as when another file is opened.
+        let (host, questions) = (Arc::clone(&self.host), Arc::clone(&self.questions));
+        spawn("lanterna-speech-question", move || {
+            while lock(&questions).contains_key(&id) {
+                if withdrawn.load(Ordering::SeqCst) {
+                    lock(&questions).remove(&id);
+                    host.ask_withdraw(id);
+                    return;
+                }
+                std::thread::sleep(WITHDRAW_POLL);
+            }
+        });
     }
 
     fn keep(&self, change: Change) {
