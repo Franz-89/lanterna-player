@@ -32,19 +32,17 @@ pub(super) struct Said {
     pub over_24_bits: bool,
 }
 
-/// Asks about the stream `stream` of `source`. `duration` is that of the file, past which a delay
-/// is a fault of its times.
+/// Asks about the stream `stream` of `source`.
 pub(super) fn ask(
     program: &Path,
     source: &Path,
     stream: i64,
-    duration: Option<f64>,
     cancel: &AtomicBool,
 ) -> Result<Said, Failure> {
     // A file that cannot be read fails in the run that converts it.
     Ok(
         header(program, source, &LOOK, cancel)?.map_or_else(Said::default, |header| Said {
-            delay: late(&header, stream, duration),
+            delay: late(&header, stream),
             over_24_bits: over_24_bits(&header, stream),
         }),
     )
@@ -110,9 +108,26 @@ fn over_24_bits(header: &str, stream: i64) -> bool {
     })
 }
 
+/// The seconds that `header` says the file lasts.
+fn length(header: &str) -> Option<f64> {
+    let line = duration_line(header)?;
+    let said = line.strip_prefix("Duration: ")?.split(',').next()?;
+    said.split(':').try_fold(0.0, |sum, part| {
+        Some(sum * 60.0 + part.parse::<f64>().ok()?)
+    })
+}
+
+fn duration_line(header: &str) -> Option<&str> {
+    header
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with("Duration:"))
+}
+
 /// The delay that `header` tells: the start of the stream less that of the file, each 0 when not
-/// printed.
-fn late(header: &str, stream: i64, duration: Option<f64>) -> Duration {
+/// printed. One past the end of the file is a fault of its times. That end is the one `header` says:
+/// libmpv's of a TS is too early until it has read to it.
+fn late(header: &str, stream: i64) -> Duration {
     // Digits, a point and a sign, up to what follows.
     let number = |text: &str| {
         let end = text.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-');
@@ -127,15 +142,12 @@ fn late(header: &str, stream: i64, duration: Option<f64>) -> Duration {
         log::warn!("convert: a sound track starts too far into its file to tell when");
         return Duration::ZERO;
     }
-    let file = header
-        .lines()
-        .map(str::trim_start)
-        .find(|line| line.starts_with("Duration:"))
+    let file = duration_line(header)
         .and_then(|line| after(line, ", start: "))
         .unwrap_or(0.0);
     let delay = after(line, ", start ").unwrap_or(0.0) - file;
     Duration::try_from_secs_f64(delay)
         .ok()
-        .filter(|_| delay > LATE && delay < duration.unwrap_or(LONGEST))
+        .filter(|_| delay > LATE && delay < length(header).unwrap_or(LONGEST))
         .unwrap_or_default()
 }

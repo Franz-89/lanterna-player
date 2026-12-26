@@ -341,6 +341,8 @@ impl Reader {
             cancel,
             started: false,
             ended: false,
+            seeking: false,
+            settled: false,
         };
         let facts = mpv
             .command(&["loadfile", target])
@@ -362,15 +364,23 @@ struct Load<'a> {
     cancel: &'a AtomicBool,
     started: bool,
     ended: bool,
+    /// A seek was asked for and has not begun.
+    seeking: bool,
+    /// Every selected track has given its first frame, or has come to its end without one, since the
+    /// file was loaded or the last seek began.
+    settled: bool,
 }
 
 impl Load<'_> {
-    /// The next event, noting whether the file has been started and ended.
+    /// The next event, noting what it says of the file.
     fn wait(&mut self, timeout: Duration) -> MpvEvent {
         let event = self.mpv.wait_event(timeout);
         match event {
             MpvEvent::StartFile => self.started = true,
             MpvEvent::EndFile { .. } => self.ended = true,
+            MpvEvent::Seek => self.seeking = false,
+            // That of the load may still come after a seek was asked for.
+            MpvEvent::PlaybackRestart if !self.seeking => self.settled = true,
             _ => {}
         }
         event
@@ -590,15 +600,63 @@ impl Load<'_> {
             None => {
                 let id = id.to_string();
                 if self.mpv.get_property_string("aid").ok().as_ref() != Some(&id) {
+                    // The events of a seek for the track before are not to be taken for those of this.
+                    self.settle()?;
                     // Off first, so that the format of the track before is not taken for this one.
                     self.mpv.set_property_string("aid", "no").map_err(tool)?;
                     self.mpv.set_property_string("aid", &id).map_err(tool)?;
+                    // Once mpv has read the file to its end, as it soon does with one shorter than
+                    // what it reads ahead, a track chosen then may never be given a packet. A seek
+                    // makes it read again.
+                    self.settled = false;
+                    // Refused when no track can be decoded, for which mpv closes the file: the wait
+                    // below sees it.
+                    self.seeking = self.mpv.command(&["seek", "0", "absolute"]).is_ok();
                 }
-                self.decoded(SAMPLE_FORMAT, "aid")?
+                self.sample_format()?
             }
         };
         let wide = format.is_some_and(|f| !matches!(f.as_str(), "u8" | "u8p" | "s16" | "s16p"));
         Ok(if wide { 24 } else { 16 })
+    }
+
+    /// Waits until mpv has started with the selected tracks, or has none left to start with.
+    fn settle(&mut self) -> Result<(), Failure> {
+        let deadline = Instant::now() + LOAD_LIMIT;
+        while !self.settled && !self.ended {
+            self.check_cancel()?;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Failure::Stalled);
+            }
+            self.wait(left.min(POLL));
+        }
+        Ok(())
+    }
+
+    /// The sample format of the selected sound track once its decoder gives it; `None` when mpv has
+    /// tried and has none. Never a guess: a decoder that does not come to an answer in time fails the
+    /// file, whose sound would else lose bits without a word.
+    fn sample_format(&mut self) -> Result<Option<String>, Failure> {
+        let deadline = Instant::now() + LOAD_LIMIT;
+        loop {
+            // Whatever ended the wait, the value is asked for after it.
+            if let Ok(value) = self.mpv.get_property_string(SAMPLE_FORMAT) {
+                return Ok(Some(value));
+            }
+            self.check_cancel()?;
+            let deselected = self
+                .mpv
+                .get_property_string("aid")
+                .is_ok_and(|track| track == "no");
+            if self.settled || self.ended || deselected {
+                return Ok(None);
+            }
+            if Instant::now() >= deadline {
+                return Err(Failure::Stalled);
+            }
+            self.wait(POLL);
+        }
     }
 
     /// The value of `property` once a decoder gives it; `None` when none does: at once when

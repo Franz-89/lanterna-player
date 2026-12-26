@@ -1398,10 +1398,9 @@ impl Shared {
         if !sound || facts.media.video.is_none() && facts.audio.len() < 2 {
             return Ok(());
         }
-        let duration = facts.media.duration;
         let chosen = audio::chosen(facts, heard, capabilities);
         if let Some(track) = facts.audio.get_mut(chosen) {
-            let said = start::ask(program, source, track.ff_index, duration, &self.cancel)?;
+            let said = start::ask(program, source, track.ff_index, &self.cancel)?;
             track.delay = said.delay;
             track.over_24_bits = said.over_24_bits;
         }

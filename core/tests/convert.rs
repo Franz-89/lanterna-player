@@ -2407,6 +2407,83 @@ fn a_sound_that_starts_very_late_is_found() {
     });
 }
 
+/// libmpv is asked about one track after the other, and what it says of one is not to be taken for
+/// another, nor its silence for an answer.
+#[test]
+fn each_lossless_track_of_a_short_file_has_its_own_depth() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Alac) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (sound, file) = (dir.path().join("noise.wav"), dir.path().join("four.m4a"));
+        noise(&sound, 1);
+        let mut args = vec!["-t", "0.3", "-c:a", "alac"];
+        args.extend(["-map", "0"].repeat(4));
+        args.extend(["-sample_fmt:a:0", "s32p", "-sample_fmt:a:1", "s16p"]);
+        args.extend(["-sample_fmt:a:2", "s32p", "-sample_fmt:a:3", "s16p"]);
+        run(&ffmpeg, &sound, &args, &file);
+        // Together, so that the threads of libmpv meet in every order.
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let mut reader = Reader::new(&lib).unwrap();
+                    for _ in 0..40 {
+                        let facts = reader.media(&file, &AtomicBool::new(false)).unwrap();
+                        let depths: Vec<u8> = facts.audio.iter().map(|a| a.depth).collect();
+                        assert_eq!(depths, [24, 16, 24, 16]);
+                    }
+                });
+            }
+        });
+    });
+}
+
+/// libmpv says that a TS is longer the more of it it has read, which differs when several files are read
+/// together.
+#[test]
+fn the_late_sound_of_every_file_of_a_batch_is_found() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("film.ts");
+        late_film(&ffmpeg, &first, "aac", 10.0);
+        let short = dir.path().join("short.ts");
+        late_film(&ffmpeg, &short, "aac", 0.5);
+        if !says_when_streams_start(&ffmpeg, &short) {
+            return;
+        }
+        let films = dir.path().join("films");
+        fs::create_dir(&films).unwrap();
+        let files: Vec<(PathBuf, Kind)> = (0..40)
+            .map(|n| {
+                let copy = films.join(format!("{n}.ts"));
+                fs::copy(&first, &copy).unwrap();
+                (copy, Kind::Video)
+            })
+            .collect();
+        let choices = Choices {
+            video: Choice {
+                format: Format::Wav,
+                quality: Quality::High,
+            },
+            ..Choices::default()
+        };
+        let (cache, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let tools = (ffmpeg.as_path(), &lib);
+        let summary = to_the_end(tools, cache.path(), files, choices, out.path(), LONGEST);
+        assert_eq!((summary.failed.len(), summary.made.len()), (0, 40));
+        // Of 16 bits, stereo, at 48 kHz.
+        let seconds = |file: &PathBuf| fs::metadata(file).unwrap().len() as f64 / 192_000.0;
+        let short: Vec<f64> = summary
+            .made
+            .iter()
+            .map(seconds)
+            .filter(|seconds| (seconds - 11.0).abs() > 0.08)
+            .collect();
+        assert!(short.is_empty(), "{} of 40: {short:?}", short.len());
+    });
+}
+
 /// What `ffmpeg`, with a long look, and libmpv say of `path`: for a failure seen only in CI.
 fn what_is_seen(ffmpeg: &Path, lib: &Arc<MpvLib>, path: &Path) -> String {
     let header = Command::new(ffmpeg)

@@ -167,6 +167,8 @@ fn a_file_read_late_is_still_there() {
                 cancel: &cancel,
                 started: false,
                 ended: false,
+                seeking: false,
+                settled: false,
             };
             mpv.command(&["loadfile", file.to_str().unwrap()]).unwrap();
             load.wait_loaded(Instant::now() + LOAD_LIMIT).unwrap();
@@ -236,6 +238,67 @@ fn every_alac_track_gets_its_depth() {
                 .map(|a| (a.ff_index, a.depth, a.language.as_deref()))
                 .collect();
             assert_eq!(tracks, [(0, 16, Some("eng")), (1, 24, Some("ita"))]);
+        }
+    });
+}
+
+/// libmpv closes a file when the track chosen cannot be decoded, and then takes no order for it.
+#[test]
+fn a_track_that_cannot_be_decoded_does_not_fail_the_others() {
+    let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
+    let mut bytes = fs::read(file).unwrap();
+    // Each track has the name twice: of its sample entry and of the settings of the codec in it.
+    let names: Vec<usize> = (0..bytes.len() - 4)
+        .filter(|&at| &bytes[at..at + 4] == b"alac")
+        .collect();
+    assert_eq!(names.len(), 4);
+    // The bits of a sample, after the version and the length of a frame.
+    let bits = names[3] + 13;
+    assert_eq!(bytes[bits], 24);
+    bytes[bits] = 77;
+    let dir = tempfile::tempdir().unwrap();
+    let broken = dir.path().join("broken.m4a");
+    fs::write(&broken, bytes).unwrap();
+    with_reader(move |reader| {
+        let _dir = dir;
+        for _ in 0..10 {
+            let start = Instant::now();
+            let facts = read(reader, &broken).unwrap();
+            let depths: Vec<u8> = facts.audio.iter().map(|a| a.depth).collect();
+            assert_eq!(depths, [16, 16]);
+            assert!(start.elapsed() < Duration::from_secs(1));
+        }
+    });
+}
+
+/// Of a file shorter than what libmpv reads ahead, a track chosen once it has been read to its end
+/// gets no packets by itself. On one processor, where the threads of libmpv take turns, the end always
+/// comes first.
+#[cfg(windows)]
+#[test]
+fn a_track_chosen_after_the_end_was_read_gets_its_depth() {
+    const CHILD: &str = "LANTERNA_ONE_PROCESSOR";
+    let name = "convert::read::tests::a_track_chosen_after_the_end_was_read_gets_its_depth";
+    if std::env::var_os(CHILD).is_none() {
+        let done = std::process::Command::new("cmd")
+            .args(["/c", "start", "", "/affinity", "1", "/b", "/wait"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&done.stdout);
+        let why = String::from_utf8_lossy(&done.stderr);
+        let passed = done.status.success() && said.contains("1 passed");
+        assert!(passed, "{said}\n{why}");
+        return;
+    }
+    let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
+    with_reader(move |reader| {
+        for _ in 0..10 {
+            let facts = read(reader, &file).unwrap();
+            let depths: Vec<u8> = facts.audio.iter().map(|a| a.depth).collect();
+            assert_eq!(depths, [16, 24]);
         }
     });
 }
