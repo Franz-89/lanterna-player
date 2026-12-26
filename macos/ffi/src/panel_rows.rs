@@ -39,6 +39,7 @@ pub enum RowId {
     SpeechSpace,
     SaveSubtitles,
     SlideshowInterval,
+    CastAutoSearch,
     UpdateCheck,
     TranslateAuto,
     TranslationModel,

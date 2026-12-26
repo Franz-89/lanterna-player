@@ -5,9 +5,9 @@ description: Persisted settings file with lenient load, round-trip of unknown ke
 tags: [settings, window, i18n]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T08:09:53+01:00
+timestamp: 2026-12-25T21:31:46+01:00
 covers: [core/src/settings.rs, core/src/settings/**, macos/ffi/src/settings.rs, macos/ffi/src/ui_language.rs, macos/Sources/Lanterna/platform/AppSettingsFile.swift, macos/Sources/Lanterna/platform/LatestWriter.swift, macos/Tests/LanternaTests/platform/LatestWriterTests.swift]
-src_hash: 21ded478d9a0
+src_hash: 3f7dd9593ec5
 ---
 PURPOSE: one settings model and one file (`settings.toml`) for all three apps, plus the pure rules for interface-language choice and window size/placement so every app decides the same. A file written by a newer or older version must never lose data when another version saves it.
 ENTRY: `lanterna_core::Settings::{load, load_with_language, parse_lenient, save, for_language}`; `settings::ui_language::{match_ui_language, choose_ui_language}`; `common::window_geometry::*`; macOS FFI `load_settings` / `save_settings` in `macos/ffi/src/functions.rs`.
@@ -33,6 +33,6 @@ GOTCHAS:
 - `Settings` is `#[serde(default)]` at struct level, so a new field only needs a value in `Default`; enum variants added later make older versions drop the key (and preserve it), so keep variant names stable.
 - Linux `load_settings` writes nothing (it only calls `Settings::sweep_stale_tmp`, as `load_with_language` does), so `--measure` runs and forwarding launches never create or rewrite the file; the first real save calls `Settings::set_aside_invalid`.
 - Settings equality ignores `preserved`: a changed-settings check cannot detect it.
-- The macOS FFI `Settings` mirror carries `skip_intro`, `auto_next_episode` and `sleep_action`; a new field must be added to the struct, `From<lc::Settings>` and `overlay` in macos/ffi/src/settings.rs.
+- The macOS FFI `Settings` mirror carries `skip_intro`, `auto_next_episode`, `cast_auto_search` and `sleep_action`; a new field must be added to the struct, `From<lc::Settings>` and `overlay` in macos/ffi/src/settings.rs.
 CHANGE: new setting → `Settings` field + `Default` in `core/src/settings.rs`, mirror field and both `From`/`overlay` in `macos/ffi/src/settings.rs` (only if the Mac shows it), row in each panel (see settings-panel-*), tests in `core/src/settings/tests.rs`. New window rule → `window_geometry.rs` + `tests.rs`, then each app's caller; Mac through `window_rules.rs`. Verify `cargo test -p lanterna-core settings` and `window_geometry`.
 SEE: features/file-conversion, features/series-playback, features/settings-panel-windows, features/settings-panel-macos, features/settings-panel-linux, features/i18n, features/resume-recent, integrations/uniffi-bridge

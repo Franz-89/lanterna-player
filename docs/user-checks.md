@@ -486,6 +486,7 @@ macOS (tried in the running app on 2026-12-25, in the background on an isolated 
 - [ ] Right-click with Settings, Playlist or Statistics open: the panel closes and the menu opens. A Control-click on a bar button only closes the panel.
 - [x] Let the countdown of Next episode end, also in Picture-in-Picture (files longer than 30 seconds): the next episode starts.
 - [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button.
+- [ ] In Settings turn off "Look for TVs automatically", restart Lanterna and open a video: no cast button appears, and Cast to TV in the menu offers only "Look for TVs". Choose it (on a Mac, opening the submenu searches): the TV is found and casting works. Turn the setting on again: the TV appears by itself.
 - [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear. During the try of 2026-12-25 one search started by itself, just after a video was opened with the window in the Dock; it did not happen again and the cause is not known, so look for a question that comes without opening "Cast to TV".
 
 Linux (tried on a virtual screen, not on a real desktop):

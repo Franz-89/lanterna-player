@@ -178,6 +178,7 @@ fn the_rows_are_in_the_groups_of_the_windows_panel() {
             RowId::SkipIntro,
             RowId::AutoNextEpisode,
             RowId::SlideshowInterval,
+            RowId::CastAutoSearch,
             RowId::CastQuality,
             RowId::AudioLanguage,
             RowId::ClearerDialogue,
@@ -239,8 +240,10 @@ fn the_choices_are_written_to_the_settings_and_the_same_choice_is_no_change() {
     assert!(change(&mut s, RowId::SubtitleSize, 3));
     assert!(change(&mut s, RowId::SubtitleBackground, 1));
     assert!(change(&mut s, RowId::RememberRecent, 0));
+    assert!(change(&mut s, RowId::CastAutoSearch, 0));
     assert!(change(&mut s, RowId::ClearerDialogue, 1));
-    assert!(!s.remember_recent && s.clearer_dialogue && s.subtitle_background);
+    assert!(!s.remember_recent && !s.cast_auto_search);
+    assert!(s.clearer_dialogue && s.subtitle_background);
 }
 
 #[test]

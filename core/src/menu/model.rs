@@ -395,6 +395,8 @@ pub struct CastMenu {
     pub devices: Vec<CastDeviceItem>,
     pub casting: bool,
     pub searching: bool,
+    /// No search ran since the launch, so an empty list does not mean that there is no TV.
+    pub never_searched: bool,
 }
 
 /// The entry that keeps the style of the subtitles while casting.
