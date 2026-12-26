@@ -18,9 +18,10 @@ The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it 
 
 1. `cargo build --release -p lanterna -p lanterna-setup` (`lanterna.exe`, `lanterna-uninstall.exe`, `lanterna-pack.exe`);
 2. assembles `target\installer\stage`: `lanterna.exe`, `libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, `avformat-N.dll`, `avutil-N.dll`, `avfilter-N.dll`, `swscale-N.dll`, `swresample-N.dll`, used by libmpv) and `ffmpeg.exe` (TV casting), `lanterna-uninstall.exe`, `licenses\` and `THIRD-PARTY-NOTICES.txt`; the install manifest lists them, so an update with a new FFmpeg version removes the old DLL names;
-3. signs `lanterna.exe` and `lanterna-uninstall.exe` when a certificate is given;
-4. `lanterna-pack` turns the folder into `target\installer\lanterna.payload` (manifest with SHA-256 hashes + xz data);
-5. builds `lanterna-setup` again with `LANTERNA_PAYLOAD` pointing at the payload (`windows\setup\build.rs` embeds it and reruns when the variable or the file changes), copies it to `windows\installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned), signs it and prints its size and SHA-256.
+3. stops if one of those programs needs the Visual C++ runtime (`VCRUNTIME140.dll`): it is not part of Windows, and a PC without it could not even start the setup. `.cargo/config.toml` links it into the programs; the setup is checked too;
+4. signs `lanterna.exe` and `lanterna-uninstall.exe` when a certificate is given;
+5. `lanterna-pack` turns the folder into `target\installer\lanterna.payload` (manifest with SHA-256 hashes + xz data);
+6. builds `lanterna-setup` again with `LANTERNA_PAYLOAD` pointing at the payload (`windows\setup\build.rs` embeds it and reruns when the variable or the file changes), copies it to `windows\installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned), signs it and prints its size and SHA-256.
 
 Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's store) or `-PfxPath <file.pfx>` (password in `LANTERNA_SIGN_PFX_PASSWORD`); the same values can come from `LANTERNA_SIGN_THUMBPRINT` / `LANTERNA_SIGN_PFX`. Without them nothing is signed.
 

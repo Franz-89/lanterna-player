@@ -303,6 +303,11 @@
   </provides>
 
   <releases>
+    <release version="1.0.1" date="2026-12-26">
+      <description>
+        <p>Fixes the Windows installer. Nothing changes on Linux.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-24">
       <description>
         <p>Photos with an editor, 3D models, one redesigned control bar, series playback, a second subtitle, internet streams, a phone remote and many more camera files.</p>
