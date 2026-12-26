@@ -303,6 +303,11 @@
   </provides>
 
   <releases>
+    <release version="1.1.0" date="2026-12-26">
+      <description>
+        <p>Converts video, audio and photos to other formats, writes out the text of audio files, takes much faster screenshots of large pictures and brings the Linux app closer to the Windows one.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-26">
       <description>
         <p>Fixes the Windows installer. Nothing changes on Linux.</p>
