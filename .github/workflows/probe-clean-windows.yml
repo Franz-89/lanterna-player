@@ -49,7 +49,7 @@ jobs:
               if (Test-Path "$dir\lanterna-uninstall.exe") {
                   $u = Start-Process "$dir\lanterna-uninstall.exe" -ArgumentList '/VERYSILENT' -PassThru
                   $null = $u.Handle
-                  if ($u.WaitForExit(90000)) { "    uninstall: exit 0x{0:X}, folder left: {1}" -f $u.ExitCode, (Test-Path "$dir\lanterna.exe") } else { Stop-Process -Id $u.Id -Force; '    uninstall: STILL WAITING, stopped' }
+                  if ($u.WaitForExit(90000)) { for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Milliseconds 500 }; "    uninstall: exit 0x{0:X}, folder left: {1} after {2:N1} s more" -f $u.ExitCode, (Test-Path $dir), ($i / 2) } else { Stop-Process -Id $u.Id -Force; '    uninstall: STILL WAITING, stopped' }
               }
           }
           '@ | Set-Content C:\probe\probe.ps1
@@ -57,15 +57,3 @@ jobs:
       - name: Container of a clean Windows Server
         shell: pwsh
         run: docker run --rm -v C:\probe:C:\probe mcr.microsoft.com/windows/server:ltsc2022 powershell -NoProfile -ExecutionPolicy Bypass -File C:\probe\probe.ps1
-
-      - name: This runner, without the runtime
-        if: always()
-        shell: pwsh
-        # Unlike the container it has a desktop, so an error window can stay open.
-        run: |
-          # The _clr0400 ones belong to .NET, which Windows does have.
-          foreach ($dll in Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll | Where-Object Name -notmatch 'clr') {
-              takeown /f $dll.FullName | Out-Null; icacls $dll.FullName /grant 'Administrators:F' | Out-Null
-              Rename-Item $dll.FullName "$($dll.Name).away" -ErrorAction Continue
-          }
-          powershell -NoProfile -ExecutionPolicy Bypass -File C:\probe\probe.ps1
