@@ -1,0 +1,65 @@
+name: Probe a clean Windows (temporary)
+
+# Temporary: does the setup run on a Windows without the Visual C++ runtime? Removed before the release.
+on:
+  push:
+    branches: [release-1.0.1]
+    paths: [.github/workflows/probe-clean-windows.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # Run of release.yml whose installer is tried too; empty = only the published 1.0.0.
+  RELEASE_RUN: ""
+
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - name: Get the installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory C:\probe | Out-Null
+          gh release download v1.0.0 --repo $env:GITHUB_REPOSITORY --pattern '*-x64.exe' --dir C:\probe
+          if ($env:RELEASE_RUN) { gh run download $env:RELEASE_RUN --repo $env:GITHUB_REPOSITORY --name installer --dir C:\probe }
+          @'
+          $ProgressPreference = 'SilentlyContinue'
+          "Windows: " + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ProductName
+          "vcruntime140.dll present: " + (Test-Path C:\Windows\System32\vcruntime140.dll)
+          foreach ($exe in Get-ChildItem C:\probe\*.exe | Sort-Object Name) {
+              $dir = Join-Path $env:LOCALAPPDATA 'Programs\Lanterna'
+              $log = Join-Path $env:TEMP "$($exe.BaseName).log"
+              $time = [Diagnostics.Stopwatch]::StartNew()
+              $p = Start-Process $exe.FullName -ArgumentList '/VERYSILENT', "/LOG=$log" -PassThru
+              $null = $p.Handle
+              $ended = $p.WaitForExit(90000)
+              $how = if ($ended) { 'exit 0x{0:X}' -f $p.ExitCode } else { Stop-Process -Id $p.Id -Force; 'STILL WAITING, stopped' }
+              "{0}: {1} after {2:N0} s, lanterna.exe installed: {3}" -f $exe.Name, $how, $time.Elapsed.TotalSeconds, (Test-Path "$dir\lanterna.exe")
+              if (Test-Path $log) { Get-Content $log | ForEach-Object { "    $_" } }
+              if (Test-Path "$dir\lanterna-uninstall.exe") {
+                  $u = Start-Process "$dir\lanterna-uninstall.exe" -ArgumentList '/VERYSILENT' -PassThru
+                  $null = $u.Handle
+                  if ($u.WaitForExit(90000)) { "    uninstall: exit 0x{0:X}, folder left: {1}" -f $u.ExitCode, (Test-Path "$dir\lanterna.exe") } else { Stop-Process -Id $u.Id -Force; '    uninstall: STILL WAITING, stopped' }
+              }
+          }
+          '@ | Set-Content C:\probe\probe.ps1
+
+      - name: Container of a clean Windows Server
+        shell: pwsh
+        run: docker run --rm -v C:\probe:C:\probe mcr.microsoft.com/windows/server:ltsc2022 powershell -NoProfile -ExecutionPolicy Bypass -File C:\probe\probe.ps1
+
+      - name: This runner, without the runtime
+        if: always()
+        shell: pwsh
+        # Unlike the container it has a desktop, so an error window can stay open.
+        run: |
+          foreach ($dll in Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll) {
+              takeown /f $dll.FullName | Out-Null; icacls $dll.FullName /grant 'Administrators:F' | Out-Null
+              Rename-Item $dll.FullName "$($dll.Name).away" -ErrorAction Continue
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\probe\probe.ps1
