@@ -1,5 +1,3 @@
-use std::ffi::OsStr;
-
 use super::*;
 use crate::media::formats::MediaKind;
 
@@ -167,14 +165,6 @@ fn an_ffmpeg_that_does_not_run_offers_nothing() {
     for kind in KINDS {
         assert_eq!(caps.formats(kind), []);
     }
-}
-
-#[test]
-fn release_builds_show_conversion_only_when_asked() {
-    assert!(shown(true, None));
-    assert!(shown(false, Some(OsStr::new("1"))));
-    assert!(!shown(false, None));
-    assert!(!shown(false, Some(OsStr::new("0"))));
 }
 
 /// The ids are saved in the settings: one that changes loses the choice of the user.

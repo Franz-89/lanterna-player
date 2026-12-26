@@ -224,7 +224,6 @@ impl App {
             audio_count: tracks.iter().filter(|t| t.kind == TrackKind::Audio).count(),
             passthrough: self.passthrough_active(),
             muted: self.st.muted,
-            convert: lanterna_core::convert::available(),
         }
     }
 

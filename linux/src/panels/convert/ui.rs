@@ -109,7 +109,7 @@ impl Inner {
 
     /// The menu entry and the button of the start screen.
     pub(crate) fn open_convert(self: &Rc<Self>) {
-        if crate::pip::is_pip() || self.convert_showing() || !lanterna_core::convert::available() {
+        if crate::pip::is_pip() || self.convert_showing() {
             return;
         }
         if self.leave_editor_for(|i| i.open_convert()) {

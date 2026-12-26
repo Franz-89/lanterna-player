@@ -141,17 +141,15 @@ mod imp {
             );
             let (open, convert) = self.obj().button_rects();
             self.draw_button(&p, open, self.focus_index() == 0);
-            if let Some(convert) = convert {
-                self.draw_convert(&p, convert);
-            }
+            self.draw_convert(&p, convert);
         }
     }
 
     impl Empty {
         /// The part with the keyboard focus, kept on a row that is still shown.
         pub fn focus_index(&self) -> usize {
-            let beside = usize::from(lanterna_core::convert::available());
-            clamp_focus(self.focus_item.get(), self.shown_rows().len() + beside)
+            // The rows and "Convert", which stands beside the button.
+            clamp_focus(self.focus_item.get(), self.shown_rows().len() + 1)
         }
 
         /// The rows that fit in the window now.
@@ -233,9 +231,7 @@ mod imp {
             }
             let (open, convert) = self.obj().button_rects();
             self.draw_button(p, open, keyboard && focus == Part::Button);
-            if let Some(convert) = convert {
-                self.draw_convert(p, convert);
-            }
+            self.draw_convert(p, convert);
         }
 
         /// The quieter button beside the first.
@@ -365,24 +361,20 @@ impl Empty {
         recent_layout(self.width() as f32, self.height() as f32, rows)
     }
 
-    /// The button that opens a file and the one of "Convert", when conversion is offered.
-    fn button_rects(&self) -> (Rect, Option<Rect>) {
+    /// The button that opens a file and the one of "Convert".
+    fn button_rects(&self) -> (Rect, Rect) {
         let (w, h) = (self.width() as f32, self.height() as f32);
-        let convert = lanterna_core::convert::available();
         match self.recent_now() {
-            Some(l) => split_buttons(l.button, l.block.x, l.block.w, convert),
+            Some(l) => split_buttons(l.button, l.block.x, l.block.w),
             None => {
                 let width = theme::EMPTY_W.min((w - 20.0).max(1.0));
-                split_buttons(layout(w, h).button, (w - width) / 2.0, width, convert)
+                split_buttons(layout(w, h).button, (w - width) / 2.0, width)
             }
         }
     }
 
     fn focused_part(&self) -> Part {
-        part_of(
-            self.imp().focus_index(),
-            lanterna_core::convert::available(),
-        )
+        part_of(self.imp().focus_index())
     }
 
     /// The button or the row at a point of the widget.
@@ -391,7 +383,7 @@ impl Empty {
         if open.contains(x, y) {
             return Some(Part::Button);
         }
-        if convert.is_some_and(|r| r.contains(x, y)) {
+        if convert.contains(x, y) {
             return Some(Part::Convert);
         }
         self.recent_now()?
@@ -406,7 +398,7 @@ impl Empty {
         let (open, convert) = self.button_rects();
         match self.focused_part() {
             Part::Button => open,
-            Part::Convert => convert.unwrap_or(open),
+            Part::Convert => convert,
             Part::Row(i) => self
                 .recent_now()
                 .and_then(|l| l.rows.get(i).copied())
@@ -449,12 +441,10 @@ impl Empty {
 
     /// Gives the keyboard focus back to "Convert".
     pub fn focus_convert(&self) {
-        if lanterna_core::convert::available() {
-            self.imp().focus_item.set(1);
-            self.grab_focus();
-            self.sync_accessible_name();
-            self.queue_draw();
-        }
+        self.imp().focus_item.set(1);
+        self.grab_focus();
+        self.sync_accessible_name();
+        self.queue_draw();
     }
 
     /// What choosing a row does.
@@ -517,7 +507,7 @@ impl Empty {
     /// Tab and Shift+Tab: the focus ring goes from the button to the rows and round again.
     pub fn move_focus(&self, backwards: bool) {
         let imp = self.imp();
-        let parts = parts(imp.shown_rows().len(), lanterna_core::convert::available());
+        let parts = parts(imp.shown_rows().len());
         let next = if !self.has_focus() {
             if backwards { parts - 1 } else { 0 }
         } else if backwards {
@@ -534,7 +524,7 @@ impl Empty {
     /// Up and Down: from the button to the first row, and from row to row; the ends do not wrap.
     fn step_focus(&self, down: bool) {
         let imp = self.imp();
-        let last = parts(imp.shown_rows().len(), lanterna_core::convert::available()) - 1;
+        let last = parts(imp.shown_rows().len()) - 1;
         let now = imp.focus_index();
         let next = if down {
             (now + 1).min(last)
