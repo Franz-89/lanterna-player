@@ -3,7 +3,9 @@
 #        [-Repo Franz-89/lanterna-player] [-Republish] [-NoPublish] [-SkipUpload]
 # CI creates tag v<version> and a DRAFT release with an UNSIGNED installer. This script (run on the PC
 # where SimplySign Desktop is connected) rebuilds the installer from the tag with signing enabled,
-# verifies the signatures, replaces the release asset and publishes the draft.
+# verifies the signatures of the setup and of every program and library in it, replaces the release
+# asset and publishes the draft. A tag whose build.ps1 signs fewer files fails the check: use the
+# sign-release.ps1 of that tag.
 #   -Republish:  allow replacing the installer of a release that is already published.
 #   -NoPublish:  upload the signed installer but leave the release a draft.
 #   -SkipUpload: dry run: build, sign and verify locally, change nothing on GitHub.
@@ -16,6 +18,7 @@ param(
     [switch]$SkipUpload
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Signing.ps1"
 
 $Version = $Version.TrimStart('v')
 $tag = "v$Version"
@@ -117,7 +120,7 @@ foreach ($f in 'libmpv-2.dll', 'ffmpeg.exe', 'licenses\README.txt') {
 $buildScript = @('windows\installer\build.ps1', 'installer\build.ps1') |
     ForEach-Object { Join-Path $src $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $buildScript) { throw 'No installer\build.ps1 or windows\installer\build.ps1 in the exported tree' }
-'Building and signing. SimplySign may ask you to confirm each of the three signatures.'
+'Building and signing: first the programs and libraries, then the setup. SimplySign may ask you to confirm each signature.'
 & powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -Version $Version -CertThumbprint $CertThumbprint
 if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
 
@@ -127,8 +130,10 @@ $distDir = @('windows\installer\dist', 'installer\dist') |
 if (-not $distDir) { throw "$installerName was not produced" }
 $exe = Join-Path $distDir $installerName
 $stage = Join-Path $src 'target\installer\stage'
-foreach ($file in $exe, (Join-Path $stage 'lanterna.exe'), (Join-Path $stage 'lanterna-uninstall.exe')) {
-    if (-not (Test-Path $file)) { throw "Missing $file" }
+foreach ($name in 'lanterna.exe', 'lanterna-uninstall.exe', 'libmpv-2.dll', 'ffmpeg.exe') {
+    if (-not (Test-Path (Join-Path $stage $name))) { throw "Missing $stage\$name" }
+}
+foreach ($file in @($exe) + @(Get-PeFile $stage)) {
     $sig = Get-AuthenticodeSignature $file
     if ($sig.Status -ne 'Valid') { throw "$file signature status is $($sig.Status)" }
     if ($sig.SignerCertificate.Thumbprint -ne $CertThumbprint) { throw "$file is signed by $($sig.SignerCertificate.Thumbprint), not $CertThumbprint" }
