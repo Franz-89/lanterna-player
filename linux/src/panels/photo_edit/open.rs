@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use lanterna_core::image::save::{EditError, Saved};
+use lanterna_core::image::save::{Dropped, EditError, Saved};
 use lanterna_core::panels::photo_edit::{
     EditAnswer, EditFlow, EditPanel, EditRequest, EditTodo, SessionId, Spoken, begin_edit,
     error_id, newly_spoken, saved_text,
@@ -384,8 +384,12 @@ impl Inner {
     fn on_edit_saved(self: &Rc<Self>, result: Result<Saved, EditError>) {
         match &result {
             Ok(saved) => {
-                let text = saved_text(&text_of, &saved.path);
-                self.osd(move || text.clone(), theme::OSD_HOLD);
+                let text = saved_text(&text_of, &saved.path, &saved.dropped);
+                if saved.dropped.contains(&Dropped::Transparency) {
+                    self.osd_warning(move || text.clone());
+                } else {
+                    self.osd(move || text.clone(), theme::OSD_HOLD);
+                }
             }
             // The panel says it, when it is there.
             Err(error) if !self.editing() => {

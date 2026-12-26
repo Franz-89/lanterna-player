@@ -213,7 +213,7 @@ fn a_photo_is_changed_undone_and_saved_as_a_copy() {
     app.wait("the requests", |h| std::mem::take(&mut h.requests));
     editor.run_requests();
     app.wait("the save", |h| match h.saved.take() {
-        Some(EditSaveEnd::Saved { path: saved }) => {
+        Some(EditSaveEnd::Saved { path: saved, .. }) => {
             path = Some(saved);
             true
         }

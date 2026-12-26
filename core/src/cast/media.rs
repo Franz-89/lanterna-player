@@ -317,7 +317,8 @@ fn sub_codec(name: &str) -> SubCodec {
     match name {
         "subrip" => SubCodec::Srt,
         "ass" | "ssa" => SubCodec::Ass,
-        "webvtt" => SubCodec::WebVtt,
+        // The second is mpv's name for the WebVTT of WebM and of Matroska.
+        "webvtt" | "webvtt-webm" => SubCodec::WebVtt,
         "mov_text" => SubCodec::MovText,
         "hdmv_pgs_subtitle" => SubCodec::Pgs,
         "dvd_subtitle" => SubCodec::VobSub,

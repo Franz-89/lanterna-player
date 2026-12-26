@@ -118,6 +118,7 @@ Tried on 2026-12-26 in the background, on an isolated copy; the open lines are w
 
 - [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.
 - [ ] Convert with an NVIDIA graphics card (NVENC) and send in 4K when the video needs conversion: the test PC has an AMD card.
+- [ ] Cast a WebM and an MKV with WebVTT subtitles to a real TV with the subtitles on: the lines show on the TV.
 - [ ] Google Cast (3.N): requires a Google device (Chromecast with Google TV or similar).
 
 ## Interface (3.O)
@@ -354,6 +355,7 @@ Work on copies of your photos.
 - [ ] On each system, open a phone photo and press E: the panel opens at once. Move the sliders of Light and Color, bend a curve, choose an effect: the picture follows without delay. Hold the compare button: the original shows.
 - [ ] Crop: drag corners, sides and the inside of the frame, choose a shape, straighten, turn and mirror. Zoom and pan the picture and resize the window: the frame stays on the picture.
 - [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
+- [ ] Edit a HEIC and an AVIF that have transparent parts: rotate and crop, save a copy and open it on a chequered background in another program. It is a PNG, transparent where the original was (the preview in the player is opaque). A HEIC without an alpha channel still gives a JPEG.
 - [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q and Log Out): each asks first, and "keep editing" changes nothing.
 - [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
 - [ ] On Linux with Orca, open the Crop tab of the editor, then zoom, turn and resize the window: the crop frame follows the picture at once, not a moment late. With Orca or Narrator, ask to close with unsaved changes: the question is read once, and again only if its words change.

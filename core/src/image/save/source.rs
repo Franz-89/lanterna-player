@@ -508,7 +508,9 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
     })?;
     check_file_size(path, MAX_SOURCE_BYTES)?;
     std::fs::create_dir_all(env.cache_dir)?;
+    let mut extras = Extras::default();
     let decoded = match env.kept {
+        // The editor: a plane that cannot be read is told of, and the picture is saved without it.
         None => decoder::decode(
             lib,
             path,
@@ -517,7 +519,19 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
             true,
             env.cache_dir,
             env.cancel,
-        ),
+        )
+        .and_then(|mut decoded| {
+            let pixels = &mut decoded.pixels;
+            match alpha::join_alone(lib, env.cache_dir, path, sniffed, env.cancel, pixels) {
+                Ok(()) => {}
+                Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
+                Err(e) => {
+                    log::warn!("cannot read the transparency of the picture: {e}");
+                    extras.lost.push(Dropped::Transparency);
+                }
+            }
+            Ok(decoded)
+        }),
         Some(kept) => {
             let mut kept = kept.borrow_mut();
             let mut decoder = match kept.take() {
@@ -558,7 +572,7 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
         space,
         profile,
         exif: meta::read_exif_tiff(path),
-        extras: Extras::default(),
+        extras,
         text_lost: None,
         followed,
         profile_lost: profile_lost || left_out,
