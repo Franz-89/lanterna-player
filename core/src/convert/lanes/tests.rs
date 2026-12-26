@@ -23,26 +23,36 @@ fn twelve() -> Limits {
 }
 
 #[test]
-fn twelve_processors_give_six_workers() {
-    let limits = twelve();
-    assert_eq!(limits.light, 6);
-    assert_eq!((limits.hardware, limits.processor), (2, 2));
-    assert_eq!(limits.memory, GIB);
-    let song = need(Lane::Light);
-    assert_eq!(next(&[song], &[song; 5], &limits), Some(0));
-    assert_eq!(next(&[song], &[song; 6], &limits), None);
-}
-
-#[test]
-fn one_processor_gives_one() {
-    assert_eq!(Limits::for_processors(1).light, 1);
-    assert_eq!(Limits::for_processors(3).light, 1);
+fn a_share_of_the_processors_is_left_free() {
+    for (processors, light) in [
+        (1, 1),
+        (2, 1),
+        (3, 2),
+        (4, 3),
+        (8, 7),
+        (12, 10),
+        (16, 14),
+        (32, 27),
+        (64, 32),
+        (256, 32),
+    ] {
+        assert_eq!(
+            Limits::for_processors(processors).light,
+            light,
+            "{processors} processors"
+        );
+    }
     assert!(Limits::of_this_computer().light >= 1);
 }
 
 #[test]
-fn sixty_four_give_eight() {
-    assert_eq!(Limits::for_processors(64).light, 8);
+fn as_many_light_files_run_as_the_limit_says() {
+    let limits = twelve();
+    assert_eq!((limits.hardware, limits.processor), (2, 2));
+    assert_eq!(limits.memory, GIB);
+    let song = need(Lane::Light);
+    assert_eq!(next(&[song], &[song; 9], &limits), Some(0));
+    assert_eq!(next(&[song], &[song; 10], &limits), None);
 }
 
 #[test]
