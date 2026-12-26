@@ -86,6 +86,6 @@ impl App {
         if self.series.dialog.as_ref().is_some_and(|d| d.id == id) {
             self.series.dialog = None;
         }
-        self.series_call(|s, _| s.power_answered(id, answer));
+        self.series_call(|s, f| s.power_answered(id, answer, f));
     }
 }

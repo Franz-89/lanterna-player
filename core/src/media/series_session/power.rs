@@ -229,7 +229,25 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
         }
     }
 
+    /// Whether a suspend or a shutdown is on its way: its question is open, or a shutdown waits for a batch.
+    /// The app keeps the computer awake meanwhile.
+    pub fn power_pending(&self) -> bool {
+        self.countdown.is_some()
+    }
+
+    /// Another action chosen while a shutdown waits, which can take hours, takes the shutdown back.
+    pub(super) fn cancel_waiting_if_action_changed(&mut self, f: &Facts) {
+        if self
+            .countdown
+            .as_ref()
+            .is_some_and(|c| c.is_waiting() && c.action != f.sleep_action)
+        {
+            self.cancel_power("another sleep action was chosen");
+        }
+    }
+
     fn tick_power(&mut self, f: &Facts) {
+        self.cancel_waiting_if_action_changed(f);
         self.cancel_waiting_if_resumed(f);
         let Some(c) = self.countdown.as_mut() else {
             return;
@@ -241,8 +259,18 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
             }
             return;
         };
+        // A deadline found long past means the computer slept through it: whoever woke it is there, and nothing
+        // may go down in front of them.
+        if f.now_ms > q.deadline_ms + FORCED_CLOSE_GRACE_MS {
+            self.cancel_power("the deadline was missed");
+            return;
+        }
         // Before the deadline is looked at: a batch that started meanwhile keeps the computer on.
         if waits_for_batch(action, f) {
+            if f.sleep_action != action {
+                self.cancel_power("another sleep action was chosen");
+                return;
+            }
             let id = q.id;
             c.question = None;
             self.out.push(Effect::ClosePower { id });
@@ -283,17 +311,30 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
     }
 
     /// The question `id` closed. The app reads `answer` at that moment (`sleep::read_power_answer`), so an
-    /// Escape just before the deadline still cancels.
-    pub fn power_answered(&mut self, id: u64, answer: PowerAnswer) -> Vec<Effect<L>> {
-        let asked = |c: &mut PowerCountdown<L>| c.question.as_ref().is_some_and(|q| q.id == id);
-        if let Some(c) = self.countdown.take_if(asked) {
-            let expired = c.question.is_some_and(|q| q.expired);
-            if power_goes_ahead(answer, expired) {
-                log::info!("sleep timer: {:?}", c.action);
-                self.out.push(Effect::RunPower(c.action));
-            } else {
-                self.notice(Notice::SleepCancelled);
-            }
+    /// Escape just before the deadline still cancels, and passes what it knows then: an answer never shuts
+    /// down over a batch, nor long after its deadline.
+    pub fn power_answered(&mut self, id: u64, answer: PowerAnswer, f: &Facts) -> Vec<Effect<L>> {
+        let Some(c) = self.countdown.as_mut() else {
+            return self.take();
+        };
+        let action = c.action;
+        let Some(q) = c.question.take_if(|q| q.id == id) else {
+            return self.take();
+        };
+        // The computer slept between the close of the question and its answer.
+        let missed =
+            answer == PowerAnswer::Expired && f.now_ms > q.deadline_ms + FORCED_CLOSE_GRACE_MS;
+        let goes_ahead = power_goes_ahead(answer, q.expired) && !missed;
+        if goes_ahead && waits_for_batch(action, f) && f.sleep_action == action {
+            self.wait_for_batch();
+            return self.take();
+        }
+        self.countdown = None;
+        if goes_ahead && !waits_for_batch(action, f) {
+            log::info!("sleep timer: {action:?}");
+            self.out.push(Effect::RunPower(action));
+        } else {
+            self.notice(Notice::SleepCancelled);
         }
         self.take()
     }

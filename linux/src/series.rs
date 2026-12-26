@@ -23,9 +23,10 @@ use lanterna_core::media::prompts::{NextKey, PromptKeyAction, next_prompt_key};
 use lanterna_core::media::series_session::{Effect, Facts, OpenFile, SeriesSession, TICK_MS};
 
 use crate::app::state::Inner;
+use crate::cast::SleepGuard;
 use crate::controls::layout::WidgetId;
 use crate::controls::model::AbLoop;
-use crate::input::{Key, Mods};
+use crate::input::{Key, Mods, text_of};
 use crate::platform::power::{Power, SystemPower};
 
 pub(crate) struct Series {
@@ -34,6 +35,8 @@ pub(crate) struct Series {
     power: Rc<dyn Power>,
     /// The question before suspend or shutdown, while it is open.
     dialog: Option<power::PowerDialog>,
+    /// Held while a suspend or shutdown is on its way.
+    awake: Option<SleepGuard>,
     /// The clock, while something needs it.
     timer: Option<glib::SourceId>,
     /// The countdown fill is being redrawn every frame.
@@ -48,6 +51,7 @@ impl Series {
             session: SeriesSession::default(),
             power: Rc::new(SystemPower::default()),
             dialog: None,
+            awake: None,
             timer: None,
             animating: false,
             shown_minutes: None,
@@ -103,6 +107,21 @@ impl Inner {
             can_suspend: power.can_suspend(),
             can_shutdown: power.can_shutdown(),
             converting,
+        }
+    }
+
+    /// An idle computer must not sleep while a suspend or shutdown is on its way: the question would be
+    /// found past its time, and the shutdown that waits would never happen.
+    fn series_hold_awake(&self) {
+        let mut sr = self.series.borrow_mut();
+        if !sr.session.power_pending() {
+            sr.awake = None;
+        } else if sr.awake.is_none() {
+            sr.awake = Some(SleepGuard::new(
+                self.window.application(),
+                Some(self.window.upcast_ref::<gtk::Window>()),
+                text_of("menu_sleep_timer"),
+            ));
         }
     }
 

@@ -15,6 +15,7 @@ use crate::input::Mods;
 use crate::menus::menu::{IntroMenu, SleepMenu};
 use crate::panels::settings::preferences::AbLoop;
 use crate::platform::power::{Power, SystemPower};
+use crate::platform::sleep_guard::{Hold, SleepGuard};
 use crate::video::engine::CoreEvent;
 use lanterna_core::MediaProfile;
 use lanterna_core::media::intro::session::{DiskScanner, IntroReport, IntroSession};
@@ -35,6 +36,8 @@ pub(crate) struct SeriesState {
     power: Box<dyn Power>,
     /// The question before suspend or shutdown, while it is on screen.
     dialog: Option<PowerDialog>,
+    /// Held while a suspend or shutdown is on its way.
+    awake: Option<SleepGuard>,
     intro_attached: bool,
     ticking: bool,
 }
@@ -45,6 +48,7 @@ impl SeriesState {
             session: SeriesSession::default(),
             power: Box::new(SystemPower),
             dialog: None,
+            awake: None,
             intro_attached: false,
             ticking: false,
         }
@@ -83,6 +87,18 @@ impl App {
             can_suspend: true,
             can_shutdown: true,
             converting: self.convert.busy(),
+        }
+    }
+
+    /// An idle computer must not sleep while a suspend or shutdown is on its way: the question would be
+    /// found past its time, and the shutdown that waits would never happen.
+    fn series_hold_awake(&mut self) {
+        if self.series.session.power_pending() {
+            self.series
+                .awake
+                .get_or_insert_with(|| SleepGuard::new(Hold::System));
+        } else {
+            self.series.awake = None;
         }
     }
 

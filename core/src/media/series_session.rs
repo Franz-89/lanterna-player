@@ -201,6 +201,7 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
 
     /// A setting the buttons depend on changed: skip mode, automatic next episode, repeat, A-B loop.
     pub fn settings_changed(&mut self, f: &Facts) -> Vec<Effect<L>> {
+        self.cancel_waiting_if_action_changed(f);
         self.refresh_prompts(f);
         self.take()
     }
