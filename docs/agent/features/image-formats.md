@@ -5,7 +5,7 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T19:35:37+01:00
+timestamp: 2026-12-26T11:03:01+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/decoder.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
 src_hash: 226129f4ab34
 ---
@@ -56,6 +56,7 @@ RULES:
 GOTCHAS:
 - Whole HEIC with a profile whose stream says BT.709's curve: mpv draws it a little too light in the shadows (about 2 of 255). Tiles do not ∴ compare them with colours worked out (`a_wide_picture_in_tiles_has_its_colours_on_screen`), not with the whole picture.
 - `sniff` reads the orientation of JPEG, PNG, WebP, TIFF, HEIF and still AVIF.
+- libmpv before 0.42 (what some distributions ship; the released apps bundle 0.42) does not join tiles: it gives the first one alone. The viewer shows that tile; `PictureReader` refuses it (`is_one_tile` in export/read.rs) ∴ a conversion never saves a piece of a photo as the photo.
 - A picture of exactly two tiles sometimes never shows (about 1 load in 10): mpv takes the second tile for the enhancement layer of a video and two decoders read one stream. Any other number of tiles is safe ∴ the test files have four.
 - mpv shows no property that says a picture is mirrored, and its `window` capture on `gpu-next` leaves the mirror out: check with pixels of the screen (`edit_preview.rs`, `every_orientation_looks_the_same_on_screen`, `heif_pictures_look_on_screen_as_their_file_turns_them`).
 - A turn (`video-rotate`) makes mpv seek in the still: a demuxer that cannot seek ends playback and leaves a black window. ∴ JPEG loads with `demuxer-lavf-format=jpeg_pipe` (`seek_options`; FFmpeg would pick `jpeg_mpf` for a photo with an index of pictures) and icons are converted. File-local options also reach what `video-add` opens: `free_demuxer_choice` clears the name first. A new format goes in core/tests/integration/rotation_seek.rs.

@@ -152,7 +152,7 @@ final class TranscriptController: NSObject {
     }
 
     func scroll(by points: CGFloat) {
-        guard isShown, points != 0 else { return }
+        guard isShown, !covered, points != 0 else { return }
         core?.transcriptScroll(by: Double(points), measurer: measurer)
         reload()
     }

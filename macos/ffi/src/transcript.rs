@@ -488,15 +488,21 @@ impl SpeechController {
             pressed.filter(|part| model.hit(x as f32, y as f32) == Some(*part))
         };
         match part {
-            Some(part) => self.transcript_click(part.into()),
+            Some(part) => {
+                let outcome = match lock(&self.shared.panel).as_mut() {
+                    Some(panel) => panel.model.click(part),
+                    None => Outcome::None,
+                };
+                self.transcript_outcome(outcome)
+            }
             None => TranscriptCommand::Nothing,
         }
     }
 
-    /// A click on `part`, also the press of a screen reader.
+    /// The press of a screen reader on `part`: the keys stay where they were.
     pub fn transcript_click(&self, part: TranscriptPart) -> TranscriptCommand {
         let outcome = match lock(&self.shared.panel).as_mut() {
-            Some(panel) => panel.model.click(part.into()),
+            Some(panel) => panel.model.invoke(part.into()),
             None => Outcome::None,
         };
         self.transcript_outcome(outcome)

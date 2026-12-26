@@ -5,9 +5,9 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T06:48:09+01:00
+timestamp: 2026-12-26T11:13:53+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/media/encoders.rs, core/src/media/encoders/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 31dca2c2ae1d
+src_hash: 36a8520da6a0
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports
@@ -28,6 +28,7 @@ FLOW:
 DATA: `Quality` (Auto, P1080, P720, P2160) stored in settings as `cast_quality`; `Reason` list is for logs and notices; MIME of live video `video/mpeg`, audio `audio/vnd.dlna.adts`; DLNA features strings `FEATURES_FILE`, `FEATURES_LIVE`, `FEATURES_LIVE_AUDIO`.
 CONTRACT: URLs handed to the TV are `http://<bind_ip>:<port>/<token>/media|stream|sub|cover/<n>.<ext>` plus the DIDL (`contentFeatures.dlna.org`, `CaptionInfo.sec` for the subtitle). The TV side is integrations/dlna-upnp.
 RULES:
+- AAC for the TV is always 192k stereo at 48 kHz (`-ar 48000`): the encoder of FFmpeg 9.1 loops for ever on some sounds from 4 bits a sample on, which 192k is at 24 kHz and under (features/file-conversion).
 - Security model of the server, all enforced in `core/src/cast/http/`:
   - Dedicated cast bind: `local_ip_towards(tv_ip)` with port 0. IPv6 base URLs are bracketed. Shared Windows bind: ephemeral IPv4 wildcard socket; cast traffic must match both the TV address and the local address towards it. Advertised cast links use that local address.
   - Dedicated `allowed_peers` = `[tv_ip]`; IPv4-mapped IPv6 peers are unmapped. Peers outside both route scopes get 403 on a short-lived refuser thread (at most 8). Only cast requests count in `requests_served`.

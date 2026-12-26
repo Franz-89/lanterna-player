@@ -6,6 +6,11 @@ use crate::speech::srt::{self, Cue};
 /// with room for the error of its binary form.
 const SAME_TIME: f64 = 0.001 + 1e-9;
 
+/// How long before its start a phrase already counts as the one at the position, in seconds. A seek in an
+/// audio file stops at the start of a packet: up to a tenth of a second before the time that was asked for.
+/// A click on a line while paused would otherwise mark the line before it.
+const EARLY: f64 = 0.1;
+
 /// One phrase: times in seconds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -50,11 +55,11 @@ pub fn join(original: &[Cue], translated: &[Cue]) -> Vec<Line> {
         .collect()
 }
 
-/// The phrase at `position`: the last one that has started, also in the silence after it; `None`
-/// before the first. `lines` are ordered by start.
+/// The phrase at `position`: the last one that has started or is about to (`EARLY`), also in the silence
+/// after it; `None` before the first. `lines` are ordered by start.
 pub fn line_at(lines: &[Line], position: f64) -> Option<usize> {
     lines
-        .partition_point(|line| line.start <= position)
+        .partition_point(|line| line.start - EARLY <= position)
         .checked_sub(1)
 }
 
