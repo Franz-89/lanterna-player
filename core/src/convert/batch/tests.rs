@@ -1259,7 +1259,6 @@ fn from_the_waker(body: impl Fn(&mut Option<Batch>) + Send + Sync + 'static) {
         started.recv_timeout(LONGEST).unwrap();
         // Past the news of the start, so that the step is what wakes.
         thread::sleep(CHANGED_EVERY * 2);
-        bench.events.take();
         let (called, calls) = channel();
         let (wake, woken) = channel();
         bench.woken = woken;
@@ -1271,6 +1270,9 @@ fn from_the_waker(body: impl Fn(&mut Option<Batch>) + Send + Sync + 'static) {
             }
             let _ = wake.send(());
         });
+        // Only now: news of the start that came later than the sleep has then left the queue as
+        // announced, and the step would wake nobody.
+        bench.events.take();
         times.send(0.5).unwrap();
         answered.recv_timeout(LONGEST).unwrap();
         calls.recv_timeout(LONGEST).unwrap();
