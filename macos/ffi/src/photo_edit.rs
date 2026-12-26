@@ -7,7 +7,6 @@
 //! [`PhotoEditor::take_news`] back on the main thread. [`PhotoEditorHost`] says when. The histogram is worked out on
 //! a thread of its own.
 
-mod pass;
 mod view;
 
 use std::path::Path;
@@ -36,7 +35,6 @@ use crate::player::Player;
 use crate::strings::by_id;
 use crate::sync::lock_unpoisoned;
 
-pub use pass::*;
 pub use view::*;
 
 /// Why the editor did not open, or a picture was not saved.

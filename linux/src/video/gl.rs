@@ -8,6 +8,8 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 type GetProcAddress = unsafe extern "C" fn(*const c_char) -> *mut c_void;
 type GetCurrentContext = unsafe extern "C" fn() -> *mut c_void;
 
+/// `GL_FRAMEBUFFER`.
+pub const FRAMEBUFFER: u32 = 0x8D40;
 /// `GL_FRAMEBUFFER_BINDING`.
 pub const FRAMEBUFFER_BINDING: u32 = 0x8CA6;
 /// `GL_VIEWPORT`.
@@ -18,6 +20,8 @@ pub const COLOR_BUFFER_BIT: u32 = 0x4000;
 pub type GetIntegerv = unsafe extern "system" fn(u32, *mut c_int);
 pub type ClearColor = unsafe extern "system" fn(f32, f32, f32, f32);
 pub type Clear = unsafe extern "system" fn(u32);
+pub type BindFramebuffer = unsafe extern "system" fn(u32, u32);
+pub type SetViewport = unsafe extern "system" fn(i32, i32, i32, i32);
 pub type GetString = unsafe extern "system" fn(u32) -> *const u8;
 
 /// `GL_RENDERER`.
