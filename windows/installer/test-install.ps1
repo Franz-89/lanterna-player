@@ -18,22 +18,23 @@ $started = New-Object System.Collections.Generic.List[int]
 $sandboxIds = New-Object System.Collections.Generic.List[string]
 
 # Extensions come from the same lists the installer registers.
-function ExtList($name, $file = 'core\src\media\formats.rs') {
+function ExtList($name, $file = 'core\src\media\formats.rs', $pattern = "$name`: &\[&str\] = &\[(.*?)\];") {
     $source = Get-Content (Join-Path $root $file) -Raw
-    $m = [regex]::Match($source, "$name`: &\[&str\] = &\[(.*?)\];", 'Singleline')
-    if (-not $m.Success) { throw "Cannot read $name from $file" }
-    [regex]::Matches($m.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
+    $list = [regex]::Matches([regex]::Match($source, $pattern, 'Singleline').Groups[1].Value, '"([^"]+)"')
+    # An empty list would make every check on it pass.
+    if ($list.Count -eq 0) { throw "Cannot read $name from $file" }
+    $list | ForEach-Object { $_.Groups[1].Value }
 }
 $videoExts = @(ExtList 'VIDEO_EXTENSIONS')
 $audioExts = @(ExtList 'AUDIO_EXTENSIONS')
 $video360Exts = @('insv', 'osv')
 $videoExts = @($videoExts | Where-Object { $video360Exts -notcontains $_ })
 $image360Exts = @('insp')
-$imageExts = @(ExtList 'IMAGE_EXTENSIONS' | Where-Object { $image360Exts -notcontains $_ })
+$imageExts = @(ExtList 'IMAGE_EXTENSIONS' 'core\src\image\format.rs' 'image_extensions! \{(.*?)\n\}' | Where-Object { $image360Exts -notcontains $_ })
 $modelExts = @(ExtList 'EXTENSIONS' 'core\src\model3d\format.rs')
 $exts = $videoExts + $video360Exts + $audioExts + $imageExts + $image360Exts + $modelExts
-# Pictures another program edits are offered in "Open with" only, not on the Default apps page.
-$openWithOnly = @('svg', 'svgz', 'psd')
+# Files another program edits are offered in "Open with" only, not on the Default apps page.
+$openWithOnly = @('svg', 'svgz', 'psd', 'blend')
 
 function Check($name, $ok) {
     $script:total++
@@ -116,7 +117,7 @@ function Start-App($sb, $profile) {
 
 # Build the installers: the current version and a temporary newer one for the upgrade test.
 $v0 = Get-LanternaVersion $root
-$v1 = '0.2.1'
+$v1 = "$(1 + ([version]($v0 -replace '-.*')).Major).0.0"
 $setup0 = Join-Path $dist (Get-InstallerName $v0)
 if (-not (Test-Path $setup0)) { & (Join-Path $PSScriptRoot 'build.ps1') | Out-Host }
 $v1Dir = Join-Path $tmp 'v1'
@@ -145,7 +146,7 @@ try {
     Check 'libmpv-2.dll installed' (Test-Path "$installDir\libmpv-2.dll")
     Check 'FFmpeg DLLs and ffmpeg.exe installed (TV casting)' ((Test-Path "$installDir\ffmpeg.exe") -and ((Get-ChildItem "$installDir\av*-*.dll", "$installDir\sw*-*.dll" -ErrorAction SilentlyContinue).Count -eq 6))
     Check 'licenses\README.txt installed' (Test-Path "$installDir\licenses\README.txt")
-    Check 'licenses folder has all licence files' ((Get-ChildItem "$installDir\licenses" -Recurse -File).Count -eq (Get-ChildItem (Join-Path $root 'vendor\libmpv\licenses') -Recurse -File).Count)
+    Check 'licenses folder has all licence files (libmpv and the icons)' ((Get-ChildItem "$installDir\licenses" -Recurse -File).Count -eq 1 + (Get-ChildItem (Join-Path $root 'vendor\libmpv\licenses') -Recurse -File).Count)
     Check 'THIRD-PARTY-NOTICES.txt installed' (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt")
     Check 'uninstaller installed' (Test-Path "$installDir\lanterna-uninstall.exe")
     Check 'installed exe version is current' ((Get-Item "$installDir\lanterna.exe").VersionInfo.ProductVersion -eq $v0)
@@ -175,7 +176,7 @@ try {
         Check "OpenWithProgids for $($group.ProgID) ($($group.Exts.Count) extensions)" (-not $missing)
         $supported = RegNames $sb 'Software\Classes\Applications\lanterna.exe\SupportedTypes'
         Check "SupportedTypes for $($group.ProgID)" (-not ($group.Exts | Where-Object { $supported -notcontains ".$_" }))
-        $offered = $group.Exts | Where-Object { $group.ProgID -ne 'Lanterna.ImageFile' -or $openWithOnly -notcontains $_ }
+        $offered = $group.Exts | Where-Object { $openWithOnly -notcontains $_ }
         $missingAssociations = $offered | Where-Object { (RegValue $sb 'Software\Lanterna\Capabilities\FileAssociations' ".$_") -ne $group.ProgID }
         Check "FileAssociations for $($group.ProgID)" (-not $missingAssociations)
     }

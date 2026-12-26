@@ -1648,7 +1648,7 @@
   @media (max-width: 639px) {
     #features .panel { --p-h: 168px; }
     #features .group--more > .grid:nth-child(1) > .card:nth-child(2) .panel,
-    #features .group--more > .grid:nth-child(2) .panel { display: none; }
+    #features .group--more > .grid:nth-child(n+2) .panel { display: none; }
   }
   /* phone: these sections take two screens; the picture grows to fill what the words leave */
   @media (max-width: 639px) {
@@ -1659,10 +1659,10 @@
     #subtitles .sub-demo__video { flex: 1; aspect-ratio: auto; min-height: 220px; }
   }
   @media (max-width: 639px) {
-    :is(#cameras, #cast, #vlc, #view, #files, #ahead, #vlc-ahead) .rows :is(.rows__name, .rows__value) { grid-column: 1; }
-    :is(#cameras, #cast, #vlc, #view, #files, #ahead, #vlc-ahead) .rows .rows__value { grid-row: 2; max-width: none; justify-self: start; text-align: left; }
+    :is(#cameras, #cast, #vlc, #view, #files, #ahead, #vlc-ahead, #convert) .rows :is(.rows__name, .rows__value) { grid-column: 1; }
+    :is(#cameras, #cast, #vlc, #view, #files, #ahead, #vlc-ahead, #convert) .rows .rows__value { grid-row: 2; max-width: none; justify-self: start; text-align: left; }
   }
-  /* the second screen of #features holds four cards: each panel gives up height so both rows fit one screen */
+  /* the second screen of #features holds five cards in three rows: each panel gives up height */
   @media (min-width: 1024px) {
     #features .group--more .panel { --p-h: 196px; }
     #features .group--more .panel:has(.dg) { min-height: 196px; }
@@ -1872,6 +1872,7 @@
   .fm-raw b { display: block; font-weight: 500; color: #bfc2cd; margin-bottom: 2px; }
   .fm-raw span { display: inline-block; margin-right: 12px; font: 14px/1.5 var(--font-mono); color: #dadbe0; }
   #photos .group + .group, #models .group + .group { margin-top: clamp(56px, 7vw, 96px); }
+  #convert .group + .group { margin-top: var(--s-6); }
   #photos .fm-lists + .fm-lists { margin-top: var(--s-6); }
   .fm-lists .span-12 { grid-column: 1 / -1; }
   @media (max-width: 639px) {

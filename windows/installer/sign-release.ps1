@@ -144,7 +144,7 @@ foreach ($file in @($exe) + @(Get-PeFile $stage)) {
 }
 $size = (Get-Item $exe).Length
 $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-# Decimal megabytes with a dot, as shown on the site.
+# Decimal megabytes with a dot.
 $mb = ([math]::Round($size / 1e6, 1)).ToString('0.0', [cultureinfo]::InvariantCulture)
 
 # 9. Upload.
@@ -194,4 +194,3 @@ if (-not $SkipUpload) {
 "Size:       $mb MB ($size bytes)"
 "SHA-256:    $hash"
 "Result:     $action"
-"Update the size in site/index.html (data-dl-meta=`"windows`") if it changed: $mb MB"
