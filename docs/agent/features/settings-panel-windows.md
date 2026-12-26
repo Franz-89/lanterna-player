@@ -5,9 +5,9 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T12:23:34+01:00
+timestamp: 2026-12-25T21:31:46+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: 828860404372
+src_hash: 140270ec59b3
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; model, rows and `apply_change` are core's (`panels::settings`, features/panel-models); `settings_panel.rs` measures the texts and draws.
@@ -24,6 +24,7 @@ RULES:
 - `RowId::AudioPassthrough` applies `Settings::audio_passthrough` live and persists it. The row explains the receiver and dialogue-filter behavior.
 - Statistics, the picture information (features/image-info) and Phone remote use the row model with their own titles and actions. Phone remote has a QR drawing row, link and code, and connected peer addresses. Settings rebuilds only update the Settings view.
 - Interface-language row: option 0 = automatic (`ui_language = None`), then one option per bundled language shown by its own name.
+- `CastAutoSearch` (id 112) is a switch above `CastQuality` for `cast_auto_search`; a change calls `on_cast_search_timer`, which searches at once when it is on (features/cast-ui-windows).
 - `SaveSubtitles` (id 110) is a switch under `TranslateAuto` for `save_subtitles_next_to_video`; it needs no side effect beyond `commit_settings`.
 - `AutoUpdate` stores `Some(bool)`; `UpdateCheck` ignores the 24 h wait and the automatic setting. Updates exist on Windows only.
 - Heights of wrapped notes are measured with DirectWrite (`note_height`) when the rows are set, not when they are drawn; core keeps the ones it has (features/panel-models).

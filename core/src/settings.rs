@@ -194,6 +194,9 @@ pub struct Settings {
     /// Quality of the video sent to a TV when it has to be converted.
     #[serde(default)]
     pub cast_quality: Quality,
+    /// Look for TVs without being asked: after the launch, every few minutes and when a menu that lists them
+    /// opens. Off, only what the user does for casting searches.
+    pub cast_auto_search: bool,
     /// Level the horizon of Insta360 360 videos with the camera's motion data.
     pub level_horizon: bool,
     /// What to do in an intro, recap or credits chapter.
@@ -285,6 +288,7 @@ impl Settings {
             ui_language: None,
             window_size: WindowSize::default(),
             cast_quality: Quality::default(),
+            cast_auto_search: true,
             level_horizon: true,
             skip_intro: SkipMode::default(),
             auto_next_episode: true,

@@ -23,6 +23,7 @@ RULES:
 - Interface-language row: automatic (None) then each bundled language by its own name; a change calls `i18n::apply_setting` before the rows are rebuilt so they appear in the new language.
 - `AudioPassthrough` is a switch right after `ClearerDialogue` (`SettingPassthrough`, hint `SettingPassthroughHint`) on the generic change path.
 - `SettingsPanel.kind` is `Settings`, `Statistics`, `ImageInfo` or `Remote`; the statistics and picture information panels reuse the rows, scrolling and drawing with their own title and no footnote, and `toggle_settings` / `refresh_settings_rows_for` only touch `Settings`.
+- `CastAutoSearch` is a switch above `CastQuality` for `cast_auto_search`; a change calls `cast_auto_search_changed` (features/cast-ui-linux).
 - `SaveSubtitles` is a switch right after `TranslateAuto` for `save_subtitles_next_to_video`; it takes the generic change path (`update_settings`, delayed save). In a Flatpak whose `/.flatpak-info` grants no write access to the user's files (`platform::sandbox::can_write_beside_videos`) it is an info row saying it is unavailable there (`SettingSaveSubtitlesSandboxed`). `refresh_settings_rows_for` reads the disk and `/proc` only while the settings panel is showing.
 - Not persisted when `persist` is false (`--measure`, forwarding launch); a settings file that failed to parse is renamed `settings.toml.bad` by the first save (`invalid_file` flag).
 - No update rows (Flatpak/package manager updates); `Settings.auto_update` is unused here.

@@ -239,6 +239,12 @@ pub fn settings_rows(s: &Settings, facts: &SettingsFacts, text: Texts) -> Vec<Ro
             },
         ),
         hinted(
+            RowId::CastAutoSearch,
+            "setting_cast_auto_search",
+            "setting_cast_auto_search_hint",
+            switch(s.cast_auto_search),
+        ),
+        hinted(
             RowId::CastQuality,
             "setting_cast_quality",
             "setting_cast_quality_hint",
@@ -470,6 +476,7 @@ pub fn apply_change(s: &mut Settings, change: Change) -> bool {
         RowId::AutoUpdate => s.auto_update = Some(on),
         RowId::SubtitleBackground => s.subtitle_background = on,
         RowId::RememberRecent => s.remember_recent = on,
+        RowId::CastAutoSearch => s.cast_auto_search = on,
         RowId::AutoNextEpisode => s.auto_next_episode = on,
         RowId::ClearerDialogue => s.clearer_dialogue = on,
         RowId::AudioPassthrough => s.audio_passthrough = on,
