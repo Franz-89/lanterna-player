@@ -5,7 +5,7 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T06:45:09+01:00
+timestamp: 2026-12-26T06:48:32+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
 src_hash: 315433271c16
 ---
@@ -134,7 +134,7 @@ RULES:
 - `core/src/convert` imports nothing from `engine::player`, `menu`, `panels` or `settings`; `engine::mpv` is allowed.
 - `available()` is true in debug builds; a release build needs `LANTERNA_CONVERT=1`.
 - A new output format is offered only through `Capabilities::writes`: give it its encoder and muxer there, and let `formats` list its kind.
-GOTCHAS: Media Foundation (`h264_mf`) marks a full-range picture as limited range without converting it: give it limited-range frames. The probe and every encode pass `-hw_encoding 1`, so that the software encoder of Windows does not answer for a card: a PC with no card goes to SVT-AV1 at once.
+GOTCHAS: Media Foundation (`h264_mf`) marks a full-range picture as limited range without converting it: give it limited-range frames. The probe and every encode pass `-hw_encoding 1`, so that the software encoder of Windows does not answer for a card: a PC with no card goes to SVT-AV1 at once, and a MOV that needs encoding is refused there.
 - `ffmpeg` says the same line of every encoder that does not open (`[vost#… Error while opening encoder`), after the words of the encoder, which are not relied on: they do not tell one session too many from a picture it cannot take. "Could not open encoder before EOF" only means that no picture reached it. AMF was tried; NVENC and VideoToolbox are by the sources of FFmpeg. A hang of the encoder is seen after 60 s: `ffmpeg` goes on reporting twice a second, with values that stand still.
 - Two at once on an RX 6700 XT, against one after the other: 16 clips of 3 s in 1080p 15 s for 23.5; HEVC of 10 bit in 1080p, read by the processor, 14.4 for 22; long H.264 in 1080p the same time, as one already fills the encoder; 4K HEVC the same time, 4K H.264 41 for 36. AMF opened 12 encodes in 1080p, 6 in 4K and 3 in 8K together.
 - `hevc_amf` never returns from a picture 128 wide (seen on an RX 6700 XT); `h264_amf` and `hevc_amf` fail to open under 128. `ffmpeg -encoders` and the probe (256×144) do not show either.
