@@ -291,12 +291,16 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
         output,
         &["-fps_mode:v:0", "vfr", "-enc_time_base:v:0", "demux"],
     );
-    // AMF writes no matrix into H.264 whatever the frames say.
-    if encode.encoder != Encoder::SvtAv1
-        && encode.codec == OutVideo::H264
-        && let Some(filter) = h264_colours(colour)
-    {
-        add(output, &["-bsf:v:0", &filter]);
+    // AMF writes no matrix into H.264 whatever the frames say, and VideoToolbox no colour into HEVC
+    // that it has no name for. The filter fails on HEVC of AMF, which writes them all.
+    let filter = match (encode.encoder, encode.codec) {
+        (Encoder::SvtAv1, _) => None,
+        (_, OutVideo::H264) => Some("h264_metadata"),
+        (Encoder::Hardware(HwEncoder::VideoToolbox), OutVideo::Hevc) => Some("hevc_metadata"),
+        (_, OutVideo::Hevc) => None,
+    };
+    if let (Some(filter), Some(said)) = (filter, by_number(colour)) {
+        add(output, &["-bsf:v:0", &format!("{filter}={said}")]);
     }
     // The Dolby Vision data is not carried over to AV1.
     if encode.encoder == Encoder::SvtAv1 {
@@ -321,8 +325,8 @@ pub(super) fn set_colours(colour: Colour) -> Option<String> {
     (!said.is_empty()).then(|| format!("setparams={}", said.join(":")))
 }
 
-/// The bitstream filter that writes `colour` into H.264, by the numbers of ITU-T H.273.
-fn h264_colours(colour: Colour) -> Option<String> {
+/// `colour` for the bitstream filters that write it into H.264 and HEVC, by the numbers of ITU-T H.273.
+fn by_number(colour: Colour) -> Option<String> {
     let primaries = colour.primaries.and_then(|name| match name {
         "bt709" => Some(1),
         "bt470m" => Some(4),
@@ -368,5 +372,5 @@ fn h264_colours(colour: Colour) -> Option<String> {
     .into_iter()
     .filter_map(|(key, value)| Some(format!("{key}={}", value?)))
     .collect();
-    (!said.is_empty()).then(|| format!("h264_metadata={}", said.join(":")))
+    (!said.is_empty()).then(|| said.join(":"))
 }

@@ -3384,7 +3384,7 @@ fn an_encoded_picture_keeps_its_colours() {
         let pal_full = ["pc", "bt470bg", "bt470bg", "smpte170m"];
         let hd = ["tv", "bt709", "bt709", "bt709"];
         let hd_full = ["pc", "bt709", "bt709", "bt709"];
-        let cases: [Case; 11] = [
+        let cases: [Case; 12] = [
             // The gammas of DVD and broadcast.
             (
                 "gamma28",
@@ -3415,6 +3415,13 @@ fn an_encoded_picture_keeps_its_colours() {
             ("large", (1280, 720), None, hd),
             // Too wide for H.264, so HEVC.
             ("wide", (4352, 576), Some(pal_full), pal_full),
+            // Names VideoToolbox does not have.
+            (
+                "widegamma",
+                (4352, 576),
+                Some(["tv", "smpte170m", "bt470m", "bt470m"]),
+                ["tv", "smpte170m", "bt470m", "bt470m"],
+            ),
         ];
         let files: Vec<PathBuf> = cases
             .iter()

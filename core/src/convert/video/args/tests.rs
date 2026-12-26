@@ -154,6 +154,25 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
     );
 }
 
+/// Of the colours of HEVC, VideoToolbox drops those it has no name for. AMF writes them all, and the
+/// filter that would write them again fails on what it is given of AMF.
+#[test]
+fn the_colours_of_hevc_are_written_again_only_after_video_toolbox() {
+    let mut facts = of_size(4352, 576);
+    facts.video_facts.colour = Colour {
+        primaries: Some("film"),
+        transfer: Some("bt470m"),
+        ..Colour::default()
+    };
+    let mac = NONE.with(HwEncoder::VideoToolbox, HwSupport::FULL);
+    let line = output(&facts, Format::Mp4, Quality::Small, &mac);
+    let expected = "-bsf:v:0 hevc_metadata=colour_primaries=8:transfer_characteristics=4";
+    has(&line, &["-c:v:0 hevc_videotoolbox", expected]);
+    let line = output(&facts, Format::Mp4, Quality::Small, &AMF);
+    has(&line, &["-c:v:0 hevc_amf"]);
+    assert!(!line.contains("-bsf:v"), "{line}");
+}
+
 /// The scaler refuses frames whose names it does not know, whatever it is asked to do.
 #[test]
 fn the_colours_are_said_before_any_scaler() {
