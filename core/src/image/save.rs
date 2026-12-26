@@ -1,7 +1,9 @@
 //! Saving an edited picture: the picture at full resolution through the colour chain, written as a
 //! new file beside the original or in its place.
 //!
-//! - JPEG in, JPEG out; HEIC and camera files give a JPEG; every other format gives a PNG.
+//! - JPEG in, JPEG out; HEIC and camera files give a JPEG, but a HEIC with transparency a PNG;
+//!   every other format gives a PNG. The alpha plane of a HEIC or AVIF is turned and cropped with
+//!   the colour and otherwise kept as it is.
 //! - The shooting data stay: the EXIF block (orientation 1, new size, no thumbnail; for camera files,
 //!   TIFF, JPEG XL, JPEG 2000 and JPEG XR a block built from the camera, moment, exposure and GPS
 //!   tags of the file), the ICC profile, the XMP packet (orientation and sizes new, develop settings
@@ -134,6 +136,8 @@ pub enum Dropped {
     MotionClip,
     /// The tie to the clip of a Live Photo, which stays with the original.
     LivePhoto,
+    /// The alpha plane of a HEIC or AVIF, which cannot be read.
+    Transparency,
 }
 
 /// A saved picture.
@@ -270,7 +274,7 @@ pub fn copy_proposal(path: &Path, stays_beside: bool) -> Option<CopyProposal> {
     if stays_beside && is_writable(folder(path)) {
         return None;
     }
-    let format = OutputFormat::of(Facts::read(path)?.sniffed.format);
+    let format = Facts::read(path)?.output_format(path);
     Some(CopyProposal {
         folder: stays_beside.then(|| folder(path).to_path_buf()),
         name: free_copy_name(path, &policy::copy_extension(path, format)),
@@ -318,7 +322,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
     running()?;
     let facts = Facts::read(original).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
     facts.editable(original).map_err(EditError::NotEditable)?;
-    let format = OutputFormat::of(facts.sniffed.format);
+    let format = facts.output_format(original);
     let (publish, temporary) = match request.mode {
         Mode::Copy => (Publish::Beside, Temporary::create(path)?),
         Mode::Chosen { target } => {
@@ -506,12 +510,15 @@ pub(in crate::image) fn carry(
 pub fn will_lack(path: &Path, adjustments: &Adjustments) -> Result<Vec<Dropped>, EditError> {
     let facts = Facts::read(path).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
     facts.editable(path).map_err(EditError::NotEditable)?;
-    let format = OutputFormat::of(facts.sniffed.format);
+    let format = facts.output_format(path);
     let source = facts.meta.size.unwrap_or((1, 1));
     let size = crate::image::edit::output_size(adjustments, source.0, source.1);
     let (exif, mut lost) = light_exif(path, &facts);
     if facts.sniffed.format == ImageFormat::Jpeg {
         lost.extend(source::light_extras(path));
+    }
+    if alpha::plane(path, facts.sniffed.format).is_some_and(|plane| plane.moving) {
+        lost.push(Dropped::Transparency);
     }
     let found = Found { exif, lost };
     let same_geometry = keeps_geometry(adjustments, &facts);

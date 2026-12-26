@@ -5,7 +5,7 @@ description: The colour chain, geometry, history and analysis of the photo edito
 tags: [image, editor, colour, icc, glsl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T11:41:20+01:00
+timestamp: 2026-12-26T15:56:51+01:00
 covers: [core/src/image/edit.rs, core/src/image/edit/**, core/src/image/matrix.rs]
 src_hash: c1c5526e1f0e
 ---
@@ -19,6 +19,7 @@ RULES:
 - ICC bytes are untrusted: matrix profiles whose curve is sRGB or a power are read, anything else is `ProfileError`, never an approximation. A grey profile gives its `kTRC` as a table to sRGB grey (`grey_levels`); `is_sound` tells a whole profile that is not followed from a damaged one; both are used by picture conversion only.
 - `render` works a row at a time, one stage over the whole row, with `power` (power.rs) in place of `powf`, so that the compiler makes SIMD code: about 160 ms for 12 megapixels on 12 threads. Keep the loops free of calls and branches per pixel.
 - Turns, mirror and crop move pixels without loss; only straightening resamples (bicubic).
+- A fourth channel is the alpha: geometry moves it with the colour, no other stage changes it. The alpha plane of a HEIC or AVIF is in what is analysed and saved (features/photo-save) and not in what mpv shows: the preview of such a picture is opaque.
 GOTCHAS:
 - mpv hooks: an OUTPUT hook sees screen pixels in display encoding and a position inside the picture. MAIN sees linear light when the picture has an ICC profile and encoded values when it has none.
 - The preview of a wide-gamut photo matches the file only with `gamut-mapping-mode=clip`: mpv's default mapping also moves colours that the screen can show.

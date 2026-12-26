@@ -44,6 +44,7 @@ pub const fn dropped_id(what: Dropped) -> &'static str {
         Dropped::GainMap => "edit_loss_gain_map",
         Dropped::MotionClip => "edit_loss_motion_clip",
         Dropped::LivePhoto => "edit_loss_live_photo",
+        Dropped::Transparency => "edit_loss_transparency",
     }
 }
 

@@ -217,6 +217,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "edit_loss_motion_clip",
         "edit_loss_other_pictures",
         "edit_loss_regions",
+        "edit_loss_transparency",
         "edit_loss_xmp",
         "edit_losses",
         "edit_midtones",
