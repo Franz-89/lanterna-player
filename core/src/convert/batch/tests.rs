@@ -27,11 +27,13 @@ const UNSURE: [(&str, &[u8]); 3] = [
 const LONGEST: Duration = Duration::from_secs(30);
 
 /// What the fake writer does is told by the name of the source: `fail`, `full`, `vanish` (the
-/// source is removed under it), `removed` (the same, and it says it has made the file), `panic`, `wait`
-/// (writes a part, then waits for a cancel), `late` (waits for a cancel, then says it has made the
-/// file), `stuck` (does not heed a cancel), `step` (reports the times it is sent), `eject` (the folder
-/// written into is removed, and it says it has made the file), `unplug` (the same, and it fails),
-/// `both` (source and folder are removed); any other is made.
+/// source is removed under it), `removed` (the same, and it says it has made the file), `panic`,
+/// `wait` (writes a part, then waits for a cancel), `short` (says it got only 0.2 s far),
+/// `undecoded` (says that some of the source could not be read), `tagged` (the same, and all its
+/// sound decodes), `late` (waits for a cancel, then says it has made the file), `stuck` (does not
+/// heed a cancel), `step` (reports the times it is sent), `eject` (the folder written into is
+/// removed, and it says it has made the file), `unplug` (the same, and it fails), `both` (source
+/// and folder are removed); any other is made.
 #[derive(Default)]
 struct Fake {
     room: Option<u64>,
@@ -50,7 +52,7 @@ impl Writer for Fake {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
         assert!(!self.broken, "the capabilities are broken");
         Ok(Capabilities::from_lists(
-            " A....D pcm_s16le x\n",
+            " A....D pcm_s16le x\n A....D pcm_s24le x\n",
             "  E  wav x\n",
         ))
     }
@@ -62,7 +64,7 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Failure> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
@@ -103,7 +105,7 @@ impl Writer for Fake {
                 fs::remove_dir_all(output.parent().unwrap()).unwrap();
                 return match gone {
                     "unplug" => Err(Failure::Tool("cannot write the output".into())),
-                    _ => Ok(()),
+                    _ => Ok(Vec::new()),
                 };
             }
             "late" => wait_for_cancel(),
@@ -115,10 +117,18 @@ impl Writer for Fake {
                     let _ = told.send(());
                 }
             }
+            "short" => on_time(0.2),
+            "undecoded" | "tagged" => return Ok(vec![Loss::Damaged]),
             _ => {}
         }
         fs::write(output, b"made").unwrap();
-        Ok(())
+        // What only the writing can find, such as a cover too large.
+        let found = source.file_stem().unwrap() == "uncovered";
+        Ok(found.then_some(Loss::Cover).into_iter().collect())
+    }
+
+    fn decoded(&self, source: &Path, _: i64, _: &AtomicBool) -> Option<f64> {
+        (source.file_stem().unwrap() == "tagged").then_some(1.0)
     }
 
     fn free_space(&self, _: &Path) -> Option<u64> {
@@ -198,7 +208,7 @@ impl Bench {
             Arc::new(fake),
             limits,
             files,
-            wav(),
+            wav().into(),
             dest,
             self.tools(),
             Arc::clone(&self.events),
@@ -277,6 +287,19 @@ fn told() -> (Fake, Receiver<PathBuf>) {
         ..Fake::default()
     };
     (fake, receive)
+}
+
+#[test]
+fn what_only_the_writing_finds_lost_is_told_too() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["uncovered"]);
+        let _batch = bench.start(files, Fake::default(), 1);
+        let source = bench.path("uncovered.m4a");
+        assert_eq!(
+            bench.summary().lost,
+            [(source.clone(), Loss::Chapters), (source, Loss::Cover)]
+        );
+    });
 }
 
 #[test]
@@ -720,7 +743,7 @@ fn a_journal_that_cannot_be_opened_fails_every_file() {
         Arc::new(Fake::default()),
         Limits::for_processors(4),
         files,
-        wav(),
+        wav().into(),
         Destination::Beside,
         tools,
         Arc::clone(&bench.events),
@@ -757,7 +780,7 @@ fn unstarted(bench: &Bench, files: Vec<(PathBuf, Kind)>) -> (Batch, End) {
         Arc::new(Fake::default()),
         Limits::for_processors(4),
         files,
-        wav(),
+        wav().into(),
         Destination::Beside,
         bench.tools(),
         Arc::clone(&bench.events),
@@ -907,6 +930,96 @@ fn a_chosen_folder_that_disappears_is_not_taken_for_a_missing_original() {
                 "{name}"
             );
             assert!(summary.folder_gone, "{name}");
+        }
+    });
+}
+
+#[test]
+fn an_output_that_stops_short_of_its_source_is_damaged() {
+    assert!(ends_early(2.0, 1.16));
+    assert!(ends_early(3600.0, 3598.0));
+    assert!(!ends_early(2.0, 2.0));
+    assert!(!ends_early(2.0, 2.3));
+    assert!(!ends_early(200.0, 199.6));
+    assert!(!ends_early(200.0, 0.0));
+}
+
+/// Silence in mono at 8 kHz.
+fn one_second_of_aiff() -> Vec<u8> {
+    let data = 16_000u32;
+    let mut aiff = b"FORM".to_vec();
+    aiff.extend((46 + data).to_be_bytes());
+    aiff.extend(b"AIFFCOMM");
+    aiff.extend(18u32.to_be_bytes());
+    aiff.extend([0, 1]);
+    aiff.extend(8000u32.to_be_bytes());
+    aiff.extend([0, 16]);
+    // The rate, as a float of 80 bits.
+    aiff.extend([0x40, 0x0B, 0xFA, 0, 0, 0, 0, 0, 0, 0]);
+    aiff.extend(b"SSND");
+    aiff.extend((8 + data).to_be_bytes());
+    aiff.resize(aiff.len() + 8 + data as usize, 0);
+    aiff
+}
+
+#[test]
+fn damage_is_told_once_and_only_where_the_length_is_trusted() {
+    with_mpv(|mut bench| {
+        let mut files = bench.songs(&["undecoded", "tagged"]);
+        // A length that may be made up from the bit rate.
+        let mp3 = bench.path("undecoded.mp3");
+        let (_, unsure) = UNSURE[2];
+        fs::write(&mp3, unsure).unwrap();
+        files.push((mp3, Kind::Audio));
+        // The chapters of an MP4 may go on past its sound, so this one has none.
+        let short = bench.path("short.aiff");
+        fs::write(&short, one_second_of_aiff()).unwrap();
+        files.insert(0, (short, Kind::Audio));
+        let _batch = bench.start(files, Fake::default(), 1);
+        let lost = bench.summary().lost;
+        let damaged: Vec<_> = lost.iter().filter(|l| l.1 == Loss::Damaged).collect();
+        assert_eq!(
+            damaged,
+            [
+                &(bench.path("short.aiff"), Loss::Damaged),
+                &(bench.path("undecoded.m4a"), Loss::Damaged)
+            ]
+        );
+    });
+}
+
+#[test]
+fn only_a_file_that_becomes_sound_is_asked_about_its_track() {
+    with_mpv(|bench| {
+        let song = bench.path("a.m4a");
+        fs::write(&song, SONG).unwrap();
+        let mpv = bench.tools().mpv.clone().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut facts = Reader::new(&mpv).unwrap().media(&song, &cancel).unwrap();
+        // A second track: the file is one to ask about.
+        facts.media.audio.push(facts.media.audio[0].clone());
+        facts.audio.push(facts.audio[0].clone());
+        // A question that is asked ends at once, cancelled.
+        let tools = Arc::new(Tools {
+            ffmpeg: Some(PathBuf::from("ffmpeg")),
+            mpv: None,
+            cache_dir: bench.cache.path().to_path_buf(),
+        });
+        let (batch, _end) = Batch::prepare(
+            Arc::new(Fake::default()),
+            Limits::for_processors(1),
+            vec![(song.clone(), Kind::Audio)],
+            wav().into(),
+            Destination::Beside,
+            tools,
+            Arc::clone(&bench.events),
+        );
+        batch.shared.cancel.store(true, Ordering::SeqCst);
+        for (format, asked) in [(Format::Flac, true), (Format::Mp4, false)] {
+            let said = batch
+                .shared
+                .ask_about_the_track(&song, format, None, &mut facts);
+            assert_eq!(said == Err(Failure::Cancelled), asked, "{format:?}");
         }
     });
 }

@@ -12,6 +12,7 @@ use crate::common::process::run_capture;
 
 mod audio;
 mod batch;
+mod cover;
 mod failure;
 mod format;
 mod lanes;
@@ -19,14 +20,15 @@ mod output;
 mod plan;
 mod read;
 mod session;
+mod start;
 
 pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
 pub use plan::{Lane, Loss};
-use plan::{Plan, Task, plan_media};
-pub use read::{AudioFacts, Cover, MediaFacts, Reader};
+use plan::{Plan, plan_media};
+pub use read::{AudioFacts, Chapter, Cover, MediaFacts, Reader};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
 #[cfg(test)]
@@ -89,22 +91,31 @@ impl Capabilities {
     /// The formats offered for files of `kind`: only what works today.
     pub fn formats(&self, kind: Kind) -> Vec<Format> {
         match kind {
-            Kind::Audio => Format::all_for(kind)
+            // Of the formats of a video only those of its sound can be written yet.
+            Kind::Audio | Kind::Video => Format::all_for(kind)
                 .iter()
                 .copied()
                 .filter(|&format| self.writes(format))
                 .collect(),
-            Kind::Picture | Kind::Video => Vec::new(),
+            Kind::Picture => Vec::new(),
         }
     }
 
     /// Whether `format` can be written: the converter knows how, and the build has what it takes.
     fn writes(&self, format: Format) -> bool {
-        let (encoder, muxer) = match format {
-            Format::Wav => ("pcm_s16le", "wav"),
+        let (encoders, muxer): (&[&str], _) = match format {
+            Format::Mp3 => (&["libmp3lame"], "mp3"),
+            Format::M4a => (&["aac"], "ipod"),
+            Format::Flac => (&["flac"], "flac"),
+            Format::Alac => (&["alac"], "ipod"),
+            Format::Opus => (&["libopus"], "opus"),
+            Format::Ogg => (&["libvorbis"], "ogg"),
+            // Both depths, which of the two depending on the source.
+            Format::Wav => (&["pcm_s16le", "pcm_s24le"], "wav"),
+            Format::Aiff => (&["pcm_s16be", "pcm_s24be"], "aiff"),
             _ => return false,
         };
-        self.encoders.contains(encoder) && self.muxers.contains(muxer)
+        encoders.iter().all(|&name| self.encoders.contains(name)) && self.muxers.contains(muxer)
     }
 }
 
@@ -128,18 +139,30 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// The lane a file with `facts` runs in and the `ffmpeg` arguments a batch puts between its input
-/// and its output; `None` when a batch does not convert it.
+/// One run of `ffmpeg` as a batch makes it.
+pub struct Step {
+    pub lane: Lane,
+    /// What stands between the input and the output.
+    pub args: Vec<OsString>,
+    /// What it is given on its standard input; empty for most files.
+    pub input: Vec<u8>,
+}
+
+/// The run a batch makes for `source`, a file with `facts`; `None` when a batch does not convert
+/// it, and the failure of taking out a cover that goes in with the input, which a run of `ffmpeg`
+/// does here. It leaves out what a batch knows of an open file and what it asks before planning:
+/// the default sound track is taken, never the one heard, and nothing is known of a track that
+/// starts later than its file or has samples of more than 24 bits.
 pub fn ffmpeg_step(
     facts: &MediaFacts,
     choice: Choice,
     caps: &Capabilities,
-) -> Option<(Lane, Vec<OsString>)> {
-    match plan_media(facts, choice, caps) {
-        Plan::Work(work) => match work.task {
-            Task::Ffmpeg(args) => Some((work.lane, args)),
-        },
-        Plan::Skip(_) | Plan::Refuse(_) => None,
+    ffmpeg: &Path,
+    source: &Path,
+) -> Result<Option<Step>, Failure> {
+    match plan_media(facts, choice, caps, None) {
+        Plan::Work(work) => batch::step(ffmpeg, source, work).map(Some),
+        Plan::Skip(_) | Plan::Refuse(_) => Ok(None),
     }
 }
 

@@ -113,6 +113,22 @@ impl App {
         })
     }
 
+    fn convert_heard(&self) -> Option<(Vec<PathBuf>, Option<i64>)> {
+        let player = self.engine.player().filter(|_| self.has_media)?;
+        player.heard_audio()
+    }
+
+    /// The open file or its sound track changed: the open panel says what a conversion of it
+    /// loses with that track.
+    pub(crate) fn convert_hear(&mut self) {
+        if !self.convert_open {
+            return;
+        }
+        let heard = self.convert_heard();
+        self.convert_session().set_open_file(heard);
+        self.convert_sync();
+    }
+
     pub(crate) fn open_convert(&mut self) {
         if self.convert_open || self.win.is_pip() || self.ui.is_none() {
             return;
@@ -129,6 +145,8 @@ impl App {
             .filter(|_| self.has_media)
             .map(|info| PathBuf::from(&info.path));
         self.convert_session().panel_opened(current.as_deref());
+        let heard = self.convert_heard();
+        self.convert_session().set_open_file(heard);
         self.convert.from_start = self.empty_visible();
         // Opened from a button that has the keyboard focus, the panel shows its own.
         let keyboard = self.focus_visible && self.focus.is_some();
@@ -335,7 +353,8 @@ impl App {
                 self.convert_keep();
             }
             Outcome::Convert => {
-                self.convert_session().start();
+                let heard = self.convert_heard();
+                super::start(self.convert_session(), heard);
                 self.convert_keep();
             }
             Outcome::Cancel => self.convert_session().cancel(),

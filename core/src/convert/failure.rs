@@ -29,6 +29,8 @@ pub enum Refusal {
     Network,
     Unreadable(String),
     NotOffered(Format),
+    /// The new file would be larger than its format can say.
+    TooLong,
 }
 
 impl From<io::Error> for Failure {

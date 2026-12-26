@@ -24,8 +24,8 @@ Rust crates linked into the lanterna executable (gtk4, libadwaita, glib, toml, l
 dependencies, as listed in linux/Cargo.lock): the copyright notices and licence texts of the third-party
 crates are in THIRD-PARTY-RUST.txt, next to this file.
 
-Everything else (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva,
-libdrm, Mesa, PipeWire, PulseAudio, glibc) comes from the GNOME 51 Flatpak runtime, which carries
+Everything else (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, LAME, libogg,
+libvorbis, Opus, SVT-AV1, libva, libdrm, Mesa, PipeWire, PulseAudio, glibc) comes from the GNOME 51 Flatpak runtime, which carries
 its own licences.
 
 Lanterna itself

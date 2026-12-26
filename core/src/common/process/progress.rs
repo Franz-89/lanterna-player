@@ -1,9 +1,10 @@
 //! A long ffmpeg run followed through `-progress`: no total limit, only a watch on its advance.
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -91,15 +92,55 @@ fn read_progress(out: ChildStdout, reports: &Sender<Progress>) {
     }
 }
 
-/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last.
-fn read_tail(mut err: impl Read, limit: u64) -> Vec<u8> {
+/// What a run that ended well said it could not do with all of what it was given.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Said {
+    /// Some of an input could not be decoded or taken apart.
+    pub undecoded: bool,
+    /// A picture was too large for the output, which is without it.
+    pub picture_dropped: bool,
+}
+
+impl Said {
+    fn read(&mut self, line: &[u8]) {
+        let line = String::from_utf8_lossy(line);
+        let error = [
+            "] Decoding error: ",
+            "] Error submitting packet to decoder: ",
+            "] Error during demuxing: ",
+        ];
+        // PCM has no packet to lose but a last one cut short.
+        self.undecoded |=
+            error.iter().any(|said| line.contains(said)) && !line.contains("[dec:pcm_");
+        self.picture_dropped |= line.contains("] Picture block too big");
+    }
+}
+
+/// The longest line looked at; FFmpeg's own are far shorter, but it may quote a tag.
+const LINE: usize = 4096;
+
+/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last. With it,
+/// what any of its lines says of an output that is not whole.
+fn read_tail(mut err: impl Read, limit: u64) -> (Vec<u8>, Said) {
     let limit = limit as usize;
     let mut tail = Vec::new();
+    let mut said = Said::default();
+    let mut line = Vec::new();
     let mut chunk = [0; 4096];
     loop {
         match err.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => tail.extend_from_slice(&chunk[..read]),
+            Ok(read) => {
+                tail.extend_from_slice(&chunk[..read]);
+                for &byte in &chunk[..read] {
+                    if byte == b'\n' || byte == b'\r' {
+                        said.read(&line);
+                        line.clear();
+                    } else if line.len() < LINE {
+                        line.push(byte);
+                    }
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
@@ -108,7 +149,8 @@ fn read_tail(mut err: impl Read, limit: u64) -> Vec<u8> {
         }
     }
     tail.drain(..tail.len().saturating_sub(limit));
-    tail
+    said.read(&line);
+    (tail, said)
 }
 
 /// The last line with something on it, unchanged: it may name a path.
@@ -182,20 +224,37 @@ fn read_error(stderr: &[u8], args: &[OsString]) -> Option<String> {
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
 /// run is [`DISK_FULL`] when the volume of an output filled up, else the last line of stderr. A run
 /// whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
+/// One that ends well returns what it could not do all the same.
 pub(crate) fn run_progress(
     program: &Path,
     args: &[OsString],
     stall: Duration,
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
-) -> Result<(), String> {
+) -> Result<Said, String> {
+    run_progress_fed(program, args, &[], stall, cancel, on_time)
+}
+
+/// Like [`run_progress`], and the parts of `input`, when there are some, are written one after
+/// the other to the standard input of ffmpeg, for an argument `pipe:0`.
+pub(crate) fn run_progress_fed(
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<Said, String> {
     if cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
     let mut cmd = Command::new(program);
     cmd.args(LEADING)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(match input {
+            [] => Stdio::null(),
+            _ => Stdio::piped(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     pdeathsig::die_with_parent(&mut cmd);
@@ -205,6 +264,12 @@ pub(crate) fn run_progress(
     );
     let out = child.0.stdout.take().ok_or("no stdout")?;
     let err = child.0.stderr.take().ok_or("no stderr")?;
+    // On a thread: ffmpeg may not take it all before it has something to say.
+    let feeding = child.0.stdin.take().map(|mut stdin| {
+        let input = input.to_vec();
+        // It fails only when ffmpeg has ended, which says why itself.
+        thread::spawn(move || input.iter().try_for_each(|part| stdin.write_all(part)))
+    });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
     let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
@@ -212,7 +277,10 @@ pub(crate) fn run_progress(
     // Ends what `watch` left running, so that the pipes close.
     drop(child);
     let _ = out_thread.join();
-    let stderr = err_thread.join().unwrap_or_default();
+    if let Some(feeding) = feeding {
+        let _ = feeding.join();
+    }
+    let (stderr, said) = err_thread.join().unwrap_or_default();
     let status = status?;
     if says_disk_full(&stderr) {
         return Err(DISK_FULL.into());
@@ -221,7 +289,7 @@ pub(crate) fn run_progress(
         return Err(format!("{UNREADABLE}{reason}"));
     }
     if status.success() {
-        return Ok(());
+        return Ok(said);
     }
     let line = last_line(&stderr);
     Err(if line.is_empty() {

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::batch::{Batch, Event, Ffmpeg, Progress, Summary, Tools, Writer};
+use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Writer};
 use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
@@ -136,6 +136,8 @@ pub struct Session {
     writer: Arc<dyn Writer>,
     limits: Limits,
     saved: Saved,
+    /// The open file, when the track heard of it is known.
+    open: Option<Open>,
     /// In the order they were added, so with growing `id`.
     files: Vec<Entry>,
     /// What makes each listed file the same as another path.
@@ -187,6 +189,67 @@ struct Check {
     call: Call<bool>,
 }
 
+/// What the player has open, as [`Session::set_open_file`] was last told.
+struct Open {
+    /// Its files, as the player names them.
+    paths: Vec<PathBuf>,
+    /// The stream of the sound track being heard.
+    stream: i64,
+    /// What makes them the same as a listed file: by the names of their folders, and by the
+    /// resolved ones as those come.
+    keys: HashSet<OsString>,
+    /// The folders not resolved yet, with the files of each.
+    waits: HashMap<PathBuf, Vec<PathBuf>>,
+    /// The folders asked about last, and what waits for their names; nothing once they are all
+    /// resolved, or when no other was in time.
+    asked: HashSet<PathBuf>,
+    call: Option<Call<PathBuf>>,
+}
+
+impl Open {
+    fn holds(&self, file: &Entry) -> bool {
+        self.paths.contains(&file.path) || self.keys.contains(&file.key)
+    }
+
+    /// The folders not resolved yet of the open files that a listed one may be: one not known to
+    /// be open that has the name of an open file, case ignored as the system does.
+    fn wanted(&self, files: &[Entry]) -> HashSet<PathBuf> {
+        if self.waits.is_empty() {
+            return HashSet::new();
+        }
+        let name = |path: &Path| key(Path::new(""), path);
+        let names: HashSet<OsString> = files
+            .iter()
+            .filter(|file| !self.holds(file))
+            .map(|file| name(&file.path))
+            .collect();
+        self.waits
+            .iter()
+            .filter(|(_, paths)| paths.iter().any(|path| names.contains(&name(path))))
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+}
+
+/// The open files `paths`, known by the names of their folders.
+fn opened(paths: Vec<PathBuf>, stream: i64) -> Open {
+    let mut keys = HashSet::new();
+    let mut waits: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    for path in &paths {
+        let parent = as_named(folder(path));
+        keys.insert(key(&parent, path));
+        waits.entry(parent).or_default().push(path.clone());
+    }
+    Open {
+        paths,
+        stream,
+        keys,
+        waits,
+        asked: HashSet::new(),
+        call: None,
+    }
+}
+
 /// The folders of the files of one [`Session::add`], under way of being resolved.
 struct Resolving {
     /// The files that wait for each folder, by the name they were added with.
@@ -205,7 +268,7 @@ struct Entry {
 
 impl Session {
     pub fn new(tools: Tools, saved: Saved) -> Session {
-        let writer = Arc::new(Ffmpeg(tools.ffmpeg.clone()));
+        let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
         Session::new_with(writer, Limits::of_this_computer(), tools, saved)
     }
 
@@ -232,6 +295,7 @@ impl Session {
             writer,
             limits,
             saved,
+            open: None,
             files: Vec::new(),
             keys: HashSet::new(),
             next_id: 0,
@@ -286,9 +350,9 @@ impl Session {
             .into_iter()
             .map(|(path, kind)| {
                 // By the name of the folder, until it is resolved.
-                let parent = folders.entry(folder(path)).or_insert_with_key(|parent| {
-                    std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
-                });
+                let parent = folders
+                    .entry(folder(path))
+                    .or_insert_with_key(|parent| as_named(parent));
                 (path, kind, parent.clone(), key(parent, path))
             })
             .collect();
@@ -313,6 +377,7 @@ impl Session {
             }
         }
         self.resolve(listed);
+        self.ask_open();
         look(&self.shared);
         added
     }
@@ -322,31 +387,63 @@ impl Session {
         if files.is_empty() {
             return;
         }
-        let writer = Arc::clone(&self.writer);
-        let call = reading::ask(
-            "convert paths",
-            &self.shared,
-            files.keys().cloned().collect(),
-            (self.patience, self.resolve_limit),
-            move |folder| writer.resolve(folder),
-        );
-        if let Some(call) = call {
+        if let Some(call) = self.ask_resolved(files.keys().cloned().collect()) {
             self.resolving.push(Resolving { files, call });
         }
+    }
+
+    /// Asks the resolved names of `folders`, on other threads.
+    fn ask_resolved(&self, folders: Vec<PathBuf>) -> Option<Call<PathBuf>> {
+        let writer = Arc::clone(&self.writer);
+        reading::ask(
+            "convert paths",
+            &self.shared,
+            folders,
+            (self.patience, self.resolve_limit),
+            move |folder| writer.resolve(folder),
+        )
     }
 
     /// Takes in the folders resolved; those without an answer in time are forgotten.
     fn take_resolved(&mut self) {
         let mut resolving = std::mem::take(&mut self.resolving);
+        let mut renamed = false;
         for waiting in &mut resolving {
             for (named, real) in waiting.call.take() {
                 if let Some(files) = waiting.files.remove(&named) {
-                    self.rekey(files, &real);
+                    renamed |= self.rekey(files, &real);
                 }
             }
         }
         resolving.retain(|waiting| !waiting.files.is_empty() && !self.late(&waiting.call));
         self.resolving = resolving;
+        // A file may now be one of those that are open, or be gone.
+        if renamed {
+            self.recount();
+        }
+    }
+
+    /// Takes in the folders resolved of the open files.
+    fn take_open(&mut self) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let Some(call) = &open.call else {
+            return;
+        };
+        let mut found = false;
+        for (named, real) in call.take() {
+            for path in open.waits.remove(&named).unwrap_or_default() {
+                found |= open.keys.insert(key(&real, &path));
+            }
+        }
+        let answered = open.asked.iter().all(|f| !open.waits.contains_key(f));
+        if answered || call.late(self.patience, self.resolve_limit) {
+            open.call = None;
+        }
+        if found {
+            self.recount();
+        }
     }
 
     /// Lists, once they are found, the files of `folder` whose kind is already in the list; of
@@ -506,6 +603,59 @@ impl Session {
         }
     }
 
+    /// Which files the player has open (every part of a split recording), with the `ffmpeg`
+    /// stream of the sound track being heard, as [`crate::Player::heard_audio`] tells them;
+    /// `None` when nothing is open. Of those files, converted for their sound, that track is taken
+    /// rather than the default one. It stands until the next call: make one right before
+    /// [`Session::start`], as the person may have changed the track since the file was added.
+    ///
+    /// A listed file is one of them by the name it was listed with, or by its folder: only a
+    /// listed file with the name of an open one can be that by another name of its folder, and
+    /// only then is the folder of the open one resolved, as those of the files added are, away
+    /// from this thread. One given up is asked again by [`Session::start`].
+    pub fn set_open_file(&mut self, open: Option<(Vec<PathBuf>, Option<i64>)>) {
+        let open = open.and_then(|(mut paths, stream)| {
+            paths.retain(|path| !is_address(path));
+            Some((paths, stream?))
+        });
+        let Some((paths, stream)) = open else {
+            if self.open.take().is_some() {
+                self.recount();
+            }
+            return;
+        };
+        match &mut self.open {
+            Some(open) if open.paths == paths => {
+                if std::mem::replace(&mut open.stream, stream) == stream {
+                    return;
+                }
+            }
+            _ => {
+                self.open = Some(opened(paths, stream));
+                self.ask_open();
+            }
+        }
+        self.recount();
+    }
+
+    /// Has the folders of the open files resolved that a listed file may be in, unless they are
+    /// being asked about and may still answer in time.
+    fn ask_open(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let wanted = open.wanted(&self.files);
+        let under_way = open.call.as_ref().is_some_and(|call| !self.late(call));
+        if wanted.is_empty() || under_way && wanted.is_subset(&open.asked) {
+            return;
+        }
+        let call = self.ask_resolved(wanted.iter().cloned().collect());
+        if let Some(open) = &mut self.open {
+            open.asked = wanted;
+            open.call = call;
+        }
+    }
+
     pub fn start(&mut self) -> Start {
         if self.running() {
             return Start::AlreadyRunning;
@@ -521,6 +671,8 @@ impl Session {
         if !self.can_start() {
             return Start::Empty;
         }
+        // Again, for a folder given up since it was asked.
+        self.ask_open();
         let chosen = self.saved.folder.is_some();
         let folders: HashSet<PathBuf> = match &self.saved.folder {
             Some(chosen) => HashSet::from([chosen.clone()]),
@@ -572,8 +724,13 @@ impl Session {
             self.asks = true;
             return Some(Notice::CannotWrite);
         }
+        // A listed file may be the open one by another name of its folder.
+        let told = self.open.as_ref().is_none_or(|open| {
+            open.call.as_ref().is_none_or(|call| self.late(call))
+                || open.wanted(&self.files).is_empty()
+        });
         // A folder still being listed may bring files whose folders were not asked about.
-        if answered && self.scanning == 0 {
+        if answered && told && self.scanning == 0 {
             self.checking = None;
             self.begin();
         }
@@ -592,11 +749,16 @@ impl Session {
             .map(|file| (file.path.clone(), file.kind))
             .collect();
         let choices = self.choices();
+        let heard = self.open.as_ref().map(|open| {
+            let places = self.files.iter().enumerate();
+            let at = places.filter(|(_, file)| open.holds(file));
+            (at.map(|(at, _)| at).collect(), open.stream)
+        });
         self.state = State::Running(Batch::start_with(
             writer,
             self.limits,
             files,
-            choices,
+            Chosen { choices, heard },
             self.destination(),
             Arc::clone(&self.shared.tools),
             Arc::clone(&self.shared.events),
@@ -652,9 +814,11 @@ impl Session {
             }
             self.seeded = false;
             self.checking = None;
+            self.ask_open();
             look(&self.shared);
         }
         self.take_resolved();
+        self.take_open();
         let mut notices: Vec<Notice> = self.take_checked().into_iter().collect();
         self.take_read();
         for event in events {
@@ -771,9 +935,9 @@ impl Session {
     }
 
     /// Names `files` by the resolved name of their folder, `real`, and drops those that turn out
-    /// to be listed already.
-    fn rekey(&mut self, files: Vec<(u64, PathBuf)>, real: &Path) {
-        let mut dropped = false;
+    /// to be listed already. Whether any changed.
+    fn rekey(&mut self, files: Vec<(u64, PathBuf)>, real: &Path) -> bool {
+        let mut changed = false;
         for (id, path) in files {
             let Ok(at) = self.files.binary_search_by_key(&id, |file| file.id) else {
                 continue;
@@ -782,17 +946,15 @@ impl Session {
             if self.files[at].key == key {
                 continue;
             }
+            changed = true;
             self.keys.remove(&self.files[at].key);
             if self.keys.insert(key.clone()) {
                 self.files[at].key = key;
             } else {
                 self.files.remove(at);
-                dropped = true;
             }
         }
-        if dropped {
-            self.recount();
-        }
+        changed
     }
 
     /// Whether Convert no longer waits for these folders to be resolved.
@@ -858,6 +1020,7 @@ impl Session {
                     &self.files[at],
                     &choices,
                     self.capabilities.as_ref(),
+                    self.open.as_ref(),
                 );
             }
         }
@@ -874,6 +1037,7 @@ impl Session {
                 file,
                 &choices,
                 self.capabilities.as_ref(),
+                self.open.as_ref(),
             );
         }
     }
@@ -940,6 +1104,7 @@ fn count_losses(
     file: &Entry,
     choices: &Choices,
     capabilities: Option<&Capabilities>,
+    open: Option<&Open>,
 ) {
     let (Some(Some(facts)), Some(capabilities)) = (&file.read, capabilities) else {
         return;
@@ -949,7 +1114,8 @@ fn count_losses(
         Kind::Picture => choices.picture,
         Kind::Video => choices.video,
     };
-    let Plan::Work(work) = plan_media(facts, choice, capabilities) else {
+    let heard = open.filter(|open| open.holds(file)).map(|open| open.stream);
+    let Plan::Work(work) = plan_media(facts, choice, capabilities, heard) else {
         return;
     };
     for loss in work.lost {
@@ -984,8 +1150,12 @@ impl Writer for Known {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Failure> {
         self.writer.write(task, source, output, cancel, on_time)
+    }
+
+    fn decoded(&self, source: &Path, stream: i64, cancel: &AtomicBool) -> Option<f64> {
+        self.writer.decoded(source, stream, cancel)
     }
 
     fn free_space(&self, dir: &Path) -> Option<u64> {
@@ -1028,6 +1198,11 @@ pub(super) fn canonical(folder: &Path) -> PathBuf {
     canonical_media_path(folder)
         .or_else(|_| std::path::absolute(folder))
         .unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// `folder` made whole by its name alone: no disk is asked.
+fn as_named(folder: &Path) -> PathBuf {
+    std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf())
 }
 
 /// What two paths of one file have in common: the canonical folder and the name. The file itself

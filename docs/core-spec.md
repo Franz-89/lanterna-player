@@ -15,7 +15,7 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 
 ## File conversion
 
-"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs to WAV** (16-bit); pictures and videos can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs and the sound of videos** (see [Conversion of sound](#conversion-of-sound)); pictures can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
 
 - **The list.** It starts with the open file, or empty. Files are added with the file picker, by folder (its own files, not those of its subfolders) or by dropping them on the panel; a file added twice is listed once. Only files on this computer: web addresses, subtitles and 3D models are refused.
 - **What a song becomes.** The sound of its default track. A song already in WAV is skipped. The cover and chapters are lost, and the panel says for how many files before the start. Title, artist, album, date, genre, track and comment are kept; album artist, composer, disc, lyrics, performer and publisher have no place in a WAV file, and the tags of Ogg and Opus files are not carried over: neither is warned about. A video gives nothing yet.
@@ -44,6 +44,21 @@ The image viewer opens still pictures and animations in the player window, with 
 - **Rotation of a JPEG, HEIC or TIFF.** The turn is written in the file a moment after the last key or click, without a new compression, so other programs show it too. A read-only, changed or damaged file, and one that cannot be changed safely (a stereo HEIC, a BigTIFF), stays as it was: the view stays turned and a notice says that the rotation was not saved. A TIFF is saved only under a `.tif` or `.tiff` name. Other formats (AVIF included), animations and the 360 view turn on the view only.
 - **Power.** A still picture lets the display sleep; a slideshow, a playing animation or a motion clip keeps it awake like a video.
 - **Not supported.** Casting a picture to a TV; JPEG XR outside Windows; reading a gain map inside AVIF, or inside a HEIC that is not an iPhone's; HDR output on Linux; editing animations, EXR, Radiance, DPX and PFM.
+
+## Conversion of sound
+
+Songs and the sound of videos can be saved as new files; the originals are only read. They are made in the panel of [File conversion](#file-conversion).
+
+- **Formats.** MP3, M4A (AAC), FLAC, ALAC, Opus, OGG (Vorbis), WAV and AIFF, as far as the app's `ffmpeg` can write them. A video gives its sound.
+- **Too long.** An AIFF cannot say a size over 4 GiB (83 minutes of 24-bit 5.1 at 48 kHz): a file that would pass it is not converted, and the reason says it is too long for the format. The other formats hold any length.
+- **Quality.** High, Medium or Small for the formats that lose something: MP3 at the variable qualities 0, 2 and 5 of LAME, M4A at 256, 192 and 128 kbit/s, Opus at 192, 128 and 80 kbit/s (these two figures are for stereo and follow the number of channels), OGG at the qualities 8, 6 and 3. FLAC, ALAC, WAV and AIFF have no choice.
+- **What is left as it is.** A file already in the chosen format is skipped at High, and at any quality of a lossless one. Where the sound is already what the format holds, it is copied and not encoded again.
+- **Which track.** Of the file that is open in the player, every part of a split recording included, the sound track being heard; of any other file the default track, else the first. A video with no sound is not converted.
+- **Where.** Beside the original or in a chosen folder, under the same name; a name that is taken gets a number. No file is replaced.
+- **What the new file keeps.** The usual tags (title, artist, album, album artist, track, disc, date, genre, composer, comment, lyrics; every value of one that has several, joined by `;`), the cover, the chapters and the language of the track. Other information goes along where the new format has room for it: not all of it fits in M4A or WAV, and that is not told.
+- **What can be lost,** told before the start and counted at the end: the cover (WAV, pictures a format cannot hold, and one that cannot be read as a picture), the chapters (FLAC and WAV; more than 255 in MP3 and AIFF), sound channels (MP3 has two at most; another format that cannot hold a layout folds it into 5.1) and some information (usual tags a format has no place for).
+- **A damaged file** is converted as far as it can be read, and the end of the batch counts it: a new file may then be shorter than its original. This is looked for in songs of FLAC, WAV, AIFF and M4A, whose length can be trusted; damage in an MP3, an Ogg or Opus file, a video or a recording is not told.
+- **A sound that starts after the picture** gets silence up to its start, so the new file lasts as long as the film and its chapters fall where they do in the film. Into WAV, AIFF and FLAC the sound is therefore encoded, sample for sample, even where it could be copied. Where the sound is copied, no silence can be added: MP3 and OGG at High keep the copy, as encoding again would lose quality, and their chapters move to the sound; M4A, ALAC and Opus keep the start of an MKV or MP4; the copy of a TS is shorter by the delay, as is that of a FLAC which only a copy keeps whole (32-bit samples, or channels a new FLAC cannot hold). A track that starts past the first minute or the first 100 MB of its file may not be found, and then gets no silence. A sound that starts before the picture is not cut.
 
 ## File associations
 
