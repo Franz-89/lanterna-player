@@ -28,6 +28,7 @@ use super::video::tonemap::Tone;
 use super::video::{VideoEncode, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
+use crate::common::event_queue::EventQueue;
 use crate::common::priority;
 use crate::common::process::{
     CANCELLED, DISK_FULL, ENCODER, ENOUGH, Ended, MUXER, STALLED, STUCK, UNREADABLE, WORDLESS,
@@ -37,7 +38,6 @@ use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
 use crate::image::export::{PictureFacts, picture_facts};
 use crate::media::encoders::{EncoderCaps, Host, ProbeCase, shared_caps_unless};
-use crate::speech::events::EventQueue;
 
 #[cfg(test)]
 mod tests;

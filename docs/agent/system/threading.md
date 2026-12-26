@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T20:47:33+01:00
-covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: fdca06bf93af
+timestamp: 2026-12-26T06:00:18+01:00
+covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**, core/src/common/event_queue.rs]
+src_hash: a1b5d6a46701
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -24,6 +24,7 @@ FLOW:
 - While a model is open the events thread drops mpv's file events (`ignored_while_model_open`) and fires the model's `on_file_loaded` itself (`check_model_loaded`); `Shared::model` is a leaf lock of its own (never held while taking another) that `Player::model()` reads, so a GL or UI thread never waits for a load that holds `file`; an mpv event handled while the model opens is repaired by `reassert_model_state` (`model_epoch`). Model view calls from any thread take only the view's own short lock and call `RenderHost::on_frame_ready` through `Shared::repaint`.
 DATA: `Shared` fields (core/src/engine/player/state.rs): `state`, `file`, `settings`, `resume`, `v360`, `look` (the 360 drag, coast and reset: a leaf lock, dropped before the view is changed), `projection_notice` each a `Mutex`; `FileCtx` carries a split load's first-part identity and requested start; `stop` an `AtomicBool`; `wake`/`wake_cv`, `view_dirty`/`view_cv` for waking workers; `render` and `render_host` mutexes for the GL context.
 RULES:
+- Workers that answer a window of their own (speech, conversion) push to an `EventQueue` (`core/src/common/event_queue.rs`): events keep their order, and the waker the application sets is called once for a burst, until `take`.
 - The subtitle overlay inset caches the applied primary position atomically. Unchanged animation steps skip the file lock and mpv calls. Changes use the file lock to update the secondary position with the primary.
 - File-specific skip seeks validate `FileCtx::loaded_at` and submit `command_async` under the load lock. Reply handling runs on the event thread.
 - The alignment worker reads audio and reports progress without holding the player lock. The engine worker applies the result after checking generation and track IDs under the load lock.

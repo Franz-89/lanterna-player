@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{canonical, convertible, key};
+use crate::common::event_queue::EventQueue;
 use crate::common::priority;
 use crate::common::util::lock;
 use crate::convert::batch::{Event, Tools};
@@ -22,7 +23,6 @@ use crate::image::export::picture_facts;
 use crate::image::{clip_belongs_to, photos_beside};
 use crate::media::encoders::EncoderCaps;
 use crate::media::formats::is_accepted_media_file;
-use crate::speech::events::EventQueue;
 
 /// What the session shares with its threads.
 pub(super) struct Shared {

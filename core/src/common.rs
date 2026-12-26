@@ -4,6 +4,8 @@
 pub mod audio_window;
 pub(crate) mod binary;
 pub mod components;
+/// What worker threads push to an application's window, which it wakes.
+pub mod event_queue;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.
 pub mod http;
