@@ -5,7 +5,7 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T02:31:32+01:00
+timestamp: 2026-12-26T02:31:33+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
 src_hash: 9b71eac98ef2
 ---

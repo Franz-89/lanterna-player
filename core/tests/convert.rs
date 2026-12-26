@@ -3430,8 +3430,22 @@ fn an_encoded_picture_keeps_its_colours() {
                 let expected = [*range, matrix, *primaries, *trc].map(str::to_string);
                 // What the stream itself says, without what the container says beside it.
                 let stream = if format == Format::Mp4 {
-                    let bare = dir.path().join("bare.ts");
-                    run(&ffmpeg, &made, &["-c", "copy", "-f", "mpegts"], &bare);
+                    let bare = if header(&ffmpeg, &made).contains("Video: av1") {
+                        // Made where no card encodes. TS does not hold it: MP4, told no colours.
+                        let bare = dir.path().join("bare.mp4");
+                        let mut args = vec!["-c", "copy", "-color_range", "unknown"];
+                        for said in ["-colorspace", "-color_primaries", "-color_trc"] {
+                            args.extend([said, "unknown"]);
+                        }
+                        run(&ffmpeg, &made, &args, &bare);
+                        let bytes = fs::read(&bare).unwrap();
+                        assert!(!bytes.windows(4).any(|name| name == b"colr"), "{name}");
+                        bare
+                    } else {
+                        let bare = dir.path().join("bare.ts");
+                        run(&ffmpeg, &made, &["-c", "copy", "-f", "mpegts"], &bare);
+                        bare
+                    };
                     colours(&ffmpeg, &bare)
                 } else {
                     expected.clone()
@@ -3579,7 +3593,18 @@ fn the_data_tracks_are_kept_or_told() {
 
 /// The picture number `n` of `path`, in red, green and blue: its width, height and pixels.
 fn picture(ffmpeg: &Path, path: &Path, n: usize, scratch: &Path) -> (usize, usize, Vec<u8>) {
-    let select = format!("select=eq(n\\,{n})");
+    picture_through("null", ffmpeg, path, n, scratch)
+}
+
+/// [`picture`], after `filter`.
+fn picture_through(
+    filter: &str,
+    ffmpeg: &Path,
+    path: &Path,
+    n: usize,
+    scratch: &Path,
+) -> (usize, usize, Vec<u8>) {
+    let select = format!("select=eq(n\\,{n}),{filter}");
     let args = [
         "-vf",
         &select,
@@ -3650,7 +3675,10 @@ fn an_interlaced_and_turned_picture_is_made_whole_then_turned() {
             let scratch = dir.path().join("frame.png");
             let made = |degrees: u32| {
                 let path = out.path().join(format!("turn{degrees}.{extension}"));
-                picture(&ffmpeg, &path, 20, &scratch)
+                // Of 10 bits, as one made without a card is, `ffmpeg` would mix the colour of two lines
+                // where it does not of two columns, which does not turn with the picture. Of 8 bits it
+                // mixes neither.
+                picture_through("format=yuv420p", &ffmpeg, &path, 20, &scratch)
             };
             let upright = made(0);
             for degrees in [90, 180, 270] {
