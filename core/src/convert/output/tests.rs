@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use super::*;
 
@@ -157,6 +157,38 @@ fn dropping_removes_the_file() {
     assert_eq!(journals(cache.path()), 1);
     drop(journal);
     assert_eq!(journals(cache.path()), 0);
+}
+
+/// As long as a clearing may take in the tests below, and far more than a start or an end waits.
+const HELD: Duration = Duration::from_secs(20);
+
+#[test]
+fn a_clearing_that_takes_long_does_not_hold_up_the_start() {
+    let cache = tempfile::tempdir().unwrap();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (done, ended) = std::sync::mpsc::channel();
+    let asked = Instant::now();
+    let journal = Journal::open_clearing(cache.path(), move |_| {
+        let _ = held.recv_timeout(HELD);
+        done.send(()).unwrap();
+    })
+    .unwrap();
+    assert!(asked.elapsed() < HELD / 4, "{:?}", asked.elapsed());
+    assert_eq!(journals(cache.path()), 1);
+    // It goes on meanwhile.
+    release.send(()).unwrap();
+    assert_eq!(ended.recv_timeout(HELD), Ok(()));
+    drop(journal);
+}
+
+#[test]
+fn a_clearing_is_waited_for_while_it_is_quick() {
+    let (done, ended) = std::sync::mpsc::channel();
+    off_thread(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        done.send(()).unwrap();
+    });
+    assert_eq!(ended.try_recv(), Ok(()));
 }
 
 #[test]

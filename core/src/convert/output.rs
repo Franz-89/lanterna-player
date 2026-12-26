@@ -7,7 +7,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,9 @@ const RENAME_TRIES: u32 = 8;
 const RENAME_PAUSE: Duration = Duration::from_millis(40);
 /// How long a journal waits for a folder it lists, on a disk that may come back.
 const AWAY_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long the start and the end of a batch wait for what journals list to be removed: a network
+/// path that does not answer says so only after tens of seconds.
+const CLEAR_WAIT: Duration = Duration::from_millis(500);
 
 /// Hands out names in list order, so that a batch always gives the same ones.
 #[derive(Debug, Default)]
@@ -278,20 +282,48 @@ impl Drop for Unfinished {
 pub(crate) struct Journal(Arc<OwnJournal>);
 
 impl Journal {
-    /// Removes what dead batches left, then starts the list of this one.
+    /// Starts the list of this batch and removes what dead ones left.
     pub fn open(cache_dir: &Path) -> io::Result<Journal> {
+        Journal::open_clearing(cache_dir, clear_dead)
+    }
+
+    /// [`Journal::open`] with `clearing` in place of the removal of what dead batches left.
+    fn open_clearing(
+        cache_dir: &Path,
+        clearing: impl FnOnce(&Path) + Send + 'static,
+    ) -> io::Result<Journal> {
         let dir = cache_dir.join("convert");
         fs::create_dir_all(&dir)?;
-        clear_dead(&dir);
         // Random, as a journal that was kept may carry the process id of this one.
         let (path, file) = new_journal(&dir, || {
             let random = getrandom::u64().unwrap_or_default();
             format!("{}-{random:016x}", std::process::id())
         })?;
+        // Once this one is locked, so that it is not taken for dead.
+        off_thread(move || clearing(&dir));
         Ok(Journal(Arc::new(OwnJournal {
             path,
-            file: Mutex::new(file),
+            file: Arc::new(Mutex::new(file)),
         })))
+    }
+}
+
+/// Runs `clearing` on a thread of its own and waits for it for [`CLEAR_WAIT`] at most: it goes on
+/// past that, and what it has not removed when Lanterna closes is left to a later batch.
+fn off_thread(clearing: impl FnOnce() + Send + 'static) {
+    // Nothing is sent: the end of the thread closes the channel.
+    let (running, ended) = mpsc::channel::<()>();
+    let spawned = thread::Builder::new()
+        .name("convert journal".into())
+        .spawn(move || {
+            let _running = running;
+            clearing();
+        });
+    match spawned {
+        Ok(_) => {
+            let _ = ended.recv_timeout(CLEAR_WAIT);
+        }
+        Err(e) => log::warn!("convert: cannot start a thread: {e}"),
     }
 }
 
@@ -333,7 +365,8 @@ fn new_journal(dir: &Path, mut name: impl FnMut() -> String) -> io::Result<(Path
 /// The journal of a running batch: locked as long as `file` is open.
 struct OwnJournal {
     path: PathBuf,
-    file: Mutex<File>,
+    /// Shared with the thread that clears it, which keeps it locked until it has.
+    file: Arc<Mutex<File>>,
 }
 
 impl OwnJournal {
@@ -347,7 +380,8 @@ impl OwnJournal {
 
 impl Drop for OwnJournal {
     fn drop(&mut self) {
-        clear(&mut lock(&self.file), &self.path);
+        let (file, path) = (Arc::clone(&self.file), std::mem::take(&mut self.path));
+        off_thread(move || clear(&mut lock(&file), &path));
     }
 }
 
