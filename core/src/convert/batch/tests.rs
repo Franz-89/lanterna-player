@@ -62,6 +62,9 @@ struct Fake {
     /// The name of the file at this place is not given out until told, or the other end is
     /// dropped.
     held_name: Option<(usize, Mutex<Receiver<()>>)>,
+    /// Each file about to be read is told, and waits to be let through, or for the other end to be
+    /// dropped.
+    held_reads: Option<(Sender<usize>, Mutex<Receiver<()>>)>,
 }
 
 /// The extensions of the sources being written, and whether a song and a picture have been there
@@ -70,6 +73,13 @@ struct Fake {
 struct Meeting(Mutex<(Vec<String>, bool)>, Condvar);
 
 impl Writer for Fake {
+    fn reading(&self, index: usize) {
+        if let Some((told, gate)) = &self.held_reads {
+            let _ = told.send(index);
+            let _ = lock(gate).recv();
+        }
+    }
+
     fn capabilities(&self) -> Result<Capabilities, Failure> {
         assert!(!self.broken, "the capabilities are broken");
         Ok(Capabilities::from_lists(
@@ -1259,7 +1269,6 @@ fn from_the_waker(body: impl Fn(&mut Option<Batch>) + Send + Sync + 'static) {
         started.recv_timeout(LONGEST).unwrap();
         // Past the news of the start, so that the step is what wakes.
         thread::sleep(CHANGED_EVERY * 2);
-        bench.events.take();
         let (called, calls) = channel();
         let (wake, woken) = channel();
         bench.woken = woken;
@@ -1271,6 +1280,9 @@ fn from_the_waker(body: impl Fn(&mut Option<Batch>) + Send + Sync + 'static) {
             }
             let _ = wake.send(());
         });
+        // Only now: news of the start that came later than the sleep has then left the queue as
+        // announced, and the step would wake nobody.
+        bench.events.take();
         times.send(0.5).unwrap();
         answered.recv_timeout(LONGEST).unwrap();
         calls.recv_timeout(LONGEST).unwrap();
@@ -1726,4 +1738,89 @@ fn only_a_file_that_becomes_sound_is_asked_about_its_track() {
             assert_eq!(said == Err(Failure::Cancelled), asked, "{format:?}");
         }
     });
+}
+
+/// Long enough for a worker that is free to take a file.
+const QUIET: Duration = Duration::from_millis(300);
+
+/// A batch of `videos` videos and then `songs` songs, with four workers and memory for the reading
+/// of two videos at once, whose reads wait at the gate that is returned.
+fn held_reads(bench: &Bench, videos: usize, songs: usize) -> (Batch, Receiver<usize>, Sender<()>) {
+    let mut files: Vec<_> = (0..videos)
+        .map(|n| {
+            let path = bench.path(&format!("v{n}.mp4"));
+            fs::write(&path, SONG).unwrap();
+            (path, Kind::Video)
+        })
+        .collect();
+    let names: Vec<String> = (0..songs).map(|n| format!("s{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    files.extend(bench.songs(&names));
+    let (told, reads) = channel();
+    let (through, gate) = channel();
+    let fake = Fake {
+        held_reads: Some((told, Mutex::new(gate))),
+        ..Fake::default()
+    };
+    let limits = Limits {
+        light: 4,
+        memory: 400 << 20,
+        ..Limits::for_processors(1)
+    };
+    let batch = Batch::start_with(
+        Arc::new(fake),
+        limits,
+        files,
+        wav().into(),
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    (batch, reads, through)
+}
+
+/// The files whose reading begins now, in list order.
+fn begun(reads: &Receiver<usize>, count: usize) -> Vec<usize> {
+    let mut begun: Vec<usize> = (0..count)
+        .map(|_| reads.recv_timeout(LONGEST).unwrap())
+        .collect();
+    assert!(reads.recv_timeout(QUIET).is_err(), "more than {count}");
+    begun.sort_unstable();
+    begun
+}
+
+#[test]
+fn videos_are_read_no_further_than_the_memory_goes() {
+    let mut bench = Bench::new(None);
+    let (_batch, reads, through) = held_reads(&bench, 6, 0);
+    assert_eq!(begun(&reads, 2), [0, 1]);
+    for next in 2..6 {
+        through.send(()).unwrap();
+        assert_eq!(begun(&reads, 1), [next]);
+    }
+    drop(through);
+    assert_eq!(bench.summary().failed.len(), 6);
+}
+
+#[test]
+fn a_song_behind_videos_is_read_before_them() {
+    let mut bench = Bench::new(None);
+    let (_batch, reads, through) = held_reads(&bench, 4, 1);
+    assert_eq!(begun(&reads, 3), [0, 1, 4]);
+    drop(through);
+    assert_eq!(bench.summary().failed.len(), 5);
+}
+
+#[test]
+fn a_cancel_ends_a_batch_whose_workers_wait_to_read() {
+    let mut bench = Bench::new(None);
+    let (batch, reads, through) = held_reads(&bench, 6, 0);
+    assert_eq!(begun(&reads, 2), [0, 1]);
+    batch.cancel();
+    drop(through);
+    let summary = bench.summary();
+    assert!(summary.cancelled);
+    assert_eq!(summary.left + summary.failed.len(), 6);
+    assert!(summary.left >= 4, "{summary:?}");
+    assert!(reads.try_recv().is_err());
 }

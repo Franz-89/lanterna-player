@@ -861,3 +861,12 @@ fn every_colour_name_of_mpv_is_one_ffmpeg_takes() {
         );
     }
 }
+
+#[test]
+fn a_reader_decodes_a_picture_with_one_thread() {
+    libmpv::run_mpv(60, |dll| {
+        let mpv = silent(&MpvLib::load(&dll).unwrap()).unwrap();
+        let threads = mpv.get_property_string("options/vd-lavc-threads");
+        assert_eq!(threads.unwrap(), "1");
+    });
+}

@@ -9,8 +9,12 @@ mod tests;
 const GIB: u64 = 1024 * 1024 * 1024;
 /// The working memory the GIFs being made of videos may take together.
 const GIFS: u64 = GIB;
-/// The most workers for pictures and songs: more is slower.
-const MOST_LIGHT: usize = 8;
+/// The most workers for pictures and songs: a caution, not a measure, as no computer with more
+/// than 12 logical processors was tried.
+const MOST_LIGHT: usize = 32;
+/// What a video may hold while it is read, rounded up from one of 8K in HEVC, 194 MiB; one of 4K
+/// takes 65.
+const VIDEO_READ: u64 = 200 * 1024 * 1024;
 
 /// The logical processors two videos need to be encoded by SVT-AV1 at once.
 const ENOUGH_FOR_TWO: usize = 8;
@@ -28,7 +32,7 @@ pub struct Limits {
     pub av1: usize,
     /// Bytes of memory for these together.
     pub av1_memory: u64,
-    /// Bytes of working memory for the pictures.
+    /// Bytes of working memory for the pictures; it also sets how many videos are read at once.
     pub memory: u64,
     /// Bytes of working memory for the GIFs made of videos.
     pub gif_memory: u64,
@@ -57,7 +61,8 @@ impl Limits {
     /// The limits for `n` logical processors, with 1 GiB for the pictures.
     pub fn for_processors(n: usize) -> Limits {
         Limits {
-            light: (n / 2).clamp(1, MOST_LIGHT),
+            // A sixth of the processors, and at least one, is left to the rest of the computer.
+            light: n.saturating_sub((n / 6).max(1)).clamp(1, MOST_LIGHT),
             hardware: 2,
             processor: 2,
             av1: if n < ENOUGH_FOR_TWO { 1 } else { 2 },
@@ -65,6 +70,12 @@ impl Limits {
             memory: GIB,
             gif_memory: GIFS,
         }
+    }
+
+    /// How many videos may be read at once, within the memory of the pictures.
+    pub(crate) fn video_reads(&self) -> usize {
+        let fit = usize::try_from(self.memory / VIDEO_READ).unwrap_or(usize::MAX);
+        fit.min(self.light).max(1)
     }
 }
 

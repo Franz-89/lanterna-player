@@ -55,7 +55,7 @@ final class ConvertController: NSObject {
 
     /// The menu entry and the button of the start screen.
     func show() {
-        guard convertAvailable(), !window.isPip, panel == nil else { return }
+        guard !window.isPip, panel == nil else { return }
         if controls.leaveEditor(for: { [weak self] in self?.show() }) { return }
         controls.closeGear()
         guard let converter = session() else { return }

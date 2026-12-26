@@ -271,27 +271,21 @@ fn a_thumbnail_covers_its_frame_centred_without_distortion() {
 }
 
 #[test]
-fn convert_stands_beside_the_button_only_when_offered() {
+fn convert_stands_beside_the_button() {
     let l = layout(1280.0, 720.0);
-    assert_eq!(
-        split_buttons(l.button, 416.0, theme::EMPTY_W, false),
-        (l.button, None)
-    );
-    let (open, convert) = split_buttons(l.button, 416.0, theme::EMPTY_W, true);
-    let convert = convert.expect("offered");
+    let (open, convert) = split_buttons(l.button, 416.0, theme::EMPTY_W);
     assert_eq!((open.w, convert.w), (l.button.w, l.button.w));
     assert!(open.right() < convert.x);
     assert_eq!((open.y, convert.y), (l.button.y, l.button.y));
     // A narrow block shrinks both.
-    let (open, convert) = split_buttons(l.button, 0.0, 200.0, true);
-    assert!(open.x >= 0.0 && convert.expect("offered").right() <= 200.0);
+    let (open, convert) = split_buttons(l.button, 0.0, 200.0);
+    assert!(open.x >= 0.0 && convert.right() <= 200.0);
 }
 
 #[test]
 fn the_focus_goes_from_the_buttons_to_the_rows() {
-    assert_eq!(parts(2, true), 4);
-    assert_eq!(part_of(0, true), Part::Button);
-    assert_eq!(part_of(1, true), Part::Convert);
-    assert_eq!(part_of(2, true), Part::Row(0));
-    assert_eq!(part_of(1, false), Part::Row(0));
+    assert_eq!(parts(2), 4);
+    assert_eq!(part_of(0), Part::Button);
+    assert_eq!(part_of(1), Part::Convert);
+    assert_eq!(part_of(2), Part::Row(0));
 }

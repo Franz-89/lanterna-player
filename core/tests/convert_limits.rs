@@ -511,7 +511,7 @@ fn a_huge_picture_runs_alone() {
         assert_eq!((summary.made.len(), summary.failed.len()), (51, 0));
         assert!(seen_huge > 0, "the huge one was never seen");
         assert_eq!(beside, 0);
-        // With 3 logical processors or fewer there is one worker for pictures.
+        // With 2 logical processors or fewer there is one worker for pictures.
         assert!(
             together > 1 || limits.light == 1,
             "the small ones never ran together"

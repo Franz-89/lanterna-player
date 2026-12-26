@@ -71,23 +71,23 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 
 ## File conversion (Windows)
 
-A release build shows the entry only when started with the environment variable `LANTERNA_CONVERT=1`.
+Tried in a release build driven by UI Automation and posted messages, without a real mouse or keyboard; the open lines are what is left. Also tried: the panel opened from the start screen and from the right-click menu over a video, in English and Italian, scrolled in a small window and closed with Esc; a batch cancelled; the question when closing during a batch; the notice at the end with the panel closed; new MP3, JPG and AVIF files reopened in Lanterna.
 
-- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
+- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected. (done: songs to MP3 into a chosen folder; open: WAV, "Show in folder", the system pickers by hand)
 - [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
-- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends. (done: a film kept playing during a batch of photos; open: stutter judged by eye, sleep)
 - [ ] While 500 photos are converted to JPG, and then 100 to AVIF, use a browser (scroll long pages, play a video in it): it answers as usual.
-- [ ] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
+- [x] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
 - [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
 - [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
-- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player).
+- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player). (done: MP4 without loss, an AVI to MP4, WebM, GIF, an HDR clip to MP4 at Small and to GIF, reopened in Lanterna; open: a phone clip, MKV, HDR and brightness on an HDR screen)
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 
 ## File conversion (Linux)
 
-Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines are what is left. A release build shows the entry only when started with `LANTERNA_CONVERT=1`; the Flatpak, after quitting one that runs, with `flatpak run --env=LANTERNA_CONVERT=1 io.github.franz_89.lanterna-player`.
+Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines are what is left.
 
 - [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
 - [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected. (done: folders of songs, pictures and episodes, a film to MP4 and WebM, "Show in folder"; open: "Add files", WAV)
@@ -100,7 +100,7 @@ Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines a
 
 ## File conversion (macOS)
 
-Tried on 2026-12-26 in the background, on an isolated copy; the open lines are what is left. A release build shows the entry only when started with `LANTERNA_CONVERT=1`: quit a running one, then `open -n --env LANTERNA_CONVERT=1 /Applications/Lanterna.app`.
+Tried on 2026-12-26 in the background, on an isolated copy; the open lines are what is left.
 
 - [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once. (done: from the File menu, in a wide, a short and a narrow window, scrolling, Esc)
 - [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected. (done: a film to M4A and a HEIC photo to JPG beside them)
@@ -428,8 +428,6 @@ The software checks of CI cannot show the HDR layer, the speed or the layer shar
 
 ## Conversion of sound (all platforms)
 
-A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
-
 - [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
 - [ ] Convert an audiobook with chapters to M4A (WAV and FLAC hold no chapters): the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
 - [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A at Medium (at High an AAC sound is copied, without the silence): the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
@@ -442,8 +440,6 @@ A release build shows the "Convert…" entry only when started with `LANTERNA_CO
 - [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
 
 ## Conversion of pictures (all platforms)
-
-A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
 
 - [ ] Convert a folder of iPhone photos (HEIC, portrait and landscape) to JPG: every one is upright, has the colours, date and place of the original, and opens in the system's viewer.
 - [ ] Convert a folder of screenshots to WebP and a camera RAW file to TIFF: the new files open in the system's viewer and look like the originals.

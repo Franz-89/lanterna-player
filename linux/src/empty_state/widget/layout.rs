@@ -7,22 +7,19 @@ pub(super) use lanterna_core::common::start_screen::{
     BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H, lantern_slot,
 };
 
-/// The focused part (0 is the button, `n` is row `n - 1`) kept inside the `rows` shown now: a
-/// window that shrank after the focus moved must not leave it on a row that is gone.
-pub fn clamp_focus(item: usize, rows: usize) -> usize {
-    item.min(rows)
+/// The focused part (its number in Tab order, see `part_of`) kept at or below `last`, that of the
+/// last part shown now: a window that shrank after the focus moved must not leave it on a row that
+/// is gone.
+pub fn clamp_focus(item: usize, last: usize) -> usize {
+    item.min(last)
 }
 
-/// The button that opens a file and, when conversion is offered, the one of "Convert" beside it,
-/// in the middle of a block that starts at `x` and is `width` wide. `button` is where the first
-/// stands alone.
-pub fn split_buttons(button: Rect, x: f32, width: f32, convert: bool) -> (Rect, Option<Rect>) {
-    if !convert {
-        return (button, None);
-    }
+/// The button that opens a file and the one of "Convert" beside it, in the middle of a block that
+/// starts at `x` and is `width` wide. `button` gives their size and height.
+pub fn split_buttons(button: Rect, x: f32, width: f32) -> (Rect, Rect) {
     let places = start_screen::buttons(width, button.w, 2);
     let at = |(dx, w): (f32, f32)| Rect::new((x + dx).round(), button.y, w, button.h);
-    (at(places[0]), Some(at(places[1])))
+    (at(places[0]), at(places[1]))
 }
 
 /// A part of the start screen the pointer or the keyboard can reach.
@@ -35,16 +32,16 @@ pub enum Part {
 }
 
 /// How many parts take the keyboard focus with `rows` rows shown.
-pub fn parts(rows: usize, convert: bool) -> usize {
-    1 + usize::from(convert) + rows
+pub fn parts(rows: usize) -> usize {
+    2 + rows
 }
 
 /// The part that has the focus when it is on number `item`, in Tab order.
-pub fn part_of(item: usize, convert: bool) -> Part {
-    match item.checked_sub(1 + usize::from(convert)) {
-        Some(row) => Part::Row(row),
-        None if item == 0 => Part::Button,
-        None => Part::Convert,
+pub fn part_of(item: usize) -> Part {
+    match item {
+        0 => Part::Button,
+        1 => Part::Convert,
+        _ => Part::Row(item - 2),
     }
 }
 

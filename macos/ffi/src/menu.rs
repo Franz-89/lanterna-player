@@ -476,7 +476,6 @@ impl From<MenuFacts> for core::MenuFacts {
             audio_count: f.audio_count as usize,
             passthrough: f.passthrough,
             muted: f.muted,
-            convert: lc::convert::available(),
         }
     }
 }
@@ -815,7 +814,6 @@ impl From<MenuState> for core::MenuState {
             audio_count: s.audio.len(),
             passthrough: s.passthrough,
             muted: false,
-            convert: lc::convert::available(),
         };
         core::MenuState {
             facts,

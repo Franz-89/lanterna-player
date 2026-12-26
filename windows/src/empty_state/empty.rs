@@ -58,10 +58,10 @@ pub fn size(client: (f32, f32), entries: usize) -> (f32, f32) {
 
 /// The buttons of the start screen, side by side in a block `block_w` wide.
 fn buttons(block_w: f32, y: f32, h: f32) -> Vec<Widget> {
-    let mut all = vec![(WidgetId::OpenFile, strings::open_file())];
-    if lanterna_core::convert::available() {
-        all.push((WidgetId::Convert, text_of("convert")));
-    }
+    let all = [
+        (WidgetId::OpenFile, strings::open_file()),
+        (WidgetId::Convert, text_of("convert")),
+    ];
     let places = start_screen::buttons(block_w, theme::EMPTY_BUTTON_W, all.len());
     all.into_iter()
         .zip(places)
