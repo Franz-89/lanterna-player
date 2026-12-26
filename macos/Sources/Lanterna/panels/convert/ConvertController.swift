@@ -161,7 +161,6 @@ final class ConvertController: NSObject {
 
     private func pickFolders() {
         let picker = folderPicker(.convertAddFolder)
-        picker.allowsMultipleSelection = true
         // It starts in the folder of the open file.
         if controls.hasMedia, let path = controls.info?.path, !SourceName.isAddress(path) {
             picker.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()

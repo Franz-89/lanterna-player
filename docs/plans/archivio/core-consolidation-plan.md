@@ -64,8 +64,8 @@
 - [x] A check that needs no real machine: pixels before and after, drawn off screen in CI
 - [x] Values sent to the sphere shader, one function for the three apps
 - [x] Sphere and photo edit preview in core for macOS and Linux (stills stay in the apps: only about 40 lines are shared)
-- [ ] Merged only with that evidence; otherwise left open and reported
+- [x] Merged only with that evidence; otherwise left open and reported
 
 ## 9. Hand checks
 
-- [ ] Short list of what is left to try by hand, given to the owner
+- [x] Short list of what is left to try by hand, given to the owner

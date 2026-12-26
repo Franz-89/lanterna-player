@@ -5,7 +5,7 @@ description: The sphere pass of 360 video and the edit preview pass of the photo
 tags: [opengl, glow, sphere, edit-preview, parity, llvmpipe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T21:08:29+01:00
+timestamp: 2026-12-26T11:20:35+01:00
 covers: [core/src/gl_pass.rs, core/src/gl_pass/**, core/tests/gl_passes.rs, core/tests/fixtures/gl_pass/**, macos/ffi/src/gl_pass.rs]
 src_hash: 13bc42a0555e
 ---
@@ -24,6 +24,7 @@ CONTRACT:
 - Test inputs: `sphere_checks`, `edit_checks`, `edit_pass_for_checks`, `CHECK_CELLS` (public so that the three test hosts draw the same cases).
 - macOS: `macos/ffi/src/gl_pass.rs` exposes `SphereGlPass`, `EditGlPass` (its `prepare` asks the core player for the edit pass) and the check lists to Swift; the wrappers keep a failure for the session (`broken`) and tell the layer when the offscreen picture is new (`isEmpty`); the check lists and `EditGlPass.prepareCheck` are for `GLPassTests`.
 RULES:
+- Every value a shader works out must be finite, also on the side of a branch that is not taken: some drivers (virgl) work out both sides and blend them, and an infinite one (a power of 1.0 / 0.0) turned what was brighter than white black.
 - Every method that makes or draws something puts back the GL state it changed (a draw also puts back what `set_clean` forced); mpv's render context and the toolkit share the context.
 - The Rust passes never call out while holding a lock; the ffi wrappers hold their own mutex only around the pass.
 GOTCHAS:

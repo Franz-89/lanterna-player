@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T08:57:59+01:00
+timestamp: 2026-12-26T12:22:53+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -52,6 +52,7 @@ GOTCHAS:
   - Sleep timer question before suspend or shutdown: Windows shows a dialog on its own thread whose text is not updated each second (the notice over the video shows the seconds); Linux and macOS update the text. Windows and macOS always offer suspend and shutdown; Linux asks logind (asynchronously, unknown = unavailable) and leaves out what the system refuses, and the Flatpak needs `--system-talk-name=org.freedesktop.login1`. macOS is a sheet that brings back a minimised window or hidden app first, sends an Apple event to the login window (macOS may ask once for permission) and has no window → cancelled. "Then close Lanterna" closes the window on Windows and Linux and quits the app on macOS (closing the last window does not quit it there).
   - macOS: a video window keeps the video's shape while the user resizes it (Mac convention); Windows and Linux windows take any shape, only Picture-in-Picture is constrained.
   - macOS: without a remembered TV the Mac searches for TVs only from something the user did for casting, because the first search makes macOS ask for permission to use the local network.
+  - "Look for TVs automatically" off: on macOS opening the Cast to TV submenu searches (a menu there is filled as it opens, and opening it is asking for a TV); on Windows and Linux only the button and the submenu's "Look for TVs" do.
   - When Lanterna is killed, the ffmpeg jobs it started end at once on Windows (job object) and Linux (parent-death signal); macOS has no such setting, so there they run to their end.
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.

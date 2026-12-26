@@ -64,7 +64,7 @@ enum ConfirmDialog {
     }
 
     /// Shows the question with a check box under the text and returns the answer and the box. Blocks until
-    /// answered, or until `abort` is called for the returned alert (the question no longer applies).
+    /// answered, or until the question no longer applies (`SpeechUI.closeWithdrawn`).
     @MainActor
     static func askWithCheck(_ alert: NSAlert) -> (agreed: Bool, checked: Bool) {
         let agreed = alert.runModal() == .alertFirstButtonReturn

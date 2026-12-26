@@ -112,11 +112,22 @@ impl Inner {
             return glib::Propagation::Stop;
         }
         self.activity();
+        let system_key =
+            state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK);
+        let playing = self.s.borrow().wanted;
+        // The countdown of the next episode takes Esc and Enter before anything else.
+        if !system_key
+            && playing
+            && let Some(k) = to_key(key, keycode)
+            && self.next_prompt_key(k, mods_of(state), repeat)
+        {
+            return glib::Propagation::Stop;
+        }
         // The transcript panel takes the keys that move in it while its ring shows.
         if self.transcript_key(key, state, repeat) {
             return glib::Propagation::Stop;
         }
-        if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
+        if system_key {
             return glib::Propagation::Proceed;
         }
         let Some(k) = to_key(key, keycode) else {
@@ -157,10 +168,6 @@ impl Inner {
                 self.set_volume_by_key(v, unmute, casting);
                 return glib::Propagation::Stop;
             }
-        }
-        // The countdown of the next episode takes Esc and Enter before anything else.
-        if wanted && self.next_prompt_key(k, mods_of(state), repeat) {
-            return glib::Propagation::Stop;
         }
         let scope = KeyScope::for_state(wanted, self.profile());
         let Some(cmd) = input::map_key(k, mods_of(state), focus_active, scope) else {

@@ -5,9 +5,9 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T02:47:53+01:00
+timestamp: 2026-12-26T11:41:20+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: 96814f645356
+src_hash: a787eab2da2b
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
@@ -40,7 +40,8 @@ RULES:
 - Sessions and request numbers count from `FIRST_SESSION`, so they never meet those of the subtitles; `owner` gives `Both` for an event without a session. A read older than the lines held, one for a dropped entry and one that found nothing change nothing.
 - `current` is a binary search, asked at each frame; `Input::Playback` says `Changed` only when it moves.
 - `join` takes both lists ordered by start, in linear time: a translation belongs to the line with the same start and end within 1 ms, and is used once. Empty or equal to the original once trimmed ⇒ none (what could not be translated is saved as heard).
-- `line_at`: the last line that has started, also in the silence after it; `None` before the first.
+- `line_at`: the last line that has started, also in the silence after it; `None` before the first. A line counts from 0.1 s before its start (`EARLY`): a seek in an audio file may stop at the start of a packet (seen with libmpv 0.41), and a click on a line while paused must mark that line.
+- `TranscriptPanel::invoke` is the press of a screen reader: a click that leaves the focus ring as it was, so the keys do not go to the player.
 - Text is written as heard, leading dashes included; a line break inside a phrase becomes a space, so a phrase stays one line per language.
 - `to_txt`: no times, `\n` line ends, final newline when not empty; with translations, each under its phrase and an empty line between phrases.
 - `to_srt`: `speech::srt::write`; the translation is a second line of the same cue. An empty phrase or translation is left out, so a cue is not ended early.

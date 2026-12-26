@@ -5,9 +5,9 @@ description: The Mac side of the transcript of an audio file - the bridge that h
 tags: [speech, transcript, macos, panel, audio, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T08:09:53+01:00
+timestamp: 2026-12-26T11:31:42+01:00
 covers: [macos/ffi/src/transcript.rs, macos/ffi/src/transcript/**, macos/Sources/Lanterna/transcript/**, macos/Tests/LanternaTests/transcript/**]
-src_hash: 62fadf4d983f
+src_hash: 00e4637ec6d3
 ---
 PURPOSE: show and drive the transcript (features/transcript) on macOS, under the compact audio player (features/audio-mode).
 ENTRY: `macos/ffi/src/transcript.rs` (`Transcription`: the core `Controller` with the rules of core `transcript::shell`; `Panel`: core `TranscriptPanel`; `SpeechController::transcript_*`; records `TranscriptSnapshot`, `TranscriptCommand`; callback `TextMeasurer`)
@@ -23,9 +23,12 @@ CONTRACT: every call that can move the list takes a `TextMeasurer`; it is called
 RULES:
 - The heights the model has are measured with the font the text is drawn with (`TranscriptWords.height`).
 - The panel has the keys only while it shows its focus ring; a press anywhere, on the panel or off it, takes them away. Tab goes from the bar into the panel after its last stop (before its first going backwards) and out of it at its ends; Left and Right seek.
+- The countdown of the next episode has Esc and Return before the panel (`ControlsController.handle`), as on Windows and Linux.
 - A press on the panel neither drags the window nor fills the screen, and the wheel over it leaves the volume alone.
+- Under Settings or the gear the wheel over the panel does nothing, as on Windows and Linux.
 - The panel takes the pointer while the bar is hidden, and dims with the player under a side panel (Settings, the file conversion); Settings and the gear keep the keys and the screen reader's press, and nothing lights up under them (`coverChanged`).
 - Accessibility elements are kept by part (`TranscriptElement`) so VoiceOver keeps its place; its focus request goes to `transcriptFocus`, which scrolls the list and so brings further lines into the tree.
+- An `NSAccessibilityElement` made in code is disabled until `setAccessibilityEnabled(true)`: without it VoiceOver calls every line dimmed. The title and artist of `AudioView` do the same.
 - The tick timer runs only while the snapshot says `tickAfter`.
 - Every button has its whole words as tooltip and accessible name; the message has a tooltip only when it is cut; the words under a resting pointer follow the button or message.
 - Another file closes the panel's menu. A save keeps what the panel had when Save was pressed; with the panel closed meanwhile the outcome shows over the player, a failure as an error.

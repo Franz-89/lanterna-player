@@ -5,9 +5,9 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T21:31:46+01:00
+timestamp: 2026-12-26T11:03:01+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: 9150ed07a672
+src_hash: 507330544f96
 ---
 PURPOSE: run the shared speech engine on a Mac. `SpeechController` (an exported UniFFI object) drives the shared controllers of core `subtitles` and `transcript` (features/transcript-macos); Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
@@ -30,6 +30,7 @@ RULES:
 - Engines: `whisper-server` (+ `whisper-cli`) is built with Metal by `macos/tools/build-speech-runtime.sh` (whisper.cpp ships no macOS binaries); `llama-server` is the upstream llama.cpp macOS arm64 archive; both are pinned in the catalog (integrations/external-services), and a component that is not pinned is refused before any download.
 GOTCHAS:
 - `SpeechHost` methods can arrive on any thread: UI code must hop to main; `castActive` is mirrored from the cast controller.
+- The questions (`ask`, `autoAsk`, `confirmDelete`) are modal alerts run as a run loop block (`outsideTheMainQueue`), never inside a block of the main queue: that queue is serial, so the player's events, a file opened meanwhile and the withdrawal of the question would wait for the answer. `autoWithdraw` notes the id at once and ends the alert with `stopModal` when it is the one on top; `closeWithdrawn` runs again after each answer.
 - ffmpeg for audio chunks comes from `FfmpegLocator` (the bundled `Contents/Frameworks/ffmpeg` in release builds).
 - Anything cached for the translation (key, stamp) is the shared core cache; macOS adds nothing of its own.
 CHANGE: new menu state or message → `speech_ctl/types.rs` + `SpeechUI.swift` + i18n keys; what happens when → core `subtitles/controller/`; processes, chip, words → `speech/`; the runs → core. Verify: `cargo test -p lanterna-ffi speech` (`speech_ctl/tests.rs` drives a real player), `swift test` (`SpeechSettingsMergeTests`).
