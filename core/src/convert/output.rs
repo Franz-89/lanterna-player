@@ -23,6 +23,9 @@ mod tests;
 /// file name may have.
 const STEM_BYTES: usize = 207;
 const UNFINISHED_SUFFIX: &str = ".converting.tmp";
+/// What the name of a claim on its way to be removed ends with. Not that of a temporary file:
+/// what has this name may be a finished file, which clearing must not remove.
+const ASIDE_SUFFIX: &str = ".converting.aside";
 const JOURNAL_EXTENSION: &str = "journal";
 /// A journal that is not locked yet.
 const NEW_EXTENSION: &str = "new";
@@ -479,9 +482,10 @@ fn clear(file: &mut File, journal: &Path) {
             .or_insert_with_key(|folder| folder.is_dir());
         if !*there {
             away = true;
-        } else if (!claim || is_empty_file(path))
-            && let Err(e) = fs::remove_file(path)
-            && e.kind() != io::ErrorKind::NotFound
+        } else if let Err(e) = match claim {
+            true => remove_claim(path, |_| {}),
+            false => fs::remove_file(path),
+        } && e.kind() != io::ErrorKind::NotFound
         {
             log::warn!("convert: cannot remove {}: {e}", path.display());
             left = true;
@@ -496,6 +500,58 @@ fn clear(file: &mut File, journal: &Path) {
         && let Err(e) = fs::remove_file(journal)
     {
         log::warn!("convert: cannot remove {}: {e}", journal.display());
+    }
+}
+
+/// Where [`remove_claim`] is, told to what a test has step in there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moment {
+    /// The claim has been seen empty.
+    Seen,
+    /// It is out of its place, and not yet removed.
+    Aside,
+}
+
+/// Removes the empty file a claim made at `path`, never a file with something in it. A finished
+/// file may take that name at any moment, of this process or of another, and there is no removal
+/// of a file only while it is empty: so it is first moved to a name of its own, where nothing else
+/// writes, and looked at there.
+fn remove_claim(path: &Path, mut at: impl FnMut(Moment)) -> io::Result<()> {
+    if !is_empty_file(path) {
+        return Ok(());
+    }
+    at(Moment::Seen);
+    let random = getrandom::u64().map_err(io::Error::other)?;
+    let aside = folder(path).join(format!(".{random:016x}{ASIDE_SUFFIX}"));
+    fs::rename(path, &aside)?;
+    at(Moment::Aside);
+    if is_empty_file(&aside) {
+        fs::remove_file(&aside)
+    } else {
+        put_back(&aside, path).inspect_err(|_| {
+            log::warn!("convert: a finished file is left as {}", aside.display());
+        })
+    }
+}
+
+/// Gives the file at `aside` the name `path` again, or that name with a number when it has been
+/// taken meanwhile: the name is claimed first, so that nothing is replaced.
+fn put_back(aside: &Path, path: &Path) -> io::Result<()> {
+    let stem = path.file_stem().unwrap_or(OsStr::new("file"));
+    let extension = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+    let mut number = 1;
+    loop {
+        let target = numbered(folder(path), stem, number, extension);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(_) => return fs::rename(aside, &target),
+            Err(e) if fs::symlink_metadata(&target).is_err() => return Err(e),
+            // A file or a folder has the name.
+            Err(_) => number += 1,
+        }
     }
 }
 

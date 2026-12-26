@@ -577,3 +577,84 @@ fn a_disk_that_stays_away_is_forgotten_after_30_days() {
     drop(Journal::open(cache.path()).unwrap());
     assert!(!journal.exists());
 }
+
+/// An empty claim in `dir` and a finished file that waits to take its name.
+fn claim_and_finished(dir: &Path) -> (PathBuf, PathBuf) {
+    let (claim, finished) = (dir.join("song.wav"), dir.join("finished"));
+    fs::write(&claim, b"").unwrap();
+    fs::write(&finished, b"made").unwrap();
+    (claim, finished)
+}
+
+/// What the files of `dir` hold, sorted.
+fn contents(dir: &Path) -> Vec<Vec<u8>> {
+    let mut held: Vec<Vec<u8>> = listing(dir)
+        .iter()
+        .map(|name| fs::read(dir.join(name)).unwrap())
+        .collect();
+    held.sort_unstable();
+    held
+}
+
+#[test]
+fn a_claim_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claim, finished) = claim_and_finished(dir.path());
+    fs::remove_file(finished).unwrap();
+    remove_claim(&claim, |_| {}).unwrap();
+    assert_eq!(listing(dir.path()), [] as [&str; 0]);
+}
+
+#[test]
+fn a_file_that_takes_the_place_of_a_claim_being_removed_is_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claim, finished) = claim_and_finished(dir.path());
+    remove_claim(&claim, |moment| {
+        if moment == Moment::Seen {
+            fs::rename(&finished, &claim).unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(listing(dir.path()), ["song.wav"]);
+    assert_eq!(fs::read(&claim).unwrap(), b"made");
+}
+
+#[test]
+fn a_file_put_back_never_takes_the_place_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claim, finished) = claim_and_finished(dir.path());
+    remove_claim(&claim, |moment| match moment {
+        Moment::Seen => fs::rename(&finished, &claim).unwrap(),
+        Moment::Aside => fs::write(&claim, b"another").unwrap(),
+    })
+    .unwrap();
+    assert_eq!(listing(dir.path()), ["song (2).wav", "song.wav"]);
+    assert_eq!(
+        contents(dir.path()),
+        [b"another".to_vec(), b"made".to_vec()]
+    );
+}
+
+#[test]
+fn a_clearing_that_races_the_publishing_loses_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for _ in 0..6000 {
+        let (claim, finished) = claim_and_finished(dir.path());
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                both.wait();
+                // A virus scanner or the clearing itself may hold the claim for a moment.
+                while fs::rename(&finished, &claim).is_err() {
+                    std::thread::yield_now();
+                }
+            });
+            both.wait();
+            let _ = remove_claim(&claim, |_| {});
+        });
+        assert_eq!(contents(dir.path()), [b"made".to_vec()]);
+        for name in listing(dir.path()) {
+            fs::remove_file(dir.path().join(name)).unwrap();
+        }
+    }
+}
