@@ -4,13 +4,13 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 
 ## Transcript of an audio file
 
-Open an audio file with speech and press **Transcript** in the bar. Windows was tried on one PC with models already there and a stand-in model for the translation; the Mac and Linux apps have not been run at all.
+Open an audio file with speech and press **Transcript** in the bar. Windows was tried on one PC with models already there and a stand-in model for the translation. On 2026-12-26 the Linux app was tried in a virtual machine with GNOME on Wayland, and the macOS app in the background on an isolated copy, both with the real models.
 
 ### Not tried by anyone yet
 
-- [ ] First use on a clean computer: the question names the engine, the model, their sizes and the folder; No downloads nothing; Yes shows the percentage, then the transcript starts. A film afterwards asks nothing. Cut the network during a download: the message is understandable and trying again works.
-- [ ] Translation with the real model (Hy-MT3): read the download question, then check that the text is good, and that every translation sits under its own line (for example an interview from 0:25 to 1:05, and a Korean or Japanese recording). No stray " /" at the end of lines.
-- [ ] Listen to the text of a few recordings: no invented or repeated words, times that match. A song or an instrumental says no speech was found, or nearly so.
+- [x] First use on a clean computer: the question names the engine, the model, their sizes and the folder; No downloads nothing; Yes shows the percentage, then the transcript starts. A film afterwards asks nothing. Cut the network during a download: the message is understandable and trying again works. (tried on Linux on 2026-12-26, with the network cut during a download; on macOS the downloads)
+- [ ] Translation with the real model (Hy-MT3): read the download question, then check that the text is good, and that every translation sits under its own line (for example an interview from 0:25 to 1:05, and a Korean or Japanese recording). No stray " /" at the end of lines. (done: Italian to English on Linux with the light model, English to Italian on macOS with the accurate one, every translation under its line; open: a long interview, Korean and Japanese)
+- [ ] Listen to the text of a few recordings: no invented or repeated words, times that match. A song or an instrumental says no speech was found, or nearly so. (done: made-up voices in English and Italian; pure tones gave only "(Bell)" and "(soft music)"; open: real recordings)
 - [ ] After a transcript translation, open a film with automatic translation on: it starts as usual. Stop a film translation from the menu.
 - [ ] Narrator, VoiceOver and Orca read the lines, the message and the buttons, and say when a text or a translation is ready.
 - [ ] Cast with the panel open: the current line follows the TV, Translate and the spoken language are off, and a run at work stops with its text kept.
@@ -25,15 +25,15 @@ Open an audio file with speech and press **Transcript** in the bar. Windows was 
 ### macOS
 
 - [ ] The Transcript button and menu entry show for audio files, not for video or pictures.
-- [ ] Open the panel near the lower edge of the screen, and on a second screen left of or below the main one: the window stays on screen and on that screen.
+- [ ] Open the panel near the lower edge of the screen, and on a second screen left of or below the main one: the window stays on screen and on that screen. (not tried)
 - [ ] Drag the lower edge: it stops at the minimum and at the screen; quit and reopen, the height comes back. Drag only the width: the height does not change.
-- [ ] Full screen and back with the panel open; the next audio file keeps it; a video closes it.
+- [ ] Full screen and back with the panel open; the next audio file keeps it; a video closes it. (done: the next file keeps it, a video closes it; open: full screen)
 - [ ] On a long file, lines appear while it works, the current one is marked and followed, and scrolling by trackpad and wheel is smooth, without jumps while text arrives.
-- [ ] A file with no speech says so. Press Transcribe with no model, change file, then answer yes: nothing starts.
-- [ ] Translate, show and hide the translation, Stop, choose the spoken language; the translation language comes back after a restart.
+- [ ] A file with no speech says so. Press Transcribe with no model, change file, then answer yes: nothing starts. (done: a file opened while the question is on screen loads and ends the run; open: a file with no speech)
+- [ ] Translate, show and hide the translation, Stop, choose the spoken language; the translation language comes back after a restart. (done: Translate and what it shows; open: the rest)
 - [ ] Film subtitles still generate and translate, also after a transcript and while one is at work.
-- [ ] Copy; Save as plain text and SRT (the extension follows the pop-up, the folder is the audio's); saving where writing is not allowed shows an error and leaves the old file.
-- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Space, Return, Esc; after a mouse click Space is pause again.
+- [ ] Copy; Save as plain text and SRT (the extension follows the pop-up, the folder is the audio's); saving where writing is not allowed shows an error and leaves the old file. (done: Copy, plain text in the folder of the audio; open: SRT and a folder that cannot be written)
+- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Space, Return, Esc; after a mouse click Space is pause again. (done: Tab, Shift+Tab, Esc back to the button, a click on a line; open: the other keys)
 - [ ] Clicks and double clicks on the panel neither move the window nor go full screen; the wheel does not change the volume; a right click does nothing unexpected.
 - [ ] Tooltips on buttons and on a cut message; change the interface language with the panel open.
 - [ ] On an Intel Mac, the panel says that the speech components are not available, not that the file cannot be transcribed.
@@ -42,19 +42,19 @@ Open an audio file with speech and press **Transcript** in the bar. Windows was 
 
 Try X11 and Wayland, and the Flatpak besides a build outside it (only that build can translate).
 
-- [ ] The compact bar has the Transcript button for audio only. Opening grows the window downwards; closing gives back the small height, which cannot be changed by hand.
-- [ ] Resize the open window: the panel follows, and the height comes back after reopening and restarting.
-- [ ] Wayland: tile the window with the panel open, also on a small screen: the panel takes what is left, nothing keeps resizing, and the tiled height is not remembered.
-- [ ] Maximize and full screen with the panel open, then back: hidden in full screen, back afterwards.
-- [ ] Start, Stop, Continue: the percentage shows, lines appear, the playing one is followed; a click on a line jumps there, also while casting.
-- [ ] The spoken language and Translate menus open at their buttons; keys return to the window when they close; a new file closes them.
-- [ ] Tooltips sit above the buttons; the message has one only when it is cut.
-- [ ] Wheel and touchpad over the panel scroll it, not the volume; a press or double click on it does not move the window, pause or go full screen.
-- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Enter, Space, Esc; Left and Right seek; Esc returns to the Transcript button.
-- [ ] Copy; save as `.txt` and `.srt`. In the Flatpak the file appears where chosen, also when it replaces a longer one.
-- [ ] Flatpak: choosing a translation says why it cannot, and downloads nothing.
-- [ ] Film subtitles as before; open an audio file after a video and a video after an audio file while a run is at work.
-- [ ] Change the interface language with the panel open; open Settings over it.
+- [x] The compact bar has the Transcript button for audio only. Opening grows the window downwards; closing gives back the small height, which cannot be changed by hand.
+- [x] Resize the open window: the panel follows, and the height comes back after reopening and restarting.
+- [ ] Wayland: tile the window with the panel open, also on a small screen: the panel takes what is left, nothing keeps resizing, and the tiled height is not remembered. (done at 1600 x 1000; GNOME gives the window back the size it had before the last full screen; open: a small screen)
+- [x] Maximize and full screen with the panel open, then back: hidden in full screen, back afterwards.
+- [ ] Start, Stop, Continue: the percentage shows, lines appear, the playing one is followed; a click on a line jumps there, also while casting. (done, casting apart)
+- [ ] The spoken language and Translate menus open at their buttons; keys return to the window when they close; a new file closes them. (done, but for a new file closing them)
+- [ ] Tooltips sit above the buttons; the message has one only when it is cut. (done on the buttons; open: a cut message)
+- [x] Wheel and touchpad over the panel scroll it, not the volume; a press or double click on it does not move the window, pause or go full screen. (with the wheel)
+- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Enter, Space, Esc; Left and Right seek; Esc returns to the Transcript button. (done: Tab, End, Enter, Esc back to the button; open: the other keys)
+- [ ] Copy; save as `.txt` and `.srt`. In the Flatpak the file appears where chosen, also when it replaces a longer one. (done outside the Flatpak: both formats, over a longer file, and a folder that cannot be written keeps the old file. The file dialog of GNOME 51 crashes by itself when the name offered exists already)
+- [x] Flatpak: choosing a translation says why it cannot, and downloads nothing.
+- [x] Film subtitles as before; open an audio file after a video and a video after an audio file while a run is at work.
+- [ ] Change the interface language with the panel open; open Settings over it. (done: Settings)
 
 ## Start here: macOS and Linux level with Windows
 
@@ -87,23 +87,23 @@ A release build shows the entry only when started with the environment variable 
 
 ## File conversion (Linux)
 
-Nothing of the Linux panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`; the Flatpak, after quitting one that runs, with `flatpak run --env=LANTERNA_CONVERT=1 io.github.franz_89.lanterna-player`.
+Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines are what is left. A release build shows the entry only when started with `LANTERNA_CONVERT=1`; the Flatpak, after quitting one that runs, with `flatpak run --env=LANTERNA_CONVERT=1 io.github.franz_89.lanterna-player`.
 
 - [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
-- [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected.
+- [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected. (done: folders of songs, pictures and episodes, a film to MP4 and WebM, "Show in folder"; open: "Add files", WAV)
 - [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the film (opened).
-- [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file.
-- [ ] A file that fails: add two songs, delete one in the file manager, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
+- [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file. (done: the notice, "No", and GNOME is asked not to suspend; open: "Yes")
+- [x] A file that fails: add two songs, delete one in the file manager, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
-- [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished.
-- [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start.
+- [x] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished. (tried with SIGTERM)
+- [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start. (done: "beside the originals" asks for a folder, a chosen one gets the files, also after a restart; open: files by picker and by drag)
 
 ## File conversion (macOS)
 
-Nothing of the Mac panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`: quit a running one, then `open -n --env LANTERNA_CONVERT=1 /Applications/Lanterna.app`.
+Tried on 2026-12-26 in the background, on an isolated copy; the open lines are what is left. A release build shows the entry only when started with `LANTERNA_CONVERT=1`: quit a running one, then `open -n --env LANTERNA_CONVERT=1 /Applications/Lanterna.app`.
 
-- [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once.
-- [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected.
+- [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once. (done: from the File menu, in a wide, a short and a narrow window, scrolling, Esc)
+- [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected. (done: a film to M4A and a HEIC photo to JPG beside them)
 - [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the picture (opened).
 - [ ] A file that fails: add two songs, delete one in the Finder, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Convert beside files in Desktop, Documents, Downloads and on an external disk: macOS may ask for access; after "Don't Allow" the panel asks for a folder and no half-written file is left.
@@ -479,11 +479,11 @@ Short checks on real devices. Everything below should look and behave as before.
 
 ### Linux
 
-- [ ] Play a video with a media panel open (a phone, or the desktop's), then open a missing file: the error shows, the video goes on and the panel keeps its title and cover. Open a file named `address.mp4` that does not exist: the notice is the file one, not the network one.
+- [x] Play a video with a media panel open (a phone, or the desktop's), then open a missing file: the error shows, the video goes on and the panel keeps its title and cover. Open a file named `address.mp4` that does not exist: the notice is the file one, not the network one. (with a song)
 - [ ] With Orca on, move through the menus: each entry is read with its name and state.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
-- [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
-- [ ] Open a folder of three files and switch the repeat mode to the folder: on the last file the Next button of the desktop media panel (and the keyboard key) is available and plays the first; switch repeat off and it goes grey again. Do the same toggling shuffle.
+- [x] Play audio with a cover: the media panel of the desktop shows the cover picture. (read from the MPRIS data)
+- [ ] Open a folder of three files and switch the repeat mode to the folder: on the last file the Next button of the desktop media panel (and the keyboard key) is available and plays the first; switch repeat off and it goes grey again. Do the same toggling shuffle. (done from the MPRIS data; open: shuffle)
 - [ ] Open a stream whose length is unknown at first: when the length is known the media panel shows it without seeking.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
 
@@ -505,7 +505,7 @@ macOS (tried in the running app on 2026-12-25, in the background on an isolated 
 - [x] Let the countdown of Next episode end, also in Picture-in-Picture (files longer than 30 seconds): the next episode starts.
 - [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button.
 - [ ] In Settings turn off "Look for TVs automatically", restart Lanterna and open a video: no cast button appears, and Cast to TV in the menu offers only "Look for TVs". Choose it (on a Mac, opening the submenu searches): the TV is found and casting works. Turn the setting on again: the TV appears by itself.
-- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear. During the try of 2026-12-25 one search started by itself, just after a video was opened with the window in the Dock; it did not happen again and the cause is not known, so look for a question that comes without opening "Cast to TV".
+- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear. No question may come from a ⌘ shortcut or from opening a file: until 2026-12-26 AppKit's look through the menus for a shortcut started a search.
 
 Linux (tried on a virtual screen, not on a real desktop):
 
