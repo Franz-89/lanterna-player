@@ -33,7 +33,7 @@ const TYPE_LONG: u16 = 4;
 const APPLE_NOTE: &[u8] = b"Apple iOS\0";
 const APPLE_CONTENT_ID: u16 = 0x0011;
 /// The most an EXIF segment of a JPEG can hold after its header.
-pub(super) const MAX_JPEG_EXIF: usize = 65_535 - 2 - 6;
+pub(in crate::image) const MAX_JPEG_EXIF: usize = 65_535 - 2 - 6;
 /// Largest block taken in; the readers of the files stop at the same size.
 const MAX_BLOCK: usize = 16 * 1024 * 1024;
 

@@ -3,15 +3,18 @@
 
 mod draw;
 pub(crate) mod drop_target;
+#[cfg(test)]
+mod tests;
 mod ui;
 
 pub use draw::draw;
 
 pub use lanterna_core::panels::convert::*;
 
+use std::path::PathBuf;
 use std::time::Instant;
 
-use lanterna_core::convert::Session;
+use lanterna_core::convert::{Session, Start};
 
 use crate::platform::sleep_guard::SleepGuard;
 
@@ -29,4 +32,10 @@ pub(crate) struct ConvertState {
     agreed: bool,
     /// The panel was opened on the start screen, whose button takes the focus back.
     pub(crate) from_start: bool,
+}
+
+/// What "Convert" does: the person may have changed the track since the file was listed.
+fn start(session: &mut Session, heard: Option<(Vec<PathBuf>, Option<i64>)>) -> Start {
+    session.set_open_file(heard);
+    session.start()
 }

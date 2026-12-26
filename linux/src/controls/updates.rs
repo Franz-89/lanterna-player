@@ -28,6 +28,19 @@ impl Inner {
     // ------------------------------------------------------------------ controller updates
 
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
+        // What the inhibitor of the screen follows; the controller has the new state already.
+        if matches!(
+            update,
+            Update::Loaded(_)
+                | Update::State
+                | Update::Ended(_)
+                | Update::Failed(_)
+                | Update::Error(_)
+                | Update::PlayFailed { .. }
+                | Update::OpenFailed { .. }
+        ) {
+            self.convert_playing();
+        }
         match update {
             Update::Loaded(info) => {
                 // Its picture is no longer on screen.
@@ -253,6 +266,8 @@ impl Inner {
             s.last_activity = Instant::now();
             first
         };
+        // The parts of a split recording are known only now.
+        self.convert_hear();
         self.sync_playlist();
         if first || !self.s.borrow().controls_visible {
             // The video appears now: no fade, and no flash of a header that was fully visible.
@@ -411,6 +426,7 @@ impl Inner {
         }
         self.speech_state();
         self.intro_state_changed();
+        self.convert_sound_state(st.path.as_deref(), st.audio_track);
         self.sync_bar();
         self.sync_working();
     }

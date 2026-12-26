@@ -68,6 +68,13 @@ final class ConvertController: NSObject {
         guard let scene = converter.scene() else { return }
         let view = overlay.openConvert(scene)
         view?.content.input = self
+        soundChanged()
+    }
+
+    /// The open file or its sound track changed: the panel is told which sound is heard, the one that is converted.
+    func soundChanged() {
+        guard let converter, panel != nil else { return }
+        converter.hear(player: controls.hasMedia ? controls.player?.player : nil)
         sync()
     }
 
@@ -105,6 +112,7 @@ final class ConvertController: NSObject {
     /// Hands the session as it is now to the panel and to what follows it.
     private func sync() {
         guard let converter else { return }
+        playbackChanged()
         hold(converter.running())
         // What was agreed holds for the batch it was asked about.
         if !converter.busy() { agreed = false }
@@ -263,6 +271,22 @@ final class ConvertController: NSObject {
         case .spoken: Announcer.say(notice.text, from: panel)
         case .message(let warning): controls.osd(notice.text, severity: warning ? .warning : .info)
         }
+    }
+
+    /// Tells the session whether a video plays or is cast, which leaves the batch less of the computer.
+    func playbackChanged() {
+        converter?.setPlaying(playing: playsVideo)
+    }
+
+    /// Whether a picture moves in the window or a file is cast to a TV.
+    private var playsVideo: Bool {
+        if controls.cast.isActive { return true }
+        guard controls.hasMedia, let info = controls.info else { return false }
+        let state = controls.state
+        let awake = keepAwake(
+            hasMedia: true, profile: info.profile, paused: state.paused, eofReached: state.eofReached,
+            slideshow: state.slideshow || state.motion)
+        return awake == .display
     }
 
     private func hold(_ running: Bool) {

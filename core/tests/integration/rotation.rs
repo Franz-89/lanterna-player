@@ -142,6 +142,21 @@ fn shot(f: &Fixture, dir: &Path, name: &str) -> (u32, u32, Vec<u8>) {
     read_png(&path)
 }
 
+/// The picture on screen once two shots in a row agree: what has just changed is drawn a little
+/// after mpv says it.
+fn settled_shot(f: &Fixture, dir: &Path, name: &str) -> (u32, u32, Vec<u8>) {
+    let mut last = shot(f, dir, name);
+    wait_for(30, "a picture that stays", || {
+        // Apart enough that two frames from before the change are not taken for a settled one.
+        std::thread::sleep(Duration::from_millis(250));
+        let next = shot(f, dir, name);
+        let same = next == last;
+        last = next;
+        same
+    });
+    last
+}
+
 #[test]
 fn rotation_is_saved_a_moment_after_the_turn_and_the_view_never_reloads() {
     run_mpv(90, |dll| {
@@ -780,7 +795,7 @@ fn rotation_hdr_rendering_of_a_heic_made_after_the_save_is_turned_once() {
                         prop(&f, "video-params/gamma") == "pq"
                     });
                     assert_eq!(f.player.image_view(), view, "{what}");
-                    rendered.push(shot(&f, dir.path(), "rendered.png"));
+                    rendered.push(settled_shot(&f, dir.path(), "rendered.png"));
                     assert!(f.rec.errors.lock().unwrap().is_empty(), "{what}");
                     f.player.shutdown();
                     #[allow(clippy::permissions_set_readonly_false)]

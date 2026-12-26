@@ -8,8 +8,10 @@ use crate::convert::{
     Choice, Destination, Failure, Format, Group, Kind, Loss, Phase, Progress, Quality, Refusal,
     Summary, View, Warning,
 };
-use crate::panels::tests::{set_language, setting, t};
+use crate::panels::tests::{set_language, setting, t, t_in};
+use crate::panels::text::text_ids;
 use crate::panels::{PanelKey, playlist::PlaylistPanel};
+use crate::settings::ui_language::UI_LANGUAGES;
 use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 
 const HEIGHT: f32 = 700.0;
@@ -38,6 +40,8 @@ fn group(kind: Kind, count: usize, format: Format) -> Group {
             format,
             quality: Quality::High,
         },
+        waiting: false,
+        copied: 0,
     }
 }
 
@@ -178,6 +182,24 @@ fn sound_only_formats_stand_on_their_own_line() {
     }
     let p = part(&panel, Part::Format(Kind::Video, 5));
     assert_eq!(p.name, "Video (1), Sound only, MP3");
+}
+
+/// While no video can be written, a group of videos offers its sound only.
+#[test]
+fn a_video_group_of_sound_formats_reads_whole() {
+    let mut view = choosing();
+    let mut videos = group(Kind::Video, 2, Format::Mp3);
+    videos.formats = Format::all_for(Kind::Audio).to_vec();
+    view.groups = vec![videos];
+    let panel = panel(view);
+    let read: Vec<String> = panel.blocks().into_iter().map(|b| b.text).collect();
+    let at = |text: &str| read.iter().position(|t| t == text).unwrap();
+    assert!(at("Video (2)") < at("Sound only"));
+    assert!(at("Sound only") < at("Quality"));
+    let first = part(&panel, Part::Format(Kind::Video, 0));
+    assert_eq!(first.text, "MP3");
+    assert_eq!(first.selected, Some(true));
+    assert_eq!(first.name, "Video (2), Sound only, MP3");
 }
 
 #[test]
@@ -585,6 +607,30 @@ fn quality_buttons_are_as_wide_as_their_words_need() {
 }
 
 #[test]
+fn qualities_side_by_side_are_one_control() {
+    let mut view = choosing();
+    view.groups.truncate(1);
+    let mut panel = panel(view);
+    let parts = qualities(&panel);
+    let (first, last) = (parts[0].rect, parts[2].rect);
+    assert!(parts.iter().all(|p| p.joined));
+    assert!(!part(&panel, Part::Convert).joined);
+    assert_eq!(
+        panel.frames(),
+        [Rect::new(first.x, first.y, last.right() - first.x, first.h)]
+    );
+    // It scrolls with them.
+    panel.set_size(SETTINGS_W, 120.0);
+    panel.scroll = 10.0;
+    assert_eq!(panel.frames()[0].y, qualities(&panel)[0].rect.y);
+    panel.set_size(PlaylistPanel::width_for(200.0), HEIGHT);
+    set_language("es");
+    panel.set_size(PlaylistPanel::width_for(200.0), HEIGHT);
+    assert!(qualities(&panel).iter().all(|p| !p.joined));
+    assert_eq!(panel.frames(), []);
+}
+
+#[test]
 fn a_folder_being_listed_is_said() {
     let mut view = choosing();
     view.scanning = true;
@@ -722,6 +768,154 @@ fn a_group_with_nothing_to_write_says_so() {
             .iter()
             .any(|p| matches!(p, Part::Format(..) | Part::Quality(..)))
     );
+}
+
+#[test]
+fn each_loss_is_said_in_words_of_its_own() {
+    let mut view = choosing();
+    view.warnings = [
+        Loss::Cover,
+        Loss::Chapters,
+        Loss::Channels,
+        Loss::Tags,
+        Loss::Damaged,
+    ]
+    .map(|loss| Warning { loss, files: 2 })
+    .to_vec();
+    let panel = panel(view);
+    for text in [
+        "Without the cover: 2",
+        "Without the chapters: 2",
+        "With fewer sound channels: 2",
+        "Without some information: 2",
+        "Damaged, converted as far as possible: 2",
+    ] {
+        assert_eq!(says(&panel, text), 1, "{text}");
+    }
+}
+
+/// A song without some tags and a picture without some information are told with the same words.
+#[test]
+fn two_losses_of_the_same_words_are_one_line() {
+    let of = |loss, files| Warning { loss, files };
+    let mut view = choosing();
+    view.warnings = vec![of(Loss::Tags, 2), of(Loss::Cover, 1), of(Loss::Metadata, 3)];
+    let before = panel(view);
+    let lost = [Loss::Metadata, Loss::Tags, Loss::Cover, Loss::Tags];
+    let after = panel(done(Summary {
+        lost: lost.map(|loss| (PathBuf::from("a"), loss)).to_vec(),
+        ..summary()
+    }));
+    for (panel, files) in [(before, 5), (after, 3)] {
+        let line = format!("Without some information: {files}");
+        assert_eq!(says(&panel, &line), 1, "{line}");
+        assert_eq!(says(&panel, "Without the cover: 1"), 1);
+        let blocks = panel.blocks();
+        let lines = blocks
+            .iter()
+            .filter(|b| b.text.starts_with("Without some information"));
+        assert_eq!(lines.count(), 1);
+    }
+}
+
+/// The loss after `loss`, from the first one to the last. A new one does not compile until it has
+/// its place here, and so is asked for its words below.
+fn loss_after(loss: Option<Loss>) -> Option<Loss> {
+    use Loss::*;
+    let Some(loss) = loss else { return Some(Cover) };
+    match loss {
+        Cover => Some(Chapters),
+        Chapters => Some(Transparency),
+        Transparency => Some(Hdr),
+        Hdr => Some(Clip),
+        Clip => Some(Animation),
+        Animation => Some(Metadata),
+        Metadata => Some(Depth),
+        Depth => Some(Colours),
+        Colours => Some(Channels),
+        Channels => Some(Tags),
+        Tags => Some(OtherVideos),
+        OtherVideos => Some(DolbyVision),
+        DolbyVision => Some(SubtitleStyle),
+        SubtitleStyle => Some(PictureSubtitles),
+        PictureSubtitles => Some(Subtitles),
+        Subtitles => Some(Spherical),
+        Spherical => Some(Forced),
+        Forced => Some(Data),
+        Data => Some(SoundTracks),
+        SoundTracks => Some(Alpha),
+        Alpha => Some(Damaged),
+        Damaged => None,
+    }
+}
+
+/// The same for the reasons a file is never converted.
+fn refusal_after(refusal: Option<&Refusal>) -> Option<Refusal> {
+    use Refusal::*;
+    let Some(refusal) = refusal else {
+        return Some(NotMedia);
+    };
+    match refusal {
+        NotMedia => Some(NoSound),
+        NoSound => Some(NoVideo),
+        NoVideo => Some(Protected),
+        Protected => Some(Network),
+        Network => Some(Unreadable(String::new())),
+        Unreadable(_) => Some(Unsupported(String::new())),
+        Unsupported(_) => Some(TooLarge),
+        TooLarge => Some(TooLong),
+        TooLong => Some(NotOffered(Format::Jpg)),
+        NotOffered(_) => Some(NeedsHardware),
+        NeedsHardware => Some(NoMemory),
+        NoMemory => Some(Hdr),
+        Hdr => Some(DolbyVisionOnly),
+        DolbyVisionOnly => Some(Camera360),
+        Camera360 => Some(TooLongForGif),
+        TooLongForGif => Some(Colours),
+        Colours => None,
+    }
+}
+
+fn every_loss() -> impl Iterator<Item = Loss> {
+    std::iter::successors(loss_after(None), |&loss| loss_after(Some(loss)))
+}
+
+fn every_refusal() -> impl Iterator<Item = Refusal> {
+    std::iter::successors(refusal_after(None), |refusal| refusal_after(Some(refusal)))
+}
+
+#[test]
+fn every_loss_and_refusal_has_words_in_every_language() {
+    let mut ids: Vec<_> = every_loss().map(loss_id).collect();
+    for refusal in every_refusal() {
+        let id = failure_id(&Failure::Refused(refusal.clone()));
+        // A format is refused this way only where the build lacks its encoder or muxer, and such a
+        // format is not offered, so there is nothing more to say of it.
+        let vague = matches!(refusal, Refusal::NotOffered(_));
+        assert_eq!(id == "convert_error", vague, "{refusal:?}: {id}");
+        ids.push(id);
+    }
+    for id in ids {
+        assert!(text_ids().contains(&id), "{id}");
+        for (code, _) in UI_LANGUAGES {
+            let words = t_in(code, id);
+            assert!(!words.is_empty() && words != id, "{code}: {id}");
+        }
+    }
+}
+
+#[test]
+fn every_loss_has_words_of_its_own() {
+    set_language("en");
+    let mut said = Vec::new();
+    for loss in every_loss() {
+        let id = loss_id(loss);
+        assert!(!said.contains(&id), "{loss:?} says {id}");
+        // Of the colours of a GIF its words say how many it has.
+        let counted = t(id).contains("{count}");
+        assert_eq!(counted, loss != Loss::Colours, "{loss:?}: {}", t(id));
+        said.push(id);
+    }
 }
 
 #[test]
@@ -895,6 +1089,16 @@ fn a_destination_refused_has_a_notice() {
 }
 
 #[test]
+fn a_gif_of_a_picture_has_no_quality_to_choose() {
+    let mut view = choosing();
+    view.groups = vec![group(Kind::Picture, 1, Format::Gif)];
+    let gif = panel(view.clone());
+    assert!(!ids(&gif).iter().any(|p| matches!(p, Part::Quality(..))));
+    view.groups = vec![group(Kind::Picture, 1, Format::Avif)];
+    assert!(ids(&panel(view)).contains(&Part::Quality(Kind::Picture, 2)));
+}
+
+#[test]
 fn the_session_is_taken_in_at_most_once_a_frame() {
     let t0 = Instant::now();
     assert_eq!(frame_wait(None, t0), None);
@@ -931,4 +1135,60 @@ fn done_says_what_the_new_files_are_without() {
     assert!(at(BlockId::Lost(Loss::Chapters)) < at(BlockId::Lost(Loss::Cover)));
     let cover = &blocks[at(BlockId::Lost(Loss::Cover))];
     assert!(cover.rect.bottom() <= part(&panel, Part::ShowFolder).rect.y);
+}
+
+#[test]
+fn a_group_that_waits_for_the_card_says_so() {
+    let mut view = choosing();
+    view.groups = vec![Group {
+        formats: Vec::new(),
+        waiting: true,
+        ..group(Kind::Video, 1, Format::Mp4)
+    }];
+    view.can_start = false;
+    let panel = panel(view);
+    assert_eq!(says(&panel, "Getting ready…"), 1);
+    assert!(!ids(&panel).iter().any(|p| matches!(p, Part::Format(..))));
+}
+
+#[test]
+fn the_videos_copied_are_said_in_their_group() {
+    let copied = |count| {
+        let mut view = choosing();
+        view.groups[2].copied = count;
+        panel(view)
+    };
+    let panel = copied(3);
+    let blocks = panel.blocks();
+    let note = blocks.iter().find(|b| b.id == BlockId::Copied).unwrap();
+    assert_eq!(note.text, "Without loss: 3");
+    let at = |id| blocks.iter().find(|b| b.id == id).unwrap().rect.y;
+    assert!(at(BlockId::Copied) > at(BlockId::Quality(Kind::Video)));
+    assert!(at(BlockId::Copied) < at(BlockId::SaveIn));
+    assert!(!copied(0).blocks().iter().any(|b| b.id == BlockId::Copied));
+}
+
+#[test]
+fn the_end_says_what_was_encoded_without_the_card() {
+    let ended = |without_card| {
+        shown(&panel(done(Summary {
+            without_card,
+            ..summary()
+        })))
+    };
+    let text = "Encoded without the graphics card: 2".to_string();
+    assert!(ended(2).contains(&text));
+    assert!(!ended(0).iter().any(|t| t.starts_with("Encoded without")));
+}
+
+#[test]
+fn a_file_too_long_for_its_format_says_so() {
+    let mut summary = summary();
+    summary.failed = vec![(
+        PathBuf::from("music/concert.flac"),
+        Failure::Refused(Refusal::TooLong),
+    )];
+    let panel = panel(done(summary));
+    let why = "The file is too long for this format";
+    assert_eq!(part(&panel, Part::Failure(0)).detail, why);
 }

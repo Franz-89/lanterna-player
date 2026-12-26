@@ -15,14 +15,16 @@ const MAX_EXTRA: usize = 1024 * 1024;
 
 /// What the segments before the scan say.
 #[derive(Debug, Default)]
-pub(super) struct Headers {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) components: u8,
+pub(in crate::image) struct Headers {
+    pub(in crate::image) width: u32,
+    pub(in crate::image) height: u32,
+    pub(in crate::image) components: u8,
     /// The TIFF payload of the first EXIF segment.
     pub(super) exif: Option<Vec<u8>>,
     /// The ICC profile, put together from its chunks.
     pub(super) icc: Option<Vec<u8>>,
+    /// There are chunks that make no profile ([`tolerant_headers`]).
+    pub(super) icc_damaged: bool,
     /// The payloads of the APP13 segments.
     pub(super) photoshop: Vec<Vec<u8>>,
     /// The comment segments.
@@ -36,7 +38,17 @@ fn damaged(why: &str) -> CoreError {
 }
 
 /// Walks the segments of `data` up to the scan.
-pub(super) fn headers(data: &[u8]) -> Result<Headers> {
+pub(in crate::image) fn headers(data: &[u8]) -> Result<Headers> {
+    walk(data, false)
+}
+
+/// [`headers`] of a picture that is converted: bytes between the segments that belong to none are
+/// passed over, as the decoder does, and a damaged profile is left out.
+pub(in crate::image) fn tolerant_headers(data: &[u8]) -> Result<Headers> {
+    walk(data, true)
+}
+
+fn walk(data: &[u8], tolerant: bool) -> Result<Headers> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return Err(damaged("no start of image"));
     }
@@ -56,12 +68,20 @@ pub(super) fn headers(data: &[u8]) -> Result<Headers> {
                 pos += 2;
                 continue;
             }
+            Marker::Terminal(0x00) if tolerant => {
+                pos += 2;
+                continue;
+            }
             Marker::Terminal(0x00) => return Err(damaged("a stuffed byte before the scan")),
             Marker::Terminal(0xD9) => return Err(damaged("no scan")),
             // The scan header is a segment too: it ends the walk.
             Marker::Terminal(code) => (code, be16(head, 2).map(usize::from).unwrap_or(0)),
             Marker::Segment { code, payload } => (code, payload as usize + 2),
             Marker::Invalid if head.first() != Some(&0xFF) => {
+                if tolerant && let Some(next) = head.iter().position(|b| *b == 0xFF) {
+                    pos += next;
+                    continue;
+                }
                 return Err(damaged("a marker is missing"));
             }
             Marker::Invalid => return Err(damaged("a segment is cut")),
@@ -108,7 +128,11 @@ pub(super) fn headers(data: &[u8]) -> Result<Headers> {
     if out.components == 0 {
         return Err(damaged("no frame before the scan"));
     }
-    out.icc = profile_of(&icc_segments)?;
+    match profile_of(&icc_segments) {
+        Ok(icc) => out.icc = icc,
+        Err(_) if tolerant => out.icc_damaged = true,
+        Err(error) => return Err(error),
+    }
     Ok(out)
 }
 

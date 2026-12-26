@@ -28,7 +28,7 @@ use crate::input::text_of;
 use crate::panels::panel::Panel;
 use crate::panels::settings;
 use crate::panels::settings::PanelKey as ModelKey;
-use crate::platform::portal;
+use crate::platform::{inhibit, portal};
 use crate::theme;
 
 /// What the sources a picker or a drop gave are for.
@@ -76,6 +76,37 @@ impl Inner {
                 .read(|m| matches!(m.panel, Some(Panel::Convert(_))))
     }
 
+    fn convert_heard(&self) -> Option<(Vec<PathBuf>, Option<i64>)> {
+        let wanted = self.s.borrow().wanted;
+        self.controller.player().filter(|_| wanted)?.heard_audio()
+    }
+
+    /// The open file or its sound track changed: the open panel says what a conversion of it
+    /// loses with that track.
+    pub(crate) fn convert_hear(self: &Rc<Self>) {
+        if !self.convert_showing() {
+            return;
+        }
+        let heard = self.convert_heard();
+        self.with_session(|session| session.set_open_file(heard));
+        self.convert_sync();
+    }
+
+    /// The same when the player's state says another file or track.
+    pub(crate) fn convert_sound_state(self: &Rc<Self>, path: Option<&str>, track: Option<i64>) {
+        let changed = {
+            let sound = &mut self.convert.borrow_mut().sound;
+            let changed = sound.0.as_deref() != path || sound.1 != track;
+            if changed {
+                *sound = (path.map(str::to_owned), track);
+            }
+            changed
+        };
+        if changed {
+            self.convert_hear();
+        }
+    }
+
     /// The menu entry and the button of the start screen.
     pub(crate) fn open_convert(self: &Rc<Self>) {
         if crate::pip::is_pip() || self.convert_showing() || !lanterna_core::convert::available() {
@@ -93,8 +124,10 @@ impl Inner {
         let from_start = self.empty.is_shown();
         // Opened from a button that has the keyboard focus, the panel shows its own.
         let keyboard = from_start && self.empty.has_visible_focus();
+        let heard = self.convert_heard();
         let view = self.with_session(|session| {
             session.panel_opened(current.as_deref());
+            session.set_open_file(heard);
             session.view()
         });
         let texts = settings::panel_texts(&self.layer);
@@ -126,9 +159,21 @@ impl Inner {
         std::mem::take(&mut state.from_start)
     }
 
+    /// Tells the session whether a video plays or is cast, which leaves the batch less of the computer.
+    pub(crate) fn convert_playing(&self) {
+        if self.convert.borrow().session.is_none() {
+            return;
+        }
+        let playing = self.cast_active() || inhibit::plays_picture(&self.controller);
+        if let Some(session) = self.convert.borrow_mut().session.as_mut() {
+            session.set_playing(playing);
+        }
+    }
+
     /// Hands the session as it is now to the panel and to what follows it.
     pub(crate) fn convert_sync(self: &Rc<Self>) {
         let showing = self.convert_showing();
+        self.convert_playing();
         let view = {
             let mut state = self.convert.borrow_mut();
             let Some(session) = state.session.as_ref() else {
@@ -275,7 +320,10 @@ impl Inner {
                 self.convert_keep();
             }
             Outcome::Convert => {
+                // The person may have changed the track since the file was listed.
+                let heard = self.convert_heard();
                 self.with_session(|s| {
+                    s.set_open_file(heard);
                     s.start();
                 });
                 self.convert_keep();

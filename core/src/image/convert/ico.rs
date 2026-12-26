@@ -3,7 +3,7 @@
 //! first, so the entry is picked here and the decoder is given a directory of that one entry.
 
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use image::codecs::ico::IcoDecoder;
@@ -64,7 +64,8 @@ pub(super) fn convert(source: &Path, is_cursor: bool, out: &Path) -> Result<()> 
 
 /// The directory entry and the data of the best entry of `bytes`: the largest, and then the one with
 /// most bits per pixel (a cursor has none to compare: its directory holds the hotspot there).
-/// Entries whose data lie outside the file are not candidates; no candidate is an error.
+/// Entries whose data lie outside the file are not candidates, unless only the length of the
+/// directory is too long and the picture is all there; no candidate is an error.
 #[allow(clippy::chunks_exact_to_as_chunks)]
 fn best_entry(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     let bad = |why: &str| CoreError::Io(format!("invalid icon: {why}"));
@@ -86,10 +87,11 @@ fn best_entry(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
         let depth = u16::from_le_bytes([entry[6], entry[7]]);
         let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
         let at = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
-        let Some(data) = at
-            .checked_add(size)
-            .filter(|end| size > 0 && at >= dir_end && *end <= bytes.len())
-            .map(|end| &bytes[at..end])
+        let end = at.checked_add(size).filter(|end| *end <= bytes.len());
+        let end = end.or_else(|| all_there(bytes, at).then_some(bytes.len()));
+        let Some(data) = end
+            .filter(|_| size > 0 && at >= dir_end)
+            .and_then(|end| bytes.get(at..end))
         else {
             continue;
         };
@@ -99,6 +101,65 @@ fn best_entry(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     }
     let (_, entry, data) = best.ok_or_else(|| bad("no entry lies inside the file"))?;
     Ok((entry, data))
+}
+
+/// Whether `bytes` holds all of the picture that starts at `at`.
+fn all_there(bytes: &[u8], at: usize) -> bool {
+    picture_end(&mut Cursor::new(bytes), at as u64)
+        .is_ok_and(|end| end.is_some_and(|end| end <= bytes.len() as u64))
+}
+
+/// Where the picture of an icon that starts at `at` ends, from what it says itself: a PNG, or a
+/// bitmap without its file header. `None` for one whose length cannot be told.
+pub(in crate::image) fn picture_end(
+    r: &mut (impl Read + Seek),
+    at: u64,
+) -> std::io::Result<Option<u64>> {
+    r.seek(SeekFrom::Start(at))?;
+    let head: [u8; 8] = take(r)?;
+    if head == *b"\x89PNG\r\n\x1a\n" {
+        loop {
+            let chunk: [u8; 8] = take(r)?;
+            let size = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            // The data and the checksum.
+            r.seek(SeekFrom::Current(i64::from(size) + 4))?;
+            if chunk[4..] == *b"IEND" {
+                return Ok(Some(r.stream_position()?));
+            }
+        }
+    }
+    r.seek(SeekFrom::Start(at))?;
+    let info: [u8; 40] = take(r)?;
+    let number = |from: usize| {
+        u32::from_le_bytes([info[from], info[from + 1], info[from + 2], info[from + 3]])
+    };
+    let bits = u64::from(u16::from_le_bytes([info[14], info[15]]));
+    let (header, compression) = (u64::from(number(0)), number(16));
+    // Only the two kinds without compression.
+    if header < 40 || !matches!(compression, 0 | 3) {
+        return Ok(None);
+    }
+    let width = u64::from(number(4));
+    // The height counts the picture and its mask.
+    let height = u64::from((number(8) as i32).unsigned_abs() / 2);
+    let colours = match (bits, number(32)) {
+        (1..=8, 0) => 1 << bits,
+        (_, used) => u64::from(used),
+    };
+    let row = |bits: u64| width.saturating_mul(bits).div_ceil(32).saturating_mul(4);
+    // A 32 bit picture has its own alpha and may go without the mask.
+    let mask = if bits < 32 { row(1) } else { 0 };
+    let masks = if compression == 3 { 12 } else { 0 };
+    let rows = row(bits).saturating_add(mask).saturating_mul(height);
+    Ok(Some(
+        (at + header + masks + colours * 4).saturating_add(rows),
+    ))
+}
+
+fn take<const N: usize>(r: &mut impl Read) -> std::io::Result<[u8; N]> {
+    let mut out = [0; N];
+    r.read_exact(&mut out)?;
+    Ok(out)
 }
 
 /// An entry that holds a bitmap: decoded by the `image` crate from a directory of that entry alone.

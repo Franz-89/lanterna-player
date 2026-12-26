@@ -1,15 +1,20 @@
 //! A long ffmpeg run followed through `-progress`: no total limit, only a watch on its advance.
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{CANCELLED, DISK_FULL, STALLED, STDERR_LIMIT, UNREADABLE, pdeathsig, spawn_adopted};
+use super::wait::{Ending, Reaped, Turns};
+use super::{
+    CANCELLED, DISK_FULL, ENCODER, ENOUGH, MUXER, STALLED, STDERR_LIMIT, STUCK, UNREADABLE,
+    WORDLESS, pdeathsig, spawn_adopted,
+};
 use crate::common::priority;
 
 /// What every run starts with: never read the keyboard, say only errors on stderr, report progress
@@ -26,16 +31,12 @@ const LEADING: [&str; 8] = [
 ];
 /// How late a cancel or a stall may be noticed; a report or the end of the output wakes at once.
 const POLL: Duration = Duration::from_millis(20);
+/// What the slowest disk reads and writes in a second, in bytes.
+const SLOWEST_BYTES: f64 = 10_000_000.0;
 
-/// A child that is ended and reaped with its owner, so that no way out of a run leaves it behind.
-struct Reaped(Child);
-
-impl Drop for Reaped {
-    fn drop(&mut self) {
-        // Both do nothing to a child already waited for.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+/// How long the slowest disk takes to read, or to write, `bytes`.
+pub(crate) fn time_to_read(bytes: u64) -> Duration {
+    Duration::from_secs_f64(bytes as f64 / SLOWEST_BYTES)
 }
 
 /// The values of `-progress` that show whether the work advances. `out_time_ms` is left out: despite
@@ -44,7 +45,11 @@ impl Drop for Reaped {
 struct Progress {
     out_time_us: Option<i64>,
     frame: Option<u64>,
+    /// The time, in seconds, of the last picture that a filter of the run has written of.
+    picture: Option<f64>,
     total_size: Option<u64>,
+    /// It is the last report.
+    ended: bool,
 }
 
 impl Progress {
@@ -57,6 +62,10 @@ impl Progress {
         else {
             return;
         };
+        if line.starts_with("frame:") {
+            self.picture = picture_time(line).or(self.picture);
+            return;
+        }
         let Some((key, value)) = line.trim_end().split_once('=') else {
             return;
         };
@@ -64,6 +73,7 @@ impl Progress {
             "out_time_us" => self.out_time_us = value.parse().ok().or(self.out_time_us),
             "frame" => self.frame = value.parse().ok().or(self.frame),
             "total_size" => self.total_size = value.parse().ok().or(self.total_size),
+            "progress" => self.ended = value == "end",
             _ => {}
         }
     }
@@ -74,32 +84,183 @@ impl Progress {
     }
 }
 
+/// The time of a picture, from the line `frame:12   pts:12      pts_time:1` of the filter
+/// `metadata`.
+fn picture_time(line: &str) -> Option<f64> {
+    let (_, time) = line.split_once("pts_time:")?;
+    time.trim_end()
+        .parse()
+        .ok()
+        .filter(|time: &f64| time.is_finite())
+}
+
+/// The values of a report, and when it came.
+#[derive(Debug, Clone, Copy)]
+struct Report {
+    at: Instant,
+    values: Progress,
+}
+
+/// When a run that does not advance is given up.
+///
+/// While it works, `ffmpeg` reports twice a second, also when its encoder hangs: the values then stand
+/// still. It says nothing only while it moves the index of the file to the front, once everything is
+/// written.
+#[derive(Debug, Clone, Copy)]
+struct Patience {
+    stall: Duration,
+    /// The run ends with that move.
+    rewrites: bool,
+}
+
+impl Patience {
+    /// How long a run that has said `seen` may be silent. The move reads and writes the whole file.
+    fn silence(&self, seen: &Progress) -> Duration {
+        let bytes = match self.rewrites {
+            true => 2 * seen.total_size.unwrap_or(0),
+            false => 0,
+        };
+        self.stall + time_to_read(bytes)
+    }
+}
+
+/// What a run is known to have done, and since when it has not moved.
+struct Watch {
+    patience: Patience,
+    seen: Progress,
+    /// When a value changed last.
+    moved: Instant,
+    /// When a report came last.
+    heard: Instant,
+    /// When the computer woke last: what came before that says nothing of how long ago it was.
+    awake: Instant,
+    turns: Turns,
+}
+
+impl Watch {
+    fn new(patience: Patience, now: Instant) -> Watch {
+        Watch {
+            patience,
+            seen: Progress::default(),
+            moved: now,
+            heard: now,
+            awake: now,
+            turns: Turns::new(now),
+        }
+    }
+
+    /// Begins a turn of the loop, before what came in it is looked at.
+    fn turn(&mut self, now: Instant) {
+        if self.turns.slept(now) {
+            (self.moved, self.heard, self.awake) = (now, now, now);
+        }
+    }
+
+    /// Takes a report: whether the run stands still for too long.
+    fn stands_still(&mut self, Report { at, values }: Report) -> bool {
+        // It may have waited in the queue since before a sleep.
+        let at = at.max(self.awake);
+        self.heard = at;
+        if values != self.seen {
+            (self.seen, self.moved) = (values, at);
+        }
+        at.saturating_duration_since(self.moved) >= self.patience.stall
+    }
+
+    /// Whether it says nothing for too long.
+    fn is_silent(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.heard) >= self.patience.silence(&self.seen)
+    }
+
+    /// The output has ended, which counts as an advance: the exit has the whole limit.
+    fn output_ended(&mut self, now: Instant) {
+        self.moved = now;
+    }
+
+    /// Whether the exit takes too long.
+    fn does_not_exit(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.moved) >= self.patience.stall
+    }
+}
+
 /// Sends the values at the end of each report, until the output ends.
-fn read_progress(out: ChildStdout, reports: &Sender<Progress>) {
+fn read_progress(out: ChildStdout, reports: &Sender<Report>) {
     let mut out = BufReader::new(out);
     let mut line = Vec::new();
     let mut progress = Progress::default();
     while out.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
-        if line.starts_with(b"progress=") {
-            if reports.send(progress).is_err() {
+        let picture = progress.picture;
+        progress.read(&line);
+        // Nothing else is said while pictures are read and nothing is written yet.
+        if line.starts_with(b"progress=") || progress.picture != picture {
+            let report = Report {
+                at: Instant::now(),
+                values: progress,
+            };
+            if reports.send(report).is_err() {
                 return;
             }
-        } else {
-            progress.read(&line);
         }
         line.clear();
     }
 }
 
-/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last.
-fn read_tail(mut err: impl Read, limit: u64) -> Vec<u8> {
+/// What a run that ended well did not do with all of what it was given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Ended {
+    /// Lines of subtitles were left out.
+    pub subtitles_lost: bool,
+    /// Some of an input could not be decoded or taken apart.
+    pub undecoded: bool,
+    /// A picture was too large for the output, which is without it.
+    pub picture_dropped: bool,
+}
+
+impl Ended {
+    fn read(&mut self, line: &[u8]) {
+        let line = String::from_utf8_lossy(line);
+        let says = |words: &[&str]| words.iter().any(|said| line.contains(said));
+        // A line that is not UTF-8, in the words of every version, and any other in those of the
+        // newer ones.
+        self.subtitles_lost |= says(&[
+            "Invalid UTF-8 in decoded subtitles",
+            "Error decoding subtitles",
+        ]);
+        // PCM has no packet to lose but a last one cut short.
+        self.undecoded |= says(&[
+            "] Decoding error: ",
+            "] Error submitting packet to decoder: ",
+            "] Error during demuxing: ",
+        ]) && !line.contains("[dec:pcm_");
+        self.picture_dropped |= line.contains("] Picture block too big");
+    }
+}
+
+/// The longest line looked at; FFmpeg's own are far shorter, but it may quote a tag.
+const LINE: usize = 4096;
+
+/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last. With it,
+/// what any of its lines says of an output that is not whole.
+fn read_tail(mut err: impl Read, limit: u64) -> (Vec<u8>, Ended) {
     let limit = limit as usize;
     let mut tail = Vec::new();
+    let mut ended = Ended::default();
+    let mut line = Vec::new();
     let mut chunk = [0; 4096];
     loop {
         match err.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => tail.extend_from_slice(&chunk[..read]),
+            Ok(read) => {
+                tail.extend_from_slice(&chunk[..read]);
+                for &byte in &chunk[..read] {
+                    if byte == b'\n' || byte == b'\r' {
+                        ended.read(&line);
+                        line.clear();
+                    } else if line.len() < LINE {
+                        line.push(byte);
+                    }
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
@@ -108,7 +269,17 @@ fn read_tail(mut err: impl Read, limit: u64) -> Vec<u8> {
         }
     }
     tail.drain(..tail.len().saturating_sub(limit));
-    tail
+    ended.read(&line);
+    (tail, ended)
+}
+
+/// How much of what `ffmpeg` said goes in the log of a failed run.
+const LOGGED: usize = 4096;
+
+/// The end of what `ffmpeg` said, as the log has it.
+fn logged(said: &[u8]) -> String {
+    let end = &said[said.len().saturating_sub(LOGGED)..];
+    String::from_utf8_lossy(end).trim_end().to_string()
 }
 
 /// The last line with something on it, unchanged: it may name a path.
@@ -149,6 +320,69 @@ const DAMAGED: [&str; 3] = [
     "Not yet implemented in FFmpeg, patches welcome",
 ];
 
+/// What ffmpeg says when a container refuses a stream or its times.
+const REFUSED: [&str; 6] = [
+    "Could not write header",
+    "Could not find tag for codec",
+    "Error submitting a packet to the muxer",
+    "Error muxing a packet",
+    "non monotonically increasing dts",
+    "Can't write packet with unknown timestamp",
+];
+/// The same lines follow these, which are of the disk and not of the file.
+const OF_THE_DISK: [&str; 5] = [
+    // More than 4 GB on FAT32, as Linux says it.
+    "File too large",
+    "Input/output error",
+    "Permission denied",
+    "No such file or directory",
+    "Broken pipe",
+];
+
+/// The line with which a muxer refused what it was given, when the run failed for that.
+fn refused(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    if OF_THE_DISK.iter().any(|words| text.contains(words)) {
+        return None;
+    }
+    text.split(['\r', '\n'])
+        .find(|line| REFUSED.iter().any(|words| line.contains(words)))
+        .map(str::to_string)
+}
+
+/// What `ffmpeg` itself says of any encoder that cannot be opened or gives up, after the encoder's own
+/// words. Those differ (AMF: "encoder->Init() failed with error 5"; NVENC: "OpenEncodeSessionEx
+/// failed: incompatible client key (21)", also of one session too many; VideoToolbox: "Cannot create
+/// compression session: -12903"), and do not tell a busy encoder from one that cannot do the work.
+const GAVE_UP: [&str; 4] = [
+    "Error while opening encoder",
+    "Encoding hardware device setup failed",
+    "Error submitting video frame to the encoder",
+    "video encoding failed",
+];
+
+/// The words of the encoder of a video that could not be opened or gave up, or of what VA-API needs
+/// before it: its device, and the filter that uploads the pictures. "Could not open encoder before
+/// EOF" is not one: no picture reached it. Nor is a device or a filter of the decoder.
+fn encoder_gave_up(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut own = "";
+    for line in text.split(['\r', '\n']).filter(|line| !line.is_empty()) {
+        let speaker = line.split_once(" @ ").map_or("", |(name, _)| name);
+        if speaker.starts_with('[') && speaker.contains("hwupload") {
+            return Some(line.to_string());
+        }
+        if line.contains("for option 'init_hw_device'") {
+            return Some(if own.is_empty() { line } else { own }.to_string());
+        }
+        if line.starts_with("[vost#") && GAVE_UP.iter().any(|words| line.contains(words)) {
+            return Some(if own.is_empty() { line } else { own }.to_string());
+        }
+        own = line;
+    }
+    None
+}
+
 /// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the
 /// end of the input and may end well. FFmpeg 6.1 and later say it as
 /// `[in#…] Error during demuxing: <reason>`, earlier ones as `<input>: <reason>`, the input being the
@@ -176,43 +410,152 @@ fn read_error(stderr: &[u8], args: &[OsString]) -> Option<String> {
 }
 
 /// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
-/// `total_size` all stand still for `stall` ([`STALLED`]), or when `cancel` is set ([`CANCELLED`]).
+/// `total_size` and the picture last written of all stand still for `stall` ([`STALLED`], or [`STUCK`] when the process then does not
+/// end), or when `cancel` is set ([`CANCELLED`]). Time asleep does not count. With
+/// `+faststart` the silence of the pass that moves the index has the time to read and write the file.
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
 ///
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
-/// run is [`DISK_FULL`] when the volume of an output filled up, else the last line of stderr. A run
-/// whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
+/// run is [`DISK_FULL`] when the volume of an output filled up, [`ENCODER`] and its words when the
+/// encoder of a video could not be opened or gave up, [`MUXER`] and its words when a muxer refused a
+/// stream or its times, else the last line of stderr, or [`WORDLESS`] and the status. A run whose input
+/// could not be read is a failed one however it ends: [`UNREADABLE`] and the reason. One that ends well
+/// returns what it could not do all the same.
+#[cfg(test)]
 pub(crate) fn run_progress(
     program: &Path,
     args: &[OsString],
     stall: Duration,
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
-) -> Result<(), String> {
+) -> Result<Ended, String> {
+    run_progress_fed(program, args, &[], stall, cancel, on_time)
+}
+
+/// Like [`run_progress_fed`], for a run one of whose filters writes of each picture it is given on
+/// the standard output (`metadata=mode=print:file=pipe\:1:direct=1`): `on_picture` gets the time of
+/// each and says how long the run may stand still from there, or `None` to end it, which is then
+/// [`ENOUGH`].
+pub(crate) fn run_progress_seen(
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_picture: &dyn Fn(f64) -> Option<Duration>,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<Ended, String> {
+    run_ended_by(
+        Ending::KILL,
+        program,
+        args,
+        input,
+        stall,
+        cancel,
+        on_picture,
+        on_time,
+    )
+}
+
+/// Like [`run_progress`], and the parts of `input`, when there are some, are written one after
+/// the other to the standard input of ffmpeg, for an argument `pipe:0`.
+#[cfg(test)]
+pub(crate) fn run_progress_fed(
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<Ended, String> {
+    run_progress_seen(
+        program,
+        args,
+        input,
+        stall,
+        cancel,
+        &|_| Some(stall),
+        on_time,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_ended_by(
+    ending: Ending,
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_picture: &dyn Fn(f64) -> Option<Duration>,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<Ended, String> {
     if cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
     let mut cmd = Command::new(program);
     cmd.args(LEADING)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(match input {
+            [] => Stdio::null(),
+            _ => Stdio::piped(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     pdeathsig::die_with_parent(&mut cmd);
     priority::lower_child(&mut cmd);
-    let mut child = Reaped(
+    let mut child = Reaped::new(
         spawn_adopted(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?,
+        ending,
     );
-    let out = child.0.stdout.take().ok_or("no stdout")?;
-    let err = child.0.stderr.take().ok_or("no stderr")?;
+    let out = child.child().stdout.take().ok_or("no stdout")?;
+    let err = child.child().stderr.take().ok_or("no stderr")?;
+    // On a thread: ffmpeg may not take it all before it has something to say.
+    let feeding = child.child().stdin.take().map(|mut stdin| {
+        let input = input.to_vec();
+        // It fails only when ffmpeg has ended, which says why itself.
+        thread::spawn(move || input.iter().try_for_each(|part| stdin.write_all(part)))
+    });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
     let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
-    let status = watch(&mut child.0, &reports, stall, cancel, on_time);
-    // Ends what `watch` left running, so that the pipes close.
-    drop(child);
+    let patience = Patience {
+        stall,
+        rewrites: args.iter().any(|arg| arg == "+faststart"),
+    };
+    let status = watch(
+        child.child(),
+        &reports,
+        patience,
+        cancel,
+        on_picture,
+        on_time,
+    );
+    // Ends what `watch` left running, so that the pipes close. The threads of one that does not end go
+    // on for as long as it does.
+    if !child.end() {
+        return Err(match status {
+            Err(error) if error != STALLED => error,
+            _ => STUCK.into(),
+        });
+    }
     let _ = out_thread.join();
-    let stderr = err_thread.join().unwrap_or_default();
+    if let Some(feeding) = feeding {
+        let _ = feeding.join();
+    }
+    let (stderr, ended) = err_thread.join().unwrap_or_default();
+    let failed = match &status {
+        Ok(status) => !status.success(),
+        Err(error) => error == STALLED,
+    };
+    // The error is one line, and the cause is often another.
+    if failed {
+        log::warn!(
+            "ffmpeg failed ({status:?}): {} {args:?}\n{}",
+            program.display(),
+            logged(&stderr)
+        );
+    }
     let status = status?;
     if says_disk_full(&stderr) {
         return Err(DISK_FULL.into());
@@ -221,11 +564,17 @@ pub(crate) fn run_progress(
         return Err(format!("{UNREADABLE}{reason}"));
     }
     if status.success() {
-        return Ok(());
+        return Ok(ended);
+    }
+    if let Some(words) = encoder_gave_up(&stderr) {
+        return Err(format!("{ENCODER}{words}"));
+    }
+    if let Some(line) = refused(&stderr) {
+        return Err(format!("{MUXER}{line}"));
     }
     let line = last_line(&stderr);
     Err(if line.is_empty() {
-        format!("ffmpeg failed ({status})")
+        format!("{WORDLESS}{status})")
     } else {
         line
     })
@@ -234,49 +583,61 @@ pub(crate) fn run_progress(
 /// Follows the reports until the child ends; an error leaves it running.
 fn watch(
     child: &mut Child,
-    reports: &Receiver<Progress>,
-    stall: Duration,
+    reports: &Receiver<Report>,
+    patience: Patience,
     cancel: &AtomicBool,
+    on_picture: &dyn Fn(f64) -> Option<Duration>,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<ExitStatus, String> {
-    let mut seen = Progress::default();
-    let mut moved = Instant::now();
+    let mut watch = Watch::new(patience, Instant::now());
     let mut told = None;
+    let mut seen = None;
     let mut reporting = true;
     loop {
         if cancel.load(Ordering::SeqCst) {
             return Err(CANCELLED.into());
         }
         if reporting {
-            match reports.recv_timeout(POLL) {
-                Ok(progress) if progress != seen => {
-                    seen = progress;
-                    moved = Instant::now();
-                    if let Some(time) = progress.seconds()
+            let news = reports.recv_timeout(POLL);
+            let now = Instant::now();
+            watch.turn(now);
+            match news {
+                Ok(report) => {
+                    if watch.stands_still(report) {
+                        return Err(STALLED.into());
+                    }
+                    if let Some(time) = report.values.picture
+                        && seen != Some(time)
+                    {
+                        seen = Some(time);
+                        let Some(stall) = on_picture(time) else {
+                            return Err(ENOUGH.into());
+                        };
+                        watch.patience.stall = stall;
+                    }
+                    if let Some(time) = report.values.seconds()
                         && told.is_none_or(|told| time > told)
                     {
                         told = Some(time);
                         on_time(time);
                     }
                 }
-                Ok(_) => {}
-                // Judged only with no report waiting: a slow `on_time` or a thread that was not
-                // scheduled leaves newer ones queued.
-                Err(RecvTimeoutError::Timeout) if moved.elapsed() >= stall => {
+                Err(RecvTimeoutError::Timeout) if watch.is_silent(now) => {
                     return Err(STALLED.into());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                // The end of the output counts as an advance: the exit has the whole limit.
                 Err(RecvTimeoutError::Disconnected) => {
                     reporting = false;
-                    moved = Instant::now();
+                    watch.output_ended(now);
                 }
             }
         } else {
+            let now = Instant::now();
+            watch.turn(now);
             // The output has ended, so the exit is a moment away, unless the program hangs.
             match child.try_wait().map_err(|e| e.to_string())? {
                 Some(status) => return Ok(status),
-                None if moved.elapsed() >= stall => return Err(STALLED.into()),
+                None if watch.does_not_exit(now) => return Err(STALLED.into()),
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }

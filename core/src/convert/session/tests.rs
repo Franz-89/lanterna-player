@@ -1,13 +1,18 @@
 use std::fs;
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::cast::media::{AudioCodec, AudioStream, CastMedia, Container};
+use crate::convert::batch::Unmade;
 use crate::convert::plan::Task;
+use crate::convert::read::{AudioFacts, MediaFacts, VideoFacts};
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
+use crate::media::encoders::{HwEncoder, HwSupport, OutVideo};
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -23,6 +28,35 @@ struct Fake {
     /// Told of each file the writer starts on.
     started: Mutex<Option<Sender<PathBuf>>>,
     held: Arc<Held>,
+    /// The build writes videos too.
+    videos: bool,
+    card: Arc<Card>,
+}
+
+/// The graphics card of a [`Fake`]: what it encodes, a gate that holds the answer, and how many
+/// times it was asked about.
+#[derive(Default)]
+struct Card {
+    /// Instead of [`CARD`].
+    encodes: Mutex<Option<EncoderCaps>>,
+    held: Mutex<bool>,
+    opened: Condvar,
+    asked: AtomicUsize,
+}
+
+impl Card {
+    fn answers(&self, encodes: EncoderCaps) {
+        *lock(&self.encodes) = Some(encodes);
+    }
+
+    fn hold(&self) {
+        *lock(&self.held) = true;
+    }
+
+    fn open(&self) {
+        *lock(&self.held) = false;
+        self.opened.notify_all();
+    }
 }
 
 /// What a folder named `r-…` when it is resolved, or `c-…` when it is checked, waits for: a disk
@@ -70,16 +104,36 @@ impl Held {
     }
 }
 
+/// A card with every encoder.
+const CARD: EncoderCaps = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
+
 impl Writer for Fake {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
         if let Some(gate) = &self.gate {
             let open = lock(&gate.0);
             let _ = gate.1.wait_timeout_while(open, LONGEST, |open| !*open);
         }
-        Ok(Capabilities::from_lists(
-            " A....D pcm_s16le x\n",
-            "  E  wav x\n",
-        ))
+        let mut encoders = " A....D pcm_s16le x\n A....D pcm_s24le x\n".to_string();
+        let mut muxers = "  E  wav x\n".to_string();
+        if self.videos {
+            encoders += " A....D aac x\n";
+            muxers += "  E  mp4 x\n  E  matroska x\n";
+        }
+        Ok(Capabilities::from_lists(&encoders, &muxers))
+    }
+
+    fn encoders(&self, cancel: &AtomicBool) -> Result<EncoderCaps, Failure> {
+        let card = &self.card;
+        card.asked.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + LONGEST;
+        while *lock(&card.held) && !cancel.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        Ok(lock(&card.encodes).unwrap_or(CARD))
+    }
+
+    fn encodes(&self, case: ProbeCase, _: &AtomicBool) -> Result<bool, Failure> {
+        Ok(case.ten_bit)
     }
 
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
@@ -101,30 +155,30 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         _on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Unmade> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
         if output.parent().is_some_and(|dir| dir.ends_with("locked")) {
-            return Err(Failure::CannotWrite);
+            return Err(Failure::CannotWrite.into());
         }
         fs::write(output, b"part").unwrap();
         if source.file_stem().is_some_and(|stem| stem == "full") {
-            return Err(Failure::DiskFull);
+            return Err(Failure::DiskFull.into());
         }
         if source.file_stem().is_some_and(|stem| stem == "unplug") {
             fs::remove_dir_all(output.parent().unwrap()).unwrap();
-            return Err(Failure::Tool("cannot write".into()));
+            return Err(Failure::Tool("cannot write".into()).into());
         }
         if source.file_stem().is_some_and(|stem| stem == "wait") {
             let deadline = Instant::now() + LONGEST;
             while !cancel.load(Ordering::SeqCst) && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(2));
             }
-            return Err(Failure::Cancelled);
+            return Err(Failure::Cancelled.into());
         }
         fs::write(output, b"made").unwrap();
-        Ok(())
+        Ok(Vec::new())
     }
 }
 
@@ -384,6 +438,47 @@ fn start_twice_gives_one_batch() {
     });
 }
 
+/// The memory free when a batch starts counts, not the one free when the panel opened.
+#[test]
+fn the_limits_are_those_of_the_start_not_of_the_opening() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        let workers = Arc::new(AtomicUsize::new(1));
+        let now = Arc::clone(&workers);
+        let tools = Tools {
+            ffmpeg: None,
+            mpv: bench.session.shared.tools.mpv.clone(),
+            cache_dir: bench.cache.path().to_path_buf(),
+        };
+        let (started, starts) = channel();
+        let fake = Fake {
+            started: Mutex::new(Some(started)),
+            ..Fake::default()
+        };
+        let limits = Box::new(move || Limits {
+            light: now.load(Ordering::SeqCst),
+            ..Limits::for_processors(1)
+        });
+        bench.session = Session::new_asking(Arc::new(fake), limits, tools, Saved::default());
+        let (wake, woken) = channel();
+        bench.session.set_waker(move || {
+            let _ = wake.send(());
+        });
+        bench.woken = woken;
+        workers.store(2, Ordering::SeqCst);
+        bench.until(|view| view.ready);
+        let files = bench.files(&["a/wait.m4a", "b/wait.m4a"]);
+        bench.session.add(&files);
+        assert_eq!(bench.start(), Start::Started);
+        // The two last until the cancel: both under way, or only one.
+        for _ in &files {
+            starts.recv_timeout(LONGEST).expect("both at once");
+        }
+        bench.session.cancel();
+        bench.done();
+    });
+}
+
 #[test]
 fn files_cannot_be_added_while_running() {
     with_mpv(|lib| {
@@ -638,7 +733,7 @@ fn read_arrives(bench: &Bench, facts: &MediaFacts) {
     let id = bench.session.files[0].id;
     lock(&bench.session.shared.inbox)
         .read
-        .push((id, Some(facts.clone())));
+        .push((id, Some(Facts::Media(Box::new(facts.clone())))));
 }
 
 const ONE_LOSS: [Warning; 1] = [Warning {
@@ -701,7 +796,10 @@ fn ten_thousand_warnings_follow_a_choice_quickly() {
         let ids: Vec<u64> = bench.session.files.iter().map(|file| file.id).collect();
         lock(&bench.session.shared.inbox)
             .read
-            .extend(ids.into_iter().map(|id| (id, Some(facts.clone()))));
+            .extend(ids.into_iter().map(|id| {
+                let facts = Facts::Media(Box::new(facts.clone()));
+                (id, Some(facts))
+            }));
         bench.session.poll();
         let all = [Warning {
             loss: Loss::Chapters,
@@ -834,8 +932,7 @@ fn a_format_gone_from_the_build_falls_back() {
             quality: Quality::Medium
         }
     );
-    // Nothing writes pictures yet.
-    assert!(view.groups[1].formats.is_empty());
+    assert_eq!(view.groups[1].formats, Format::all_for(Kind::Picture));
     assert!(bench.settle().can_start);
     bench.session.choose(Kind::Audio, Format::Mp3);
     assert_eq!(bench.session.saved(), saved, "what was saved is kept");
@@ -1489,6 +1586,95 @@ fn no_more_folders_are_asked_about_after_a_cancel() {
 }
 
 #[test]
+fn the_clip_of_a_live_photo_is_not_a_video() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let mut bench = Bench::ready(None);
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = folder.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    file("IMG_1.jpg", STILL);
+    let clip = file("IMG_1.MOV", CLIP);
+    // A video with no photo of its name.
+    file("IMG_2.mov", CLIP);
+    bench.session.add_folder(folder.path());
+    bench.settle();
+    assert_eq!(
+        counts(&bench.session.view()),
+        [(Kind::Picture, 1), (Kind::Video, 1)]
+    );
+    // Added by hand it is converted.
+    bench.session.add(std::slice::from_ref(&clip));
+    assert_eq!(
+        counts(&bench.session.view()),
+        [(Kind::Picture, 1), (Kind::Video, 2)]
+    );
+}
+
+#[test]
+fn the_clip_of_a_live_photo_is_a_video_where_its_photo_is_not_listed() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let live = [("IMG_1.JPG", STILL), ("img_1.mov", CLIP)];
+    for (others, videos) in [(&[("IMG_2.mov", CLIP)][..], 3), (&[], 2)] {
+        let mut bench = Bench::ready(None);
+        bench.session.add(&bench.files(&["a.mp4"]));
+        let folder = tempfile::tempdir().unwrap();
+        for (name, bytes) in live.iter().chain(others) {
+            fs::write(folder.path().join(name), bytes).unwrap();
+        }
+        bench.session.add_folder(folder.path());
+        bench.settle();
+        assert_eq!(counts(&bench.session.view()), [(Kind::Video, videos)]);
+    }
+}
+
+#[test]
+fn a_live_photo_that_is_not_made_again_still_leaves_its_clip() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let clip = Warning {
+        loss: Loss::Clip,
+        files: 1,
+    };
+    let mut bench = Bench::ready(None);
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("IMG_1.JPG"), STILL).unwrap();
+    fs::write(folder.path().join("IMG_1.MOV"), CLIP).unwrap();
+    bench.session.choose(Kind::Picture, Format::Jpg);
+    bench.session.add_folder(folder.path());
+    let view = bench.until(|view| !view.warnings.is_empty());
+    assert_eq!(counts(&view), [(Kind::Picture, 1)]);
+    assert_eq!(bench.session.choices().picture.quality, Quality::High);
+    assert_eq!(view.warnings, [clip]);
+    bench.session.choose(Kind::Picture, Format::Png);
+    let warnings = bench.session.view().warnings;
+    assert!(warnings.contains(&clip), "{warnings:?}");
+}
+
+#[test]
+fn what_a_picture_loses_is_said_without_libmpv() {
+    let mut bench = Bench::ready(None);
+    let files = bench.files(&["clear.png"]);
+    let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 0]));
+    picture.save(&files[0]).unwrap();
+    bench.session.add(&files);
+    bench.until(|view| !view.warnings.is_empty());
+    assert_eq!(
+        bench.session.view().warnings,
+        [Warning {
+            loss: Loss::Transparency,
+            files: 1
+        }]
+    );
+    bench.session.choose(Kind::Picture, Format::Png);
+    assert_eq!(bench.session.view().warnings, []);
+}
+
+#[test]
 fn a_folder_of_files_listed_by_path_does_not_give_up_a_check() {
     let (mut bench, held) = held(None);
     bench.files(&["real/song.m4a"]);
@@ -1530,6 +1716,42 @@ fn a_folder_lent_for_one_file_is_not_one_to_write_beside_it() {
     fs::create_dir(&out).unwrap();
     bench.session.set_destination(Destination::Folder(out));
     assert_eq!(bench.session.start(), Start::Checking);
+}
+
+#[test]
+fn the_batch_is_told_what_the_card_encodes_and_whether_something_plays() {
+    let known = Known {
+        writer: Arc::new(Fake::default()),
+        capabilities: Capabilities::default(),
+    };
+    let never = AtomicBool::new(false);
+    assert_eq!(known.encoders(&never), Ok(CARD));
+    for ten_bit in [false, true] {
+        let case = ProbeCase {
+            encoder: HwEncoder::Amf,
+            codec: OutVideo::Hevc,
+            ten_bit,
+        };
+        assert_eq!(known.encodes(case, &never), Ok(ten_bit));
+    }
+    with_mpv(|lib| {
+        let mut bench = Bench::new(Fake::default(), Saved::default(), Some(lib));
+        bench.until(|view| view.ready);
+        let files = bench.files(&["wait.m4a"]);
+        bench.session.add(&files);
+        // Said before the start and during the batch.
+        bench.session.set_playing(true);
+        assert_eq!(bench.start(), Start::Started);
+        let playing = |bench: &Bench| match &bench.session.state {
+            State::Running(batch) => batch.playing(),
+            _ => panic!("not running"),
+        };
+        assert!(playing(&bench));
+        bench.session.set_playing(false);
+        assert!(!playing(&bench));
+        bench.session.cancel();
+        bench.done();
+    });
 }
 
 #[test]
@@ -1586,4 +1808,373 @@ fn what_is_read_only_by_the_batch_is_told_at_its_end() {
         let summary = bench.done();
         assert_eq!(summary.lost.len(), 2);
     });
+}
+
+/// A bench whose build writes videos, and the card it asks.
+fn video_bench(mpv: Option<Arc<MpvLib>>) -> (Bench, Arc<Card>) {
+    let fake = Fake {
+        videos: true,
+        ..Fake::default()
+    };
+    let card = Arc::clone(&fake.card);
+    let mut bench = Bench::new(fake, Saved::default(), mpv);
+    bench.until(|view| view.ready);
+    (bench, card)
+}
+
+/// An H.264 film in MOV, which MP4 and MKV take whole without encoding it.
+fn film(bench: &Bench, name: &str) -> PathBuf {
+    let path = bench.dir.path().join(name);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/image");
+    fs::copy(fixtures.join("motion-clip.mov"), &path).unwrap();
+    path
+}
+
+const VIDEOS: [Format; 3] = [Format::Mp4, Format::Mkv, Format::Wav];
+
+#[test]
+fn videos_wait_to_know_what_the_computer_encodes() {
+    let (mut bench, card) = video_bench(None);
+    card.hold();
+    bench.session.add(&bench.files(&["a.m4a"]));
+    assert!(bench.settle().can_start);
+    assert_eq!(card.asked.load(Ordering::SeqCst), 0, "no video yet");
+    bench.session.add(&bench.files(&["film.mp4"]));
+    let view = bench.session.view();
+    let video = &view.groups[1];
+    assert!(video.waiting && video.formats.is_empty(), "{video:?}");
+    assert_eq!(video.choice.format, Format::Mp4, "what was saved");
+    assert!(!view.groups[0].waiting);
+    assert!(view.scanning && !view.can_start);
+    assert_eq!(bench.session.start(), Start::Empty);
+    card.open();
+    let view = bench.until(|view| !view.scanning);
+    assert!(!view.groups[1].waiting);
+    assert_eq!(view.groups[1].formats, VIDEOS);
+    assert!(view.can_start);
+    bench.session.add(&bench.files(&["more.mp4"]));
+    assert_eq!(card.asked.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_panel_opened_on_a_video_asks_about_the_card() {
+    let (mut bench, card) = video_bench(None);
+    let files = bench.files(&["film.mp4"]);
+    bench.session.panel_opened(Some(&files[0]));
+    assert_eq!(bench.settle().groups[0].formats, VIDEOS);
+    assert_eq!(card.asked.load(Ordering::SeqCst), 1);
+    // A card that was found stays known.
+    bench.session.panel_closed();
+    bench.session.panel_opened(Some(&files[0]));
+    assert!(!bench.session.view().scanning);
+    assert_eq!(card.asked.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_card_not_found_is_asked_about_again_at_the_next_opening() {
+    let (mut bench, card) = video_bench(None);
+    card.answers(EncoderCaps::default());
+    let files = bench.files(&["film.mp4"]);
+    bench.session.panel_opened(Some(&files[0]));
+    bench.settle();
+    bench.session.panel_closed();
+    bench.session.panel_opened(Some(&files[0]));
+    // The answer had stays until the new one.
+    let view = bench.session.view();
+    assert!(!view.groups[0].waiting && view.can_start);
+    let deadline = Instant::now() + LONGEST;
+    while card.asked.load(Ordering::SeqCst) < 2 {
+        assert!(Instant::now() < deadline, "not asked again");
+        thread::yield_now();
+    }
+}
+
+#[test]
+fn the_videos_copied_are_counted_once_all_are_read() {
+    with_mpv(|lib| {
+        let (mut bench, _) = video_bench(Some(lib));
+        let songs = bench.files(&["a.m4a"]);
+        let films = [film(&bench, "one.mov"), film(&bench, "two.mov")];
+        bench.session.add(&songs);
+        bench.session.add(&films);
+        let view = bench.until(|view| view.groups.iter().any(|g| g.copied == 2));
+        assert_eq!(view.groups[0].copied, 0, "not of sounds");
+        bench.session.set_quality(Kind::Video, Quality::Medium);
+        assert_eq!(bench.session.view().groups[1].copied, 0);
+        bench.session.set_quality(Kind::Video, Quality::High);
+        bench.session.choose(Kind::Video, Format::Mkv);
+        assert_eq!(bench.session.view().groups[1].copied, 2);
+        bench.session.choose(Kind::Video, Format::Wav);
+        assert_eq!(bench.session.view().groups[1].copied, 0, "only the sound");
+    });
+}
+
+#[test]
+fn what_was_made_without_the_card_is_told_only_where_there_is_one() {
+    for (found, said) in [(CARD, 2), (EncoderCaps::default(), 0)] {
+        let (mut bench, card) = video_bench(None);
+        card.answers(found);
+        bench.session.add(&bench.files(&["film.mp4"]));
+        bench.settle();
+        bench.session.finish(Summary {
+            without_card: 2,
+            ..Summary::default()
+        });
+        let Phase::Done(summary) = bench.session.view().phase else {
+            panic!("not done");
+        };
+        assert_eq!(summary.without_card, said, "{found:?}");
+    }
+}
+
+#[test]
+fn a_session_that_is_gone_no_longer_waits_for_the_card() {
+    let (mut bench, card) = video_bench(None);
+    card.hold();
+    bench.session.add(&bench.files(&["film.mp4"]));
+    let deadline = Instant::now() + LONGEST;
+    while card.asked.load(Ordering::SeqCst) < 1 {
+        assert!(Instant::now() < deadline, "not asked");
+        thread::yield_now();
+    }
+    drop(bench);
+    // The thread that asks holds the card too.
+    while Arc::strong_count(&card) > 1 {
+        assert!(Instant::now() < deadline, "still waiting");
+        thread::yield_now();
+    }
+}
+
+/// The panel may be open for hours before a batch starts.
+#[test]
+fn a_batch_asks_anew_how_much_memory_is_free() {
+    use crate::common::memory::Memory;
+    use crate::convert::video::memory::Room;
+    let old = Room {
+        processors: 0,
+        memory: Some(Memory { total: 1, free: 1 }),
+    };
+    let known = Known {
+        writer: Arc::new(Fake::default()),
+        capabilities: Capabilities {
+            room: old,
+            ..Fake::default().capabilities().unwrap()
+        },
+    };
+    let found = known.capabilities().unwrap();
+    assert_eq!(found.encoders, known.capabilities.encoders);
+    assert_eq!(found.room.processors, Room::now().processors);
+    assert_ne!(found.room.memory, old.memory);
+}
+
+/// Gives the file listed first two sound tracks, as if its header had been read: stereo as stream
+/// 0, the default, and six channels as stream 1, which only an MP3 of that track loses.
+fn read_with_two_tracks(session: &mut Session) {
+    let mut facts = MediaFacts {
+        media: CastMedia {
+            container: Container::Matroska,
+            duration: Some(10.0),
+            video: None,
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+        },
+        audio: Vec::new(),
+        cover: None,
+        tags: Vec::new(),
+        tags_cut: false,
+        chapters: Vec::new(),
+        bytes: 160_000,
+        video_facts: VideoFacts::default(),
+    };
+    for (ff_index, channels) in [(0, 2), (1, 6)] {
+        facts.media.audio.push(AudioStream {
+            id: ff_index + 1,
+            ff_index: Some(ff_index),
+            codec: AudioCodec::Flac,
+            channels,
+            default: ff_index == 0,
+        });
+        facts.audio.push(AudioFacts {
+            ff_index,
+            codec_name: "flac".into(),
+            sample_rate: 44_100,
+            layout: None,
+            depth: 16,
+            language: None,
+            title: None,
+            delay: Duration::ZERO,
+            over_24_bits: false,
+            bitrate: None,
+        });
+    }
+    session.capabilities = Some(Capabilities::from_lists(
+        " A....D libmp3lame x\n",
+        "  E  mp3 x\n",
+    ));
+    session.choose(Kind::Audio, Format::Mp3);
+    session.files[0].read = Some(Some(Facts::Media(Box::new(facts))));
+    session.recount();
+}
+
+/// Tells the session that the track of six channels of `path` is heard.
+fn hear_surround(session: &mut Session, path: PathBuf) {
+    session.set_open_file(Some((vec![path], Some(1))));
+}
+
+fn surround_lost(view: &View) -> bool {
+    view.warnings
+        == [Warning {
+            loss: Loss::Channels,
+            files: 1,
+        }]
+}
+
+/// The same file by a name its listing does not have, without going through another folder.
+fn spelled_otherwise(path: &Path) -> PathBuf {
+    if cfg!(any(windows, target_os = "macos")) {
+        let name = path.file_name().unwrap().to_string_lossy().to_uppercase();
+        path.with_file_name(name)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[test]
+fn the_open_file_is_told_without_waiting_for_a_folder_that_never_answers() {
+    let (mut bench, held) = held(None);
+    bench.session.patience = Duration::ZERO;
+    let files = bench.files(&["r-dead/song.m4a"]);
+    bench.session.add(&files);
+    held.asked(1);
+    bench.session.poll();
+    read_with_two_tracks(&mut bench.session);
+    assert!(bench.session.view().warnings.is_empty());
+    let before = Instant::now();
+    hear_surround(&mut bench.session, spelled_otherwise(&files[0]));
+    assert!(before.elapsed() < Duration::from_secs(5), "waited");
+    assert!(surround_lost(&bench.session.view()));
+    held.open("r-dead");
+}
+
+#[test]
+fn a_slow_folder_of_the_open_file_is_matched_when_it_answers() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&files);
+    bench.settle();
+    read_with_two_tracks(&mut bench.session);
+    let before = Instant::now();
+    hear_surround(&mut bench.session, name.join("song.m4a"));
+    assert!(before.elapsed() < Duration::from_secs(5), "waited");
+    held.asked(1);
+    assert!(bench.session.view().warnings.is_empty());
+    held.open("r-linked");
+    bench.until(surround_lost);
+}
+
+#[test]
+fn convert_waits_for_the_folder_of_the_open_file() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&files);
+    bench.settle();
+    read_with_two_tracks(&mut bench.session);
+    hear_surround(&mut bench.session, name.join("song.m4a"));
+    assert_eq!(bench.session.start(), Start::Checking);
+    let answers = bench.answers();
+    arrive(&answers, 1);
+    bench.session.poll();
+    assert!(!bench.session.running());
+    held.open("r-linked");
+    bench.until(|view| !matches!(view.phase, Phase::Choosing));
+}
+
+#[test]
+fn the_losses_are_counted_again_when_a_file_is_resolved() {
+    let (mut bench, held) = held(None);
+    bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&[name.join("song.m4a")]);
+    read_with_two_tracks(&mut bench.session);
+    hear_surround(&mut bench.session, bench.dir.path().join("real/song.m4a"));
+    assert!(bench.session.view().warnings.is_empty());
+    held.open("r-linked");
+    bench.until(surround_lost);
+}
+
+#[test]
+fn an_open_file_no_listed_one_is_named_like_is_not_asked_about() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["music/song.m4a"]);
+    bench.session.add(&files);
+    bench.settle();
+    // Films open one after the other on a share that does not answer.
+    for n in 0..3 {
+        let film = bench.dir.path().join(format!("r-dead{n}/film.mkv"));
+        bench.session.set_open_file(Some((vec![film], Some(1))));
+    }
+    let before = Instant::now();
+    assert_eq!(bench.start(), Start::Started);
+    assert!(before.elapsed() < bench.session.patience, "waited");
+    assert!(lock(&held.asked).is_empty());
+}
+
+#[test]
+fn an_open_file_already_listed_by_its_name_is_not_asked_about() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["r-dead/song.m4a"]);
+    bench.session.patience = Duration::ZERO;
+    bench.session.add(&files);
+    held.asked(1);
+    hear_surround(&mut bench.session, files[0].clone());
+    // A question would be asked on another thread.
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(lock(&held.asked).len(), 1);
+    held.open("r-dead");
+}
+
+#[test]
+fn a_folder_of_the_open_file_given_up_is_asked_again_at_the_press() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&files);
+    bench.settle();
+    read_with_two_tracks(&mut bench.session);
+    bench.session.patience = Duration::from_millis(200);
+    hear_surround(&mut bench.session, name.join("song.m4a"));
+    held.asked(1);
+    thread::sleep(Duration::from_millis(300));
+    bench.session.poll();
+    bench.session.patience = LONGEST;
+    bench.session.resolve_limit = LONGEST;
+    assert_eq!(bench.session.start(), Start::Checking);
+    held.asked(2);
+    assert!(!bench.session.running());
+    held.open("r-linked");
+    bench.until(|view| !matches!(view.phase, Phase::Choosing));
+    assert!(bench.session.open.as_ref().unwrap().waits.is_empty());
+}
+
+#[test]
+fn a_folder_of_the_open_file_that_never_answers_holds_convert_for_the_limit_only() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    bench.session.add(&files);
+    bench.settle();
+    bench.session.patience = Duration::from_millis(200);
+    let open = bench.dir.path().join("r-dead/song.m4a");
+    bench.session.set_open_file(Some((vec![open], Some(1))));
+    held.asked(1);
+    let before = Instant::now();
+    assert_eq!(bench.session.start(), Start::Checking);
+    bench.until(|view| !matches!(view.phase, Phase::Choosing));
+    assert!(before.elapsed() < LONGEST / 2, "{:?}", before.elapsed());
+    held.open("r-dead");
 }

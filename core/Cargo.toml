@@ -27,8 +27,10 @@ png = "0.18"
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 rawler = "0.8"
 # Decodes the embedded picture of a camera file, to match the tones of the developed one to it.
-image = { version = "0.25", default-features = false, features = ["jpeg", "ico"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "ico", "bmp", "tga", "qoi"] }
 rayon = "1"
+# TIFFs in tiles or with JPEG inside, which FFmpeg gives black. Its codecs are in use already.
+tiff = { version = "0.11", default-features = false, features = ["deflate", "jpeg", "lzw"] }
 # WebP textures of 3D models (pure Rust; the build has it already through resvg).
 image-webp = "0.2"
 # glTF JSON types and the `.glb` container only: buffers and images are resolved by core, so no `import` feature.
@@ -37,6 +39,18 @@ gltf = { version = "1.4", default-features = false, features = ["names", "extens
 draco-core = { version = "=2.5.1", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
 # The meshopt decoders of glTF files (C++, written for untrusted input); only the decoding functions are linked.
 meshopt = { version = "0.7", default-features = false }
+# The encoders of converted pictures: JPEG, WebP (libwebp, C, built through `cc`), GIF with its
+# palette, LZW for TIFF, and AVIF (the container and the alpha around the SVT-AV1 of `ffmpeg`, or
+# `ravif` for the whole file). No assembler: it would need nasm.
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+libwebp-sys = { version = "0.14", default-features = false, features = ["std"] }
+gif = { version = "0.14", default-features = false, features = ["std"] }
+weezl = "0.1"
+ravif = { version = "0.13", default-features = false }
+imgref = "1"
+rgb = "0.8"
+avif-serialize = "0.8"
+rav1e = { version = "0.8", default-features = false }
 # KTX2 textures (Basis Universal ETC1S and UASTC, zstd) transcoded to RGBA8; pure Rust.
 basisu = "=0.1.1"
 # Blender files saved with zstd compression (a run of frames and a seek table); the decoder only, written for untrusted input.
@@ -45,6 +59,8 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 ufbx = "=0.11.7"
 # OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
 glow = { version = "0.18", default-features = false }
+# libjpeg-turbo for `examples/picture_encoders.rs` only, off by default: it builds with cmake and nasm.
+turbojpeg = { version = "1.6", optional = true, default-features = false, features = ["cmake", "require-simd"] }
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]
@@ -68,6 +84,8 @@ pinned-download = ["dep:sha2"]
 # The `ureq` transport of that download (Linux and macOS); Windows brings its own, over WinHTTP.
 https-download = ["pinned-download", "dep:ureq", "dep:rustls"]
 subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
+# Adds libjpeg-turbo to the encoder comparison example.
+picture-trial-turbojpeg = ["dep:turbojpeg"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -82,7 +100,7 @@ features = ["https-download"]
 
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_System_LibraryLoader", "Win32_System_Pipes"]
+features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus"]
 
 [target.'cfg(windows)'.dev-dependencies.lanterna-core]
 path = "."

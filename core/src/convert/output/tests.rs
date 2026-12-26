@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use super::*;
 
@@ -157,6 +157,38 @@ fn dropping_removes_the_file() {
     assert_eq!(journals(cache.path()), 1);
     drop(journal);
     assert_eq!(journals(cache.path()), 0);
+}
+
+/// As long as a clearing may take in the tests below, and far more than a start or an end waits.
+const HELD: Duration = Duration::from_secs(20);
+
+#[test]
+fn a_clearing_that_takes_long_does_not_hold_up_the_start() {
+    let cache = tempfile::tempdir().unwrap();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (done, ended) = std::sync::mpsc::channel();
+    let asked = Instant::now();
+    let journal = Journal::open_clearing(cache.path(), move |_| {
+        let _ = held.recv_timeout(HELD);
+        done.send(()).unwrap();
+    })
+    .unwrap();
+    assert!(asked.elapsed() < HELD / 4, "{:?}", asked.elapsed());
+    assert_eq!(journals(cache.path()), 1);
+    // It goes on meanwhile.
+    release.send(()).unwrap();
+    assert_eq!(ended.recv_timeout(HELD), Ok(()));
+    drop(journal);
+}
+
+#[test]
+fn a_clearing_is_waited_for_while_it_is_quick() {
+    let (done, ended) = std::sync::mpsc::channel();
+    off_thread(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        done.send(()).unwrap();
+    });
+    assert_eq!(ended.try_recv(), Ok(()));
 }
 
 #[test]
@@ -544,4 +576,96 @@ fn a_disk_that_stays_away_is_forgotten_after_30_days() {
     age(31);
     drop(Journal::open(cache.path()).unwrap());
     assert!(!journal.exists());
+}
+
+/// An empty claim in `dir` and a finished file that waits to take its name.
+fn claim_and_finished(dir: &Path) -> (PathBuf, PathBuf) {
+    let (claim, finished) = (dir.join("song.wav"), dir.join("finished"));
+    fs::write(&claim, b"").unwrap();
+    fs::write(&finished, b"made").unwrap();
+    (claim, finished)
+}
+
+/// What the files of `dir` hold, sorted.
+fn contents(dir: &Path) -> Vec<Vec<u8>> {
+    let mut held: Vec<Vec<u8>> = listing(dir)
+        .iter()
+        .map(|name| fs::read(dir.join(name)).unwrap())
+        .collect();
+    held.sort_unstable();
+    held
+}
+
+#[test]
+fn a_claim_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claim, finished) = claim_and_finished(dir.path());
+    fs::remove_file(finished).unwrap();
+    remove_claim(&claim, |_| {}).unwrap();
+    assert_eq!(listing(dir.path()), [] as [&str; 0]);
+}
+
+#[test]
+fn a_file_that_takes_the_place_of_a_claim_being_removed_is_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claim, finished) = claim_and_finished(dir.path());
+    remove_claim(&claim, |moment| {
+        if moment == Moment::Seen {
+            fs::rename(&finished, &claim).unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(listing(dir.path()), ["song.wav"]);
+    assert_eq!(fs::read(&claim).unwrap(), b"made");
+}
+
+#[test]
+fn a_file_put_back_never_takes_the_place_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claim, finished) = claim_and_finished(dir.path());
+    remove_claim(&claim, |moment| match moment {
+        Moment::Seen => fs::rename(&finished, &claim).unwrap(),
+        Moment::Aside => fs::write(&claim, b"another").unwrap(),
+    })
+    .unwrap();
+    assert_eq!(listing(dir.path()), ["song (2).wav", "song.wav"]);
+    assert_eq!(
+        contents(dir.path()),
+        [b"another".to_vec(), b"made".to_vec()]
+    );
+}
+
+#[test]
+fn a_clearing_that_races_the_publishing_loses_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for _ in 0..6000 {
+        let (claim, finished) = claim_and_finished(dir.path());
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                both.wait();
+                // A virus scanner or the clearing itself may hold the claim for a moment.
+                while fs::rename(&finished, &claim).is_err() {
+                    std::thread::yield_now();
+                }
+            });
+            both.wait();
+            let _ = remove_claim(&claim, |_| {});
+        });
+        assert_eq!(contents(dir.path()), [b"made".to_vec()]);
+        for name in listing(dir.path()) {
+            fs::remove_file(dir.path().join(name)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn two_writers_with_one_process_id_and_count_get_two_temporary_names() {
+    let stem = OsStr::new(&"a".repeat(STEM_BYTES)).to_os_string();
+    let [first, second] = [(); 2].map(|()| temporary_name(&stem, u32::MAX, 0));
+    assert_ne!(first, second);
+    for name in [first, second] {
+        assert!(is_unfinished_name(&name), "{name:?}");
+        assert!(name.len() <= 255, "{}", name.len());
+    }
 }

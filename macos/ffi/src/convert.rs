@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use lanterna_core as lc;
 use lc::controls::Rect;
-use lc::convert::{Destination, Kind, Notice, Session, Tools};
+use lc::convert::{Destination, Notice, Session, Tools};
 use lc::engine::mpv::MpvLib;
 use lc::panels::convert::{
     BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
@@ -21,6 +21,7 @@ use lc::panels::settings::{NoteSetting, PanelTexts};
 use lc::panels::{PanelKey, Scroll, viewport_height};
 use lc::theme::{SETTINGS_HEADER_H, SETTINGS_W};
 
+use crate::player::Player;
 use crate::strings::by_id;
 use crate::sync::lock_unpoisoned;
 use crate::*;
@@ -192,6 +193,8 @@ struct State {
     pointer: Option<(f32, f32)>,
     /// When the session was last taken in.
     drawn: Option<Instant>,
+    /// The player with a file open, while the panel is shown.
+    player: Option<Arc<lc::Player>>,
 }
 
 impl State {
@@ -218,8 +221,20 @@ impl State {
         std::mem::replace(&mut panel.hot, hot) != hot
     }
 
+    /// Tells the session which sound track of the open file is heard: the one that is converted.
+    fn hear(&mut self) {
+        let heard = self.player.as_ref().and_then(|p| p.heard_audio());
+        if let Some(session) = self.session.as_mut() {
+            session.set_open_file(heard);
+        }
+    }
+
     /// Does what the core can do of `outcome`; the rest is for the app.
     fn apply(&mut self, outcome: Outcome) -> Option<ConvertAction> {
+        // The person may have changed the track since the file was listed.
+        if matches!(outcome, Outcome::Convert) {
+            self.hear();
+        }
         let session = self.session.as_mut()?;
         match outcome {
             Outcome::None => {}
@@ -296,22 +311,6 @@ impl Converter {
     fn scene_of(&self, c: &ConvertPanel) -> ConvertScene {
         let parts = c.parts();
         let blocks = c.blocks();
-        // The qualities of a kind are one control when they stand side by side.
-        let row = |kind: Kind| -> Option<Rect> {
-            let mut of_kind = parts
-                .iter()
-                .filter(|p| matches!(p.part, Part::Quality(k, _) if k == kind));
-            let first = of_kind.next()?.rect;
-            let mut right = first.right();
-            for p in of_kind {
-                if p.rect.y != first.y {
-                    return None;
-                }
-                right = right.max(p.rect.right());
-            }
-            Some(Rect::new(first.x, first.y, right - first.x, first.h))
-        };
-        let rows = [Kind::Audio, Kind::Picture, Kind::Video].map(|kind| (kind, row(kind)));
         let block_id = |i: usize| format!("block {:?}", blocks[i].id);
         let order = c
             .reading_order()
@@ -354,8 +353,7 @@ impl Converter {
                     hovered: c.hot == Some(p.part) && p.enabled,
                     pressed: c.pressed == Some(p.part) && p.enabled,
                     focused: focus == Some(p.part),
-                    joined: matches!(p.part, Part::Quality(kind, _)
-                        if rows.iter().any(|(k, row)| *k == kind && row.is_some())),
+                    joined: p.joined,
                 })
                 .collect(),
             blocks: blocks
@@ -382,10 +380,7 @@ impl Converter {
                 })
                 .collect(),
             order,
-            frames: rows
-                .into_iter()
-                .filter_map(|(_, row)| row.map(Into::into))
-                .collect(),
+            frames: c.frames().into_iter().map(Into::into).collect(),
             focus: focus.map(part_id),
         }
     }
@@ -423,6 +418,7 @@ impl Converter {
                 panel: None,
                 pointer: None,
                 drawn: None,
+                player: None,
             }),
             host,
         })
@@ -446,10 +442,21 @@ impl Converter {
         });
     }
 
+    /// The panel was opened, or the open file or its sound track changed: the track `player` is
+    /// playing is the one converted. `None` with no file open.
+    pub fn hear(&self, player: Option<Arc<Player>>) {
+        self.with(|s| {
+            s.player = player.map(|p| Arc::clone(&p.inner));
+            s.hear();
+            s.sync();
+        });
+    }
+
     /// The panel is gone; a batch goes on.
     pub fn close(&self) {
         self.with(|s| {
             s.panel = None;
+            s.player = None;
             if let Some(session) = s.session.as_mut() {
                 session.panel_closed();
             }
@@ -690,6 +697,15 @@ impl Converter {
         self.with(|s| s.session.as_ref().is_some_and(Session::busy))
     }
 
+    /// Whether a video plays or is cast, which leaves the batch less of the graphics card.
+    pub fn set_playing(&self, playing: bool) {
+        self.with(|s| {
+            if let Some(session) = s.session.as_mut() {
+                session.set_playing(playing);
+            }
+        });
+    }
+
     pub fn cancel(&self) {
         self.change(Session::cancel);
     }
@@ -698,6 +714,7 @@ impl Converter {
     pub fn shutdown(&self) {
         let session = self.with(|s| {
             s.panel = None;
+            s.player = None;
             s.session.take()
         });
         drop(session);

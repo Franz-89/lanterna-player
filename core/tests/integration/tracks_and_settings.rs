@@ -73,6 +73,29 @@ fn track_choice_is_applied_on_file_loaded() {
 }
 
 #[test]
+fn the_sound_being_heard_is_told_by_its_stream() {
+    run_mpv(90, |dll| {
+        let f = start(&dll, |_| {});
+        assert_eq!(f.player.heard_audio(), None);
+        let info = open_and_wait(&f, "multi-audio-subs.mkv");
+        let audio = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio);
+        // The first stream is the picture.
+        for (stream, track) in (1..).zip(audio) {
+            f.player.select_audio(track.id).unwrap();
+            wait_for(10, "the chosen track", || {
+                f.player
+                    .heard_audio()
+                    .is_some_and(|heard| heard.1 == Some(stream))
+            });
+        }
+        let paths = f.player.heard_audio().unwrap().0;
+        assert_eq!(paths.len(), 1, "{paths:?}");
+        assert!(paths[0].ends_with("multi-audio-subs.mkv"), "{paths:?}");
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn file_preferences_restore_with_position_memory_off() {
     run_mpv(60, |dll| {
         let media = "multi-audio-subs.mkv";

@@ -6,6 +6,7 @@ fn need(lane: Lane) -> Need {
     Need {
         lane,
         memory: Some(0),
+        av1: 0,
         above_1080p: false,
     }
 }
@@ -63,26 +64,33 @@ fn lanes_do_not_overlap() {
 }
 
 #[test]
-fn two_on_the_graphics_card() {
-    let video = need(Lane::Hardware);
-    assert_eq!(next(&[video], &[video], &twelve()), Some(0));
-    assert_eq!(next(&[video], &[video; 2], &twelve()), None);
+fn two_videos_at_once_and_one_above_1080p() {
+    for lane in [Lane::Hardware, Lane::Processor] {
+        let small = need(lane);
+        let large = Need {
+            above_1080p: true,
+            ..small
+        };
+        assert_eq!(next(&[small], &[small], &twelve()), Some(0));
+        assert_eq!(next(&[small], &[small; 2], &twelve()), None);
+        assert_eq!(next(&[large], &[], &twelve()), Some(0));
+        assert_eq!(next(&[small], &[large], &twelve()), None);
+        assert_eq!(next(&[large], &[small], &twelve()), None);
+        // The large one waits, the small one behind it does not.
+        assert_eq!(next(&[large, small], &[small], &twelve()), Some(1));
+    }
 }
 
 #[test]
-fn one_above_1080p_on_the_processor() {
-    let small = need(Lane::Processor);
-    let large = Need {
-        above_1080p: true,
-        ..small
+fn videos_that_hold_too_much_together_run_one_after_the_other() {
+    let gif = |memory| Need {
+        memory: Some(memory),
+        ..need(Lane::Processor)
     };
-    assert_eq!(next(&[small], &[small], &twelve()), Some(0));
-    assert_eq!(next(&[small], &[small; 2], &twelve()), None);
-    assert_eq!(next(&[large], &[], &twelve()), Some(0));
-    assert_eq!(next(&[small], &[large], &twelve()), None);
-    assert_eq!(next(&[large], &[small], &twelve()), None);
-    // The large one waits, the small one behind it does not.
-    assert_eq!(next(&[large, small], &[small], &twelve()), Some(1));
+    let (half, more) = (gif(GIB / 2), gif(GIB / 2 + 1));
+    assert_eq!(next(&[half], &[half], &twelve()), Some(0));
+    assert_eq!(next(&[more], &[half], &twelve()), None);
+    assert_eq!(next(&[gif(2 * GIB)], &[], &twelve()), Some(0));
 }
 
 #[test]
@@ -102,4 +110,66 @@ fn unknown_memory_runs_alone() {
     assert_eq!(next(&[unknown], &[], &twelve()), Some(0));
     assert_eq!(next(&[unknown], &[small], &twelve()), None);
     assert_eq!(next(&[small], &[unknown], &twelve()), None);
+}
+
+#[test]
+fn two_videos_by_svt_av1_run_together_where_the_computer_has_enough_for_both() {
+    let av1 = Need {
+        av1: 2 * GIB,
+        ..need(Lane::Processor)
+    };
+    let with = |processors, av1_memory| Limits {
+        av1_memory,
+        ..Limits::for_processors(processors)
+    };
+    assert_eq!(next(&[av1], &[av1], &with(12, 4 * GIB)), Some(0));
+    assert_eq!(next(&[av1], &[av1], &with(12, 4 * GIB - 1)), None);
+    assert_eq!(next(&[av1], &[av1], &with(8, u64::MAX)), Some(0));
+    assert_eq!(next(&[av1], &[av1], &with(7, u64::MAX)), None);
+    // Alone it always runs, and a GIF is none of it.
+    assert_eq!(next(&[av1], &[], &with(4, 0)), Some(0));
+    let gif = need(Lane::Processor);
+    assert_eq!(next(&[gif], &[gif], &with(4, 0)), Some(0));
+}
+
+#[test]
+fn the_memory_is_an_eighth_of_the_computers_within_its_bounds() {
+    let of = |total, free| {
+        budget(Some(Memory {
+            total: total * GIB,
+            free: free * GIB,
+        }))
+    };
+    assert_eq!(of(4, 3), GIB);
+    assert_eq!(of(8, 6), GIB);
+    assert_eq!(of(16, 10), 2 * GIB);
+    assert_eq!(of(32, 20), 4 * GIB);
+    assert_eq!(of(128, 100), 4 * GIB);
+    // Never over half of what is free, and never under 1 GiB.
+    assert_eq!(of(32, 6), 3 * GIB);
+    assert_eq!(of(32, 1), GIB);
+    assert_eq!(budget(None), GIB);
+}
+
+#[test]
+fn the_budget_of_the_pictures_and_that_of_the_gifs_of_videos_are_two() {
+    let limits = |memory, gif_memory| Limits {
+        memory,
+        gif_memory,
+        ..Limits::for_processors(12)
+    };
+    let holding = |lane, memory| Need {
+        memory: Some(memory),
+        ..need(lane)
+    };
+    let (picture, gif) = (Lane::Light, Lane::Processor);
+    for (lane, limits) in [(picture, limits(4 * GIB, GIB)), (gif, limits(GIB, 4 * GIB))] {
+        let two = holding(lane, 2 * GIB);
+        assert_eq!(next(&[two], &[two], &limits), Some(0), "{lane:?}");
+    }
+    for (lane, limits) in [(picture, limits(GIB, 4 * GIB)), (gif, limits(4 * GIB, GIB))] {
+        let two = holding(lane, 2 * GIB);
+        assert_eq!(next(&[two], &[two], &limits), None, "{lane:?}");
+        assert_eq!(next(&[two], &[], &limits), Some(0), "{lane:?}");
+    }
 }

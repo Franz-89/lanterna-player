@@ -33,6 +33,13 @@ pub(crate) const ADOBE_RGB: Primaries = Primaries {
     white: D65,
 };
 
+pub(crate) const BT2020: Primaries = Primaries {
+    red: (0.708, 0.292),
+    green: (0.170, 0.797),
+    blue: (0.131, 0.046),
+    white: D65,
+};
+
 pub(crate) fn xyz_of(xy: (f64, f64)) -> [f64; 3] {
     [xy.0 / xy.1, 1.0, (1.0 - xy.0 - xy.1) / xy.1]
 }

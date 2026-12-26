@@ -5,9 +5,9 @@ description: The cast mode of an app window in core (Cast and its pure reducer, 
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T21:31:46+01:00
+timestamp: 2026-12-26T07:41:17+01:00
 covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: 46eb6871f7ca
+src_hash: 3a702de2ed77
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep texts, menus, timers, the event queue and the step before a start (Windows firewall).
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -18,7 +18,7 @@ ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastS
 - `cast::interfaces` (Linux, macOS): `interfaces()` from `getifaddrs`, `home_networks(list, accepts_name)`
 - what the TV's reports mean: `cast::machine::Machine` (`on_tv`, `tick`, `reload`, `started`) and `plan_notice`
 FLOW:
-1. `Cast::start` → `State` says `Here::Pause` and `TvAction::Cast`; the worker runs the `Preflight`, finds out what ffmpeg can do, waits until no stop is under way to this TV (`Stops::wait_for_tv`, "connecting" is shown and a cancel works; another TV does not wait), builds `ControllerConfig` (ffmpeg path, `EncoderCaps` probed once per session, optional `FfmpegObserver`) and calls `connect`: reads `GetProtocolInfo` (no ConnectionManager → cautious profile), builds the `DeviceProfile`, starts the HTTP routes and opens `CastSession` (command queue + poll threads, integrations/dlna-upnp). Windows `connect_on` leases the shared IPv4 listener with a TV-specific destination and peer.
+1. `Cast::start` → `State` says `Here::Pause` and `TvAction::Cast`; the worker runs the `Preflight`, finds out what ffmpeg can do, waits until no stop is under way to this TV (`Stops::wait_for_tv`, "connecting" is shown and a cancel works; another TV does not wait), builds `ControllerConfig` (ffmpeg path, `EncoderCaps` from `media::encoders::shared_caps`, probed once per run, optional `FfmpegObserver`) and calls `connect`: reads `GetProtocolInfo` (no ConnectionManager → cautious profile), builds the `DeviceProfile`, starts the HTTP routes and opens `CastSession` (command queue + poll threads, integrations/dlna-upnp). Windows `connect_on` leases the shared IPv4 listener with a TV-specific destination and peer.
 2. `cast`: `decide` → `CastPlan` (features/cast-http-transcode); Direct → `server.set_file`, Remux/Convert → `FfmpegSource` served live with `estimate_len`; sidecar subtitle prepared (`controller/subtitles.rs`: external SRT as is, ASS/VTT converted, embedded text extracted with ffmpeg, SRT kept in `sub_cache`); cover served; DIDL built; `session.load(url, didl, start_at)`.
 3. `spawn_watchdog`: if the TV makes no request to the server within `connect_timeout` (8 s) → `CastListener::no_connection` (firewall or network).
 4. TV reports reach the app through `Relay` (events `Tv::{State, Position, Loaded, Error, SubtitleUnavailable, NoConnection}`), as `CastEvent::Session { id, report }` through the app's `Sink`, which brings them to the thread (or lock) that owns the `Cast`; `Cast::report` drops those of an earlier session, and `Machine::on_tv` and `tick` (about 1/s) produce `Effect`s: `Hint(Notice)`, `CommandFailed`, `Leave(Ended | StoppedOnTv | Lost | LoadFailed)`.
