@@ -252,15 +252,19 @@ fn read_headers(shared: &Shared, mpv: &Arc<MpvLib>, stop: &AtomicBool) {
     }
 }
 
-/// Whether some choice offered for the file loses something of it.
+/// Whether some choice offered for the file loses something of it, whichever of its tracks is
+/// taken.
 fn may_lose(facts: &MediaFacts, kind: Kind, capabilities: &Capabilities) -> bool {
     capabilities.formats(kind).into_iter().any(|format| {
         [Quality::High, Quality::Medium, Quality::Small]
             .into_iter()
             .any(|quality| {
                 let choice = Choice { format, quality };
-                matches!(plan_media(facts, choice, capabilities),
-                    Plan::Work(work) if !work.lost.is_empty())
+                let loses = |heard| {
+                    matches!(plan_media(facts, choice, capabilities, heard),
+                        Plan::Work(work) if !work.lost.is_empty())
+                };
+                loses(None) || facts.audio.iter().any(|track| loses(Some(track.ff_index)))
             })
     })
 }

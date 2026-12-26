@@ -68,6 +68,13 @@ final class ConvertController: NSObject {
         guard let scene = converter.scene() else { return }
         let view = overlay.openConvert(scene)
         view?.content.input = self
+        soundChanged()
+    }
+
+    /// The open file or its sound track changed: the panel is told which sound is heard, the one that is converted.
+    func soundChanged() {
+        guard let converter, panel != nil else { return }
+        converter.hear(player: controls.hasMedia ? controls.player?.player : nil)
         sync()
     }
 

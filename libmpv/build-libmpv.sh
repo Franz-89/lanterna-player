@@ -115,6 +115,18 @@ LIBXML2=(libxml2 2.15.3 https://download.gnome.org/sources/libxml2/2.15/libxml2-
   78262a6e7ac170d6528ebfe2efccdf220191a5af6a6cd61ea4a9a9a5042c7a07)
 FFMPEG=(ffmpeg 9.1 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
   1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433)
+# Encoder libraries of FFmpeg, static inside avcodec: LAME (MP3, LGPL-2.0+), Opus, Ogg and Vorbis (BSD-3-Clause),
+# SVT-AV1 (AV1, BSD-3-Clause-Clear with the AOM patent licence). SVT-AV1 publishes no checksum for its archive.
+LAME=(lame 4.1 https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz
+  9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11)
+OGG=(libogg 1.3.6 https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz
+  5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061)
+VORBIS=(libvorbis 1.3.7 https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz
+  b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b)
+OPUS=(opus 1.6.1 https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+  6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1)
+SVTAV1=(svt-av1 4.3.0 https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.bz2
+  9223ce06e6172ad41357ed23b3b00f036e03794b86b0e20ea9ccb3f648b8955d)
 # Header-only build dependencies of FFmpeg's AMD (AMF) and NVIDIA (NVENC) encoders, both MIT: nothing of them is
 # linked, the encoders load the vendor's driver library (amfrt64.dll, nvEncodeAPI64.dll) when they are used.
 AMF=(AMF-headers v1.5.3 https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz
@@ -150,8 +162,10 @@ fetch() {
   file="$src_dir/$1-$2.tar.${url##*.tar.}"
   if [ ! -f "$file" ]; then
     log "download $1 $2"
-    curl -fsSL --retry 3 -o "$file.part" "$url"
-    mv "$file.part" "$file"
+    # (Said and ended here: fetch runs in $(...), where set -e does not act.)
+    curl -fsSL --connect-timeout 30 --retry 5 --retry-all-errors --retry-delay 5 -o "$file.part" "$url" \
+      || { rm -f "$file.part"; fail "cannot download $url"; }
+    mv "$file.part" "$file" || fail "cannot move $file.part"
   fi
   echo "$sha  $file" | sha256sum -c - >/dev/null 2>&1 \
     || fail "SHA-256 mismatch for $file (expected $sha); delete it to download again"
@@ -162,7 +176,7 @@ fetch() {
 unpack() { rm -rf "${2:?}"; mkdir -p "$2"; tar -xf "$1" -C "$2" --strip-components 1; }
 
 # fetch_unpack SPEC_ARRAY_NAME DEST
-fetch_unpack() { local -n spec="$1"; unpack "$(fetch "${spec[@]}")" "$2"; }
+fetch_unpack() { local -n spec="$1"; local a; a="$(fetch "${spec[@]}")"; unpack "$a" "$2"; }
 
 # run_logged NAME CMD...: runs with its output in $work/NAME.log; on failure shows the tail of it.
 run_logged() {
@@ -222,6 +236,51 @@ cmake_pkg() {
     cmake --install "$1"' _ "$W/$name-build" "$(cygpath -m "$src")" "$P" "$jobs" "$@"
 }
 
+# SVT-AV1 compiles in code of others that its own licence files do not name. Their notices, taken from its sources:
+# svtav1_notices SVT_SRC_DIR DEST_FILE
+# Callers test its status, which switches set -e off in here: every way to an incomplete notice fails by hand.
+svtav1_notices() (
+  set -uo pipefail
+  cd "$1" || exit 1
+  # The distinct copyright lines of the files, without the comment marks.
+  holders() { grep -ah 'Copyright' "$@" | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u; }
+  dav1d=(Source/Lib/ASM_AVX2/{itx_avx2.asm,itx16_avx2.asm,mc_avx2.asm,mc16_avx2.asm,itx_hbd.h,itx_lbd.h}
+    Source/Lib/ASM_NEON/{dav1d_asm.S,dav1d_util.S,itx.S,itx_lbd_neon.h})
+  x86inc=(Source/Lib/ASM_AVX2/dav1d_x86inc.asm Source/Lib/ASM_SSE2/x86inc.asm)
+  # holds TEXT FILE...: each file is there and still names that holder.
+  holds() {
+    local text="$1" f; shift
+    for f in "$@"; do grep -q "$text" "$f" || { echo "svtav1_notices: $f is missing or does not say $text" >&2; exit 1; }; done
+  }
+  holds 'VideoLAN and dav1d authors' "${dav1d[@]}"
+  holds 'x264 project' "${x86inc[@]}"
+  holds 'Peter Goldsborough' Source/Lib/Codec/vector.c Source/Lib/Codec/vector.h
+  holds 'Permission is hereby granted' third_party/safestringlib/LICENSE
+  holds 'Copyright' third_party/safestringlib/*.[ch]
+  others="$(grep -rl 'Patent License' Source/API Source/Lib | LC_ALL=C sort \
+    | while IFS= read -r f; do grep -ah 'Copyright' "$f"; done | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u)"
+  [ -n "$others" ] || { echo "svtav1_notices: no file under SVT-AV1's own licences names a holder" >&2; exit 1; }
+  {
+    printf 'Code of other authors compiled into SVT-AV1.\n\n== Taken from dav1d (BSD-2-Clause)\n\n'
+    holders "${dav1d[@]}"
+    awk '!/^;/{exit} /All rights reserved/{text=1} text{sub(/^; ?/, ""); print}' "${dav1d[0]}"
+    printf '\n== x86inc.asm, from x264 (ISC)\n\n'
+    holders "${x86inc[@]}"
+    awk '!/^;/{exit} {sub(/^;\*? ?/, ""); print}' "${x86inc[0]}"
+    printf '\n== vector.c and vector.h (MIT)\n\n'
+    sed -n '2,/^\*\//{/^\*\//!p;}' Source/Lib/Codec/vector.c
+    printf '\n== safestringlib (MIT)\n\n'
+    holders third_party/safestringlib/*.[ch]
+    echo
+    cat third_party/safestringlib/LICENSE
+    printf '\n== Other holders named by files under the licences of SVT-AV1 (SVT-AV1-LICENSE*.md, PATENTS)\n\n'
+    printf '%s\n' "$others"
+  } > "$2" || exit 1
+  # A source that moved its headers must not leave a notice without its text.
+  grep -q 'Redistributions in binary form must reproduce' "$2" && grep -q 'Permission to use, copy, modify' "$2" \
+    && grep -q 'Peter Goldsborough' "$2" && grep -q 'VideoLAN and dav1d authors' "$2"
+)
+
 # --- Options -------------------------------------------------------------------------------------------------------
 # Part of each package's stamp key: changing them rebuilds that package and the ones after it.
 FRIBIDI_OPTS=(-Ddocs=false -Dbin=false -Dtests=false)
@@ -248,11 +307,20 @@ SHADERC_OPTS=(-DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_
 # DASH manifests use FFmpeg's libxml2 demuxer. Keep the XML library static.
 LIBXML2_OPTS=(-DLIBXML2_WITH_PROGRAMS=OFF -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_ICONV=OFF
   -DLIBXML2_WITH_MODULES=OFF -DLIBXML2_WITH_THREADS=ON)
+# Encoder libraries: static, library only. LAME without its frontend and MP3 decoder, and without its hardening flags
+# (the stack protector would need libssp at link time). SVT-AV1 is the encoder alone, with its assembly (nasm).
+LAME_OPTS=(--disable-shared --enable-static --disable-frontend --disable-decoder --disable-gtktest --disable-hardening)
+OGG_OPTS=(-DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF)
+VORBIS_OPTS=(-DBUILD_TESTING=OFF)
+OPUS_OPTS=(-Dtests=disabled -Dextra-programs=disabled -Ddocs=disabled)
+SVTAV1_OPTS=(-DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF)
 # The FFmpeg libraries libmpv and ffmpeg.exe share, installed as lib<name>.dll.a and <name>-<major>.dll.
 FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # FFmpeg as shared libraries (libmpv-2.dll and ffmpeg.exe use the same DLLs). Decoding: every LGPL decoder, demuxer,
 # parser, bitstream filter and filter stays. Encoders and muxers only for what Lanterna needs: MJPEG and PNG (mpv
-# screenshots and thumbnails), and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
+# screenshots and thumbnails); for file conversion MP3 (LAME), AAC, FLAC, ALAC, Opus, Vorbis, 16 and 24-bit PCM, AV1
+# (SVT-AV1), GIF and MP4 subtitles, muxed to MP3, FLAC, M4A, Opus, OGG, WAV, AIFF, MKV, MOV, MP4, WebM, GIF and an
+# image pipe; and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
 # (AMD AMF, NVIDIA NVENC, Windows Media Foundation; no x264, which is GPL), muxed to MPEG-TS, MP4, HLS, WebVTT, SRT
 # and ADTS; 16 kHz PCM in WAV for speech recognition; IEC 61937 framing for audio passthrough.
 # HTTP and HTTPS input, HLS and DASH demuxing, Windows SChannel for TLS. The pipe protocol
@@ -261,10 +329,12 @@ FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # tracks, libass the subtitles filter. ffmpeg.exe is the only program built. --disable-autodetect keeps the result
 # the same whatever is installed in MSYS2. No iconv (mpv converts subtitle charsets itself), no bzip2/lzma.
 FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --enable-network --enable-schannel --enable-libxml2
-  --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf,pcm_s16le
-  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif,pcm_s16le --disable-devices --disable-debug
+  --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf,pcm_s16le,libmp3lame,flac,alac,libopus,libvorbis,pcm_s24le,pcm_s16be,pcm_s24be,movtext,gif,libsvtav1
+  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif,pcm_s16le,mp3,flac,ipod,opus,ogg,aiff,matroska,mov,webm,gif,image2pipe
+  --disable-devices --disable-debug
   --disable-protocols --enable-protocol=file,pipe,data,http,https,httpproxy,tcp,tls,crypto
   --disable-pthreads --enable-w32threads --enable-zlib --disable-iconv --enable-libdav1d --enable-libass
+  --enable-libmp3lame --enable-libopus --enable-libvorbis --enable-libsvtav1
   --enable-d3d11va --enable-dxva2 --enable-d3d12va --enable-amf --enable-ffnvcodec --enable-nvenc
   --enable-mediafoundation --enable-shared --disable-static)
 # libplacebo: only the Direct3D 11 backend (what vo=gpu-next with gpu-api=d3d11 uses), shaders compiled with shaderc.
@@ -365,6 +435,22 @@ build_libxml2() {
   fetch_unpack LIBXML2 "$work/libxml2"
   cmake_pkg libxml2 "$work/libxml2" "${LIBXML2_OPTS[@]}"
 }
+build_lame() {
+  fetch_unpack LAME "$work/lame"
+  log lame
+  (cd "$work/lame" && run_logged lame bash -c 'set -e
+    ./configure --prefix="$1" --host=x86_64-w64-mingw32 "${@:3}"
+    make -j"$2"
+    make install' _ "$P" "$jobs" "${LAME_OPTS[@]}")
+}
+build_ogg() { fetch_unpack OGG "$work/libogg"; cmake_pkg libogg "$work/libogg" "${OGG_OPTS[@]}"; }
+# (CMAKE_PREFIX_PATH: our libogg, not one installed in MSYS2.)
+build_vorbis() {
+  fetch_unpack VORBIS "$work/libvorbis"
+  cmake_pkg libvorbis "$work/libvorbis" "${VORBIS_OPTS[@]}" -DCMAKE_PREFIX_PATH="$P"
+}
+build_opus() { fetch_unpack OPUS "$work/opus"; meson_pkg opus "$work/opus" "$work/native.ini" "${OPUS_OPTS[@]}"; }
+build_svtav1() { fetch_unpack SVTAV1 "$work/svt-av1"; cmake_pkg svt-av1 "$work/svt-av1" "${SVTAV1_OPTS[@]}"; }
 build_ffmpeg() {
   local src="$work/ffmpeg" build="$work/ffmpeg-build" rt="$prefix_u/ffmpeg-rt" lib
   fetch_unpack FFMPEG "$src"
@@ -419,7 +505,8 @@ build_libplacebo() {
   fetch_unpack LIBPLACEBO "$src"
   for sub in PL_FAST_FLOAT PL_VULKAN_HEADERS; do
     local -n spec_ref="$sub"
-    unpack "$(fetch "${spec_ref[@]}")" "$src/3rdparty/${spec_ref[0]}"
+    a="$(fetch "${spec_ref[@]}")"
+    unpack "$a" "$src/3rdparty/${spec_ref[0]}"
   done
   meson_pkg libplacebo "$src" "$work/native.ini" "${LIBPLACEBO_OPTS[@]}"
 }
@@ -428,7 +515,7 @@ build_mpv() {
   meson_pkg mpv "$work/mpv" "$work/native-mpv.ini" "${MPV_OPTS[@]}"
 }
 
-steps=(zlib libiconv fribidi freetype harfbuzz libass dav1d lcms2 spirvcross shaderc amf_headers ffnvcodec libxml2 ffmpeg uchardet libdovi libplacebo mpv)
+steps=(zlib libiconv fribidi freetype harfbuzz libass dav1d lcms2 spirvcross shaderc amf_headers ffnvcodec libxml2 lame ogg vorbis opus svtav1 ffmpeg uchardet libdovi libplacebo mpv)
 key_of() {
   case "$1" in
     zlib) echo "${ZLIB[1]}" ;;
@@ -444,6 +531,11 @@ key_of() {
     amf_headers) echo "${AMF[1]}" ;;
     ffnvcodec) echo "${FFNVCODEC[1]}" ;;
     libxml2) echo "${LIBXML2[1]} ${LIBXML2_OPTS[*]}" ;;
+    lame) echo "${LAME[1]} ${LAME_OPTS[*]}" ;;
+    ogg) echo "${OGG[1]} ${OGG_OPTS[*]}" ;;
+    vorbis) echo "${VORBIS[1]} ${VORBIS_OPTS[*]}" ;;
+    opus) echo "${OPUS[1]} ${OPUS_OPTS[*]}" ;;
+    svtav1) echo "${SVTAV1[1]} ${SVTAV1_OPTS[*]}" ;;
     ffmpeg) echo "${FFMPEG[1]} ${FFMPEG_OPTS[*]}" ;;
     uchardet) echo "${UCHARDET[1]} ${UCHARDET_OPTS[*]}" ;;
     libdovi) echo "${LIBDOVI[1]} $LIBDOVI_TARGET $CARGO_C_VERSION" ;;
@@ -497,6 +589,17 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   lic "$work/ffmpeg/COPYING.LGPLv2.1" ffmpeg-COPYING.LGPLv2.1
   lic "$work/ffmpeg/LICENSE.md" ffmpeg-LICENSE.md
   lic "$work/libxml2/Copyright" libxml2-Copyright
+  lic "$work/lame/COPYING" lame-COPYING
+  lic "$work/lame/LICENSE" lame-LICENSE
+  lic "$work/libogg/COPYING" libogg-COPYING
+  lic "$work/libvorbis/COPYING" libvorbis-COPYING
+  lic "$work/opus/COPYING" opus-COPYING
+  lic "$work/svt-av1/LICENSE.md" SVT-AV1-LICENSE.md
+  lic "$work/svt-av1/LICENSE-BSD2.md" SVT-AV1-LICENSE-BSD2.md
+  lic "$work/svt-av1/PATENTS.md" SVT-AV1-PATENTS.md
+  lic "$work/svt-av1/third_party/fastfeat/LICENSE" SVT-AV1-fastfeat-LICENSE
+  svtav1_notices "$work/svt-av1" "$out/licenses/SVT-AV1-NOTICES.txt" \
+    || fail "the notices of SVT-AV1's third-party code are incomplete"
   lic "$work/libplacebo/LICENSE" libplacebo-LICENSE
   lic "$work/libass/COPYING" libass-COPYING
   lic "$work/freetype/LICENSE.TXT" freetype-LICENSE.TXT
@@ -554,6 +657,11 @@ Component (licence)                                      Source
 mpv ${MPV[1]} (LGPL-2.1-or-later, -Dgpl=false)           ${MPV[2]}
 FFmpeg ${FFMPEG[1]} (LGPL-2.1-or-later, no GPL/nonfree; shared DLLs + ffmpeg.exe)  ${FFMPEG[2]}
 libxml2 ${LIBXML2[1]} (MIT, static inside FFmpeg)       ${LIBXML2[2]}
+LAME ${LAME[1]} (LGPL-2.0-or-later, static inside FFmpeg)  ${LAME[2]}
+libogg ${OGG[1]} (BSD-3-Clause, static inside FFmpeg)     ${OGG[2]}
+libvorbis ${VORBIS[1]} (BSD-3-Clause, static inside FFmpeg)  ${VORBIS[2]}
+Opus ${OPUS[1]} (BSD-3-Clause, static inside FFmpeg)      ${OPUS[2]}
+SVT-AV1 ${SVTAV1[1]} (BSD-3-Clause-Clear and AOM Patent License 1.0, static inside FFmpeg)  ${SVTAV1[2]}
 AMF headers ${AMF[1]} (MIT, headers only)                ${AMF[2]}
 nv-codec-headers ${FFNVCODEC[1]} (MIT, headers only)     ${FFNVCODEC[2]}
 libplacebo ${LIBPLACEBO[1]} (LGPL-2.1-or-later)          ${LIBPLACEBO[2]}
@@ -578,7 +686,7 @@ mingw-w64 CRT, winpthreads (MIT/ZPL), libgcc and libstdc++ (GPL-3.0 with the GCC
 MSYS2 UCRT64 toolchain's runtime, linked statically.
 
 Source archives:
-$(for v in MPV FFMPEG LIBXML2 AMF FFNVCODEC LIBPLACEBO UCHARDET LIBDOVI FRIBIDI ICONV LIBASS HARFBUZZ FREETYPE DAV1D LCMS2 ZLIB SHADERC SC_GLSLANG SC_SPVTOOLS SC_SPVHEADERS SPVCROSS PL_FAST_FLOAT PL_VULKAN_HEADERS; do
+$(for v in MPV FFMPEG LIBXML2 LAME OGG VORBIS OPUS SVTAV1 AMF FFNVCODEC LIBPLACEBO UCHARDET LIBDOVI FRIBIDI ICONV LIBASS HARFBUZZ FREETYPE DAV1D LCMS2 ZLIB SHADERC SC_GLSLANG SC_SPVTOOLS SC_SPVHEADERS SPVCROSS PL_FAST_FLOAT PL_VULKAN_HEADERS; do
   declare -n a="$v"; echo "  ${a[2]}"; done)
 
 Lanterna project: https://github.com/Franz-89/lanterna-player   Website: https://lanternaplayer.com/
@@ -595,6 +703,11 @@ Portions of this software are copyright (C) The FreeType Project (www.freetype.o
 
 FFmpeg configuration: ${FFMPEG_OPTS[*]}
 libxml2: ${LIBXML2_OPTS[*]}
+LAME: ${LAME_OPTS[*]}
+libogg: ${OGG_OPTS[*]}
+libvorbis: ${VORBIS_OPTS[*]}
+Opus: ${OPUS_OPTS[*]}
+SVT-AV1: ${SVTAV1_OPTS[*]}
 libplacebo: ${LIBPLACEBO_OPTS[*]}
 mpv: ${MPV_OPTS[*]}
 EOF
@@ -614,12 +727,13 @@ done
 ffv="$("$out/ffmpeg.exe" -hide_banner -version)"
 case "$ffv" in *--enable-gpl*|*--enable-nonfree*|*--enable-version3*) fail "ffmpeg.exe is not plain LGPL: $ffv" ;; esac
 ffenc="$("$out/ffmpeg.exe" -hide_banner -encoders)"
-for e in aac ac3 webvtt srt h264_amf hevc_amf h264_nvenc hevc_nvenc h264_mf hevc_mf mjpeg png pcm_s16le; do
+for e in aac ac3 webvtt srt h264_amf hevc_amf h264_nvenc hevc_nvenc h264_mf hevc_mf mjpeg png pcm_s16le \
+  libmp3lame flac alac libopus libvorbis pcm_s24le pcm_s16be pcm_s24be mov_text gif libsvtav1; do
   echo "$ffenc" | grep -qE "^ [A-Z.]+ $e " || fail "ffmpeg.exe has no $e encoder"
 done
 ! echo "$ffenc" | grep -qE ' (libx264|libx265|libfdk_aac) ' || fail "ffmpeg.exe lists a GPL/nonfree encoder"
 ffmux="$("$out/ffmpeg.exe" -hide_banner -muxers)"
-for m in mpegts mp4 hls webvtt srt adts wav spdif s16le; do
+for m in mpegts mp4 hls webvtt srt adts wav spdif s16le mp3 flac ipod opus ogg aiff matroska mov webm gif image2pipe; do
   echo "$ffmux" | grep -qE "^ [D ]E +$m " || fail "ffmpeg.exe has no $m muxer"
 done
 ffprotocols="$("$out/ffmpeg.exe" -hide_banner -protocols)"

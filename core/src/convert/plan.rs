@@ -2,8 +2,9 @@
 
 use std::ffi::OsString;
 
+use super::cover::Picture;
 use super::read::MediaFacts;
-use super::{Capabilities, Choice, Format, Refusal, audio};
+use super::{Capabilities, Choice, Refusal, audio};
 
 #[cfg(test)]
 mod tests;
@@ -36,16 +37,38 @@ pub struct Work {
     /// How long it plays, when that is known. It is a guess where `bytes` is `None` for that reason,
     /// and may be wrong elsewhere too: progress must not rely on it.
     pub seconds: Option<f64>,
+    /// What tells a new file that lacks some of its source; `None` where the source does not say
+    /// its length well enough, and damage is not looked for.
+    pub whole: Option<Whole>,
     /// Best guess of the size of the new file, to refuse early when there is surely no room: a disk
     /// that fills up is still handled during the run. `None` when there is nothing to guess from.
     pub bytes: Option<u64>,
     pub task: Task,
 }
 
+/// The length of the sound of a source, to hold against what comes out of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Whole {
+    pub seconds: f64,
+    /// The `ffmpeg` number of the track.
+    pub stream: i64,
+    /// An output that ends early lacks something, whether `ffmpeg` said so or not. It is not so
+    /// where the header may say more than a sound file holds.
+    pub end_tells: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
     /// The arguments of `ffmpeg` between the input and the output.
     Ffmpeg(Vec<OsString>),
+    /// The same, where `args` also read a metadata file from the standard input, holding `tags`
+    /// and, made of a picture of the source, its cover, with the chapters of `sections` after them.
+    FfmpegFed {
+        args: Vec<OsString>,
+        tags: Vec<(String, String)>,
+        sections: String,
+        picture: Option<Picture>,
+    },
 }
 
 /// Why a file needs no conversion.
@@ -58,12 +81,27 @@ pub enum Skip {
 pub enum Loss {
     Cover,
     Chapters,
+    /// There are more channels than the new file can hold.
+    Channels,
+    /// Some of the usual tags, such as the composer, have no place in the new file.
+    Tags,
+    /// Part of the source could not be read as sound or picture, or it ends early: the new file
+    /// holds what could. Found only by the writing.
+    Damaged,
 }
 
-/// The plan for a file holding `facts`. A format the build cannot write is refused.
-pub fn plan_media(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Plan {
-    match choice.format {
-        Format::Wav if caps.writes(choice.format) => audio::wav(facts),
-        format => Plan::Refuse(Refusal::NotOffered(format)),
+/// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is
+/// the stream of the sound track the person is hearing, when this is the file that is open.
+pub fn plan_media(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    heard: Option<i64>,
+) -> Plan {
+    // Only the formats of sound can be written yet.
+    if caps.writes(choice.format) {
+        audio::plan(facts, choice, heard)
+    } else {
+        Plan::Refuse(Refusal::NotOffered(choice.format))
     }
 }

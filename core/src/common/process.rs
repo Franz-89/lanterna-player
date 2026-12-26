@@ -13,7 +13,7 @@ pub mod children;
 pub(crate) mod pcm;
 pub mod pdeathsig;
 mod progress;
-pub(crate) use progress::{file_arg, run_progress};
+pub(crate) use progress::{file_arg, run_progress, run_progress_fed};
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;
 pub(crate) const PROBE_STDERR_LIMIT: u64 = 1024 * 1024;
@@ -95,6 +95,18 @@ pub(crate) fn run_stderr_cancellable(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> std::result::Result<String, String> {
+    run_stderr_spawned(program, args, timeout, cancel, spawn_adopted)
+}
+
+/// Like [`run_stderr_cancellable`], and `spawn` starts the prepared command, as for
+/// [`run_pipe_spawned`].
+pub(crate) fn run_stderr_spawned(
+    program: &Path,
+    args: &[OsString],
+    timeout: Duration,
+    cancel: &AtomicBool,
+    spawn: impl FnOnce(&mut Command) -> std::io::Result<Child>,
+) -> std::result::Result<String, String> {
     run_pipes(
         program,
         args,
@@ -102,7 +114,7 @@ pub(crate) fn run_stderr_cancellable(
         cancel,
         PROBE_STDERR_LIMIT,
         |mut out| std::io::copy(&mut out, &mut std::io::sink()),
-        spawn_adopted,
+        spawn,
     )
     .map(|(_, _, stderr)| stderr)
 }

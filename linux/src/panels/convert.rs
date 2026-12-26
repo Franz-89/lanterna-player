@@ -38,6 +38,8 @@ pub(crate) struct ConvertState {
     from_start: bool,
     /// The drop target of the window: it reads what a drag carries only while the panel is open.
     drops: Option<gtk::DropTarget>,
+    /// The open file and its sound track as last told to the session.
+    sound: (Option<String>, Option<i64>),
 }
 
 /// What a request to close the window does.

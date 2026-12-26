@@ -71,20 +71,26 @@ fn a_song_gives_codec_rate_channels_and_cover() {
             facts.audio,
             [AudioFacts {
                 ff_index: 0,
+                codec_name: "mp3".into(),
                 sample_rate: 44_100,
+                layout: Some("mono".into()),
                 depth: 16,
                 language: None,
                 title: None,
+                delay: std::time::Duration::ZERO,
+                over_24_bits: false,
             }]
         );
         assert_eq!(
             facts.cover,
             Some(Cover {
-                ff_index: 1,
-                codec: "mjpeg".into()
+                stream: Some("0:1".into()),
+                codec: "mjpeg".into(),
+                // From its ID3 tag.
+                bytes: Some(17582),
             })
         );
-        assert_eq!(facts.chapters, 0);
+        assert_eq!(facts.chapters, []);
         assert_eq!(facts.bytes, fs::metadata(&files[0]).unwrap().len());
     });
 }

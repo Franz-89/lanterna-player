@@ -12,6 +12,7 @@ use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
 
+mod id3;
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +42,24 @@ const OPTIONS: [(&str, &str); 15] = [
 const LOAD_LIMIT: Duration = Duration::from_secs(15);
 /// Longest wait for what only a decoder knows.
 const DECODE_LIMIT: Duration = Duration::from_secs(2);
+/// The attachments of a Matroska file that `ffmpeg` takes for pictures, by their codecs.
+const ATTACHED: [&str; 4] = ["mjpeg", "png", "gif", "tiff"];
+
+/// The tags a user is told of when the new file cannot hold them.
+pub(super) const USUAL_TAGS: [&str; 11] = [
+    "title",
+    "artist",
+    "album",
+    "album_artist",
+    "track",
+    "disc",
+    "date",
+    "genre",
+    "composer",
+    "comment",
+    "lyrics",
+];
+
 /// Longest wait for mpv to let go of a file.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
 /// How late a cancel may be noticed; an event wakes at once.
@@ -65,27 +84,54 @@ pub struct MediaFacts {
     pub media: CastMedia,
     /// One for each of `media.audio`, in the same order.
     pub audio: Vec<AudioFacts>,
+    /// The front cover when the file says which of its pictures that is, else the first.
     pub cover: Option<Cover>,
-    pub chapters: usize,
+    /// The tags [`usual_tag`] knows that have a text, by the names the file gives them. A byte
+    /// that is no UTF-8 reads as U+FFFD.
+    /// A tag with several values is one with all of them, joined by `;`.
+    pub tags: Vec<(String, String)>,
+    /// Some tag has more values than `tags` can say.
+    pub tags_cut: bool,
+    pub chapters: Vec<Chapter>,
     pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chapter {
+    /// Seconds from the start of the file.
+    pub start: f64,
+    pub title: Option<String>,
 }
 
 /// What a conversion needs to know of an audio track beyond [`CastMedia`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioFacts {
     pub ff_index: i64,
+    /// The name of the decoder, which tells one kind of PCM from another.
+    pub codec_name: String,
     pub sample_rate: u32,
+    /// The speakers of the channels, as mpv and `ffmpeg` name them (`5.1(side)`); `None` when the
+    /// file does not say.
+    pub layout: Option<String>,
     /// Bits per sample worth writing: 24 for lossless sound wider than 16, else 16.
     pub depth: u8,
     pub language: Option<String>,
     pub title: Option<String>,
+    /// How long after the file the track starts, when that is late enough to matter. The reader
+    /// leaves it zero: only `ffmpeg` says it.
+    pub delay: Duration,
+    /// The samples take more than 24 bits. Left false by the reader, as `delay` is.
+    pub over_24_bits: bool,
 }
 
 /// The picture attached to a sound file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cover {
-    pub ff_index: i64,
+    /// What `-map` takes it out of the file with; `None` when `ffmpeg` does not see it.
+    pub stream: Option<String>,
     pub codec: String,
+    /// About how large it is, where that can be told without reading it: from an ID3 tag.
+    pub bytes: Option<u64>,
 }
 
 impl Reader {
@@ -124,7 +170,16 @@ impl Reader {
         let target = absolute.to_str().ok_or_else(|| {
             Failure::Refused(Refusal::Unreadable("the name is not valid UTF-8".into()))
         })?;
-        self.load(target, metadata.len(), cancel, limit)
+        let mut facts = self.load(target, metadata.len(), cancel, limit)?;
+        let id3 = match &facts.media.container {
+            Container::Mp3 => true,
+            Container::Other(name) => name == "aiff",
+            _ => false,
+        };
+        if id3 {
+            add_id3(&mut facts, id3::scan(&absolute));
+        }
+        Ok(facts)
     }
 
     /// Loads `target`, which has passed the checks, reads it and lets go of it.
@@ -223,8 +278,15 @@ impl Load<'_> {
             text(t, "type") == Some("video") && !flag(t, "albumart") && !flag(t, "image")
         });
         // Read before any wait for a decoder, during which the file may end.
+        let tags = self
+            .mpv
+            .get_property_node("metadata")
+            .map_or_else(|_| Vec::new(), |metadata| usual_tags(&metadata));
         let duration = self.mpv.get_property_f64("duration").ok();
-        let chapters = self.mpv.get_property_i64("chapter-list/count").unwrap_or(0);
+        let chapters = self
+            .mpv
+            .get_property_node("chapter-list")
+            .map_or_else(|_| Vec::new(), |list| chapters(&list));
         // The transfer curve, and often the pixel format, show only on a decoded frame.
         let gamma = match picture {
             Some(_) => self.decoded(GAMMA, "vid")?,
@@ -246,13 +308,7 @@ impl Load<'_> {
         if format == "w64" {
             media.container = Container::Other(format);
         }
-        let cover = match tracks.iter().find(|t| flag(t, "albumart")) {
-            Some(track) => Some(Cover {
-                ff_index: ff_index(track)?,
-                codec: text(track, "codec").unwrap_or_default().to_string(),
-            }),
-            None => None,
-        };
+        let cover = cover(tracks);
         if media.video.is_none() && media.audio.is_empty() {
             return Err(not_media());
         }
@@ -267,21 +323,29 @@ impl Load<'_> {
                 .ok_or_else(not_media)?;
             audio.push(AudioFacts {
                 ff_index: ff_index(track)?,
+                codec_name: text(track, "codec").unwrap_or_default().to_string(),
                 sample_rate: track
                     .get("demux-samplerate")
                     .and_then(MpvNode::as_i64)
                     .and_then(|rate| u32::try_from(rate).ok())
                     .unwrap_or(0),
+                layout: text(track, "demux-channels")
+                    .filter(|name| !name.starts_with("unknown"))
+                    .map(str::to_string),
                 depth: self.depth(track, stream.id)?,
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),
+                delay: Duration::ZERO,
+                over_24_bits: false,
             });
         }
         Ok(MediaFacts {
             media,
             audio,
             cover,
-            chapters: usize::try_from(chapters).unwrap_or(0),
+            tags,
+            tags_cut: false,
+            chapters,
             bytes,
         })
     }
@@ -354,6 +418,120 @@ impl Load<'_> {
         while self.mpv.wait_event(Duration::ZERO) != MpvEvent::None {}
         self.mpv.set_property_string("aid", "auto").is_ok()
     }
+}
+
+/// The picture of `tracks` that serves as the cover: one `ffmpeg` sees, then the one [`rank`]
+/// prefers.
+fn cover(tracks: &[MpvNode]) -> Option<Cover> {
+    // mpv numbers no attachment, so those are counted as `ffmpeg` does.
+    let mut attached = 0;
+    let pictures = tracks.iter().filter(|t| flag(t, "albumart")).map(|track| {
+        let codec = text(track, "codec").unwrap_or_default();
+        let stream = match track.get("ff-index").and_then(MpvNode::as_i64) {
+            Some(index) => Some(format!("0:{index}")),
+            None if ATTACHED.contains(&codec) => {
+                attached += 1;
+                // Optional, so that a picture it does not find after all fails no file.
+                Some(format!("0:disp:attached_pic:{}?", attached - 1))
+            }
+            None => None,
+        };
+        (
+            rank(track),
+            Cover {
+                stream,
+                codec: codec.to_string(),
+                bytes: None,
+            },
+        )
+    });
+    pictures
+        .min_by_key(|(rank, cover)| (cover.stream.is_none(), *rank))
+        .map(|(_, cover)| cover)
+}
+
+/// How well a picture track serves as the cover, the lowest best: one that says it is the front,
+/// then an attachment named as one, then any.
+fn rank(track: &MpvNode) -> u8 {
+    let comment = track.get("metadata").and_then(|m| text(m, "comment"));
+    let title = text(track, "title");
+    let front = |name: &str| name.eq_ignore_ascii_case("Cover (front)");
+    if comment.is_some_and(front) || title.is_some_and(front) {
+        0
+    } else if title.is_some_and(|name| name.to_ascii_lowercase().starts_with("cover.")) {
+        1
+    } else {
+        2
+    }
+}
+
+/// The chapters of the list mpv gives.
+fn chapters(list: &MpvNode) -> Vec<Chapter> {
+    list.as_array()
+        .unwrap_or_default()
+        .iter()
+        .map(|chapter| Chapter {
+            start: chapter.get("time").and_then(MpvNode::as_f64).unwrap_or(0.0),
+            title: text(chapter, "title").map(str::to_string),
+        })
+        .collect()
+}
+
+/// Puts into `facts` what its ID3 tag holds and `ffmpeg` does not give.
+fn add_id3(facts: &mut MediaFacts, id3: id3::Id3) {
+    for (tag, values) in id3.several {
+        // Under its usual name, as `ffmpeg` calls the frames; it gives the first value.
+        let given = facts
+            .tags
+            .iter_mut()
+            .find(|(name, value)| name.eq_ignore_ascii_case(tag) && values.first() == Some(value));
+        match given {
+            Some((_, value)) => *value = values.join(";"),
+            // A genre given by its number, or a date made of two frames.
+            None => facts.tags_cut = true,
+        }
+    }
+    if let Some(cover) = &mut facts.cover {
+        cover.bytes = id3.picture;
+    }
+}
+
+/// The usual tags of the map mpv gives for `metadata`.
+fn usual_tags(metadata: &MpvNode) -> Vec<(String, String)> {
+    let MpvNode::Map(entries) = metadata else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|(name, value)| {
+            let value = value.as_str().filter(|value| !value.is_empty())?;
+            usual_tag(name).map(|_| (name.clone(), value.to_string()))
+        })
+        .collect()
+}
+
+/// Which of [`USUAL_TAGS`] `name` is, in any case. Another name of one counts, as does a comment
+/// or lyrics kept by language, with or without a description, as ID3 keeps them; what iTunes
+/// keeps in comments for itself does not.
+pub(super) fn usual_tag(name: &str) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    let known = |name: &str| USUAL_TAGS.into_iter().find(|&tag| tag == name);
+    match name.as_str() {
+        "unsyncedlyrics" => return known("lyrics"),
+        "year" => return known("date"),
+        "album artist" => return known("album_artist"),
+        _ => {}
+    }
+    if let Some(tag) = known(&name) {
+        return Some(tag);
+    }
+    let (tag, rest) = name.split_once('-')?;
+    let (description, language) = rest.rsplit_once('-').unwrap_or(("", rest));
+    let by_language = matches!(tag, "comment" | "lyrics")
+        && language.len() == 3
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && !description.starts_with("itun");
+    known(tag).filter(|_| by_language)
 }
 
 /// Closes an instance that does not let go of its file on a thread of its own: closing waits for

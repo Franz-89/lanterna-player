@@ -13,8 +13,9 @@
 //! on Linux `ffmpeg` is the one on `PATH`.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
@@ -24,7 +25,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::common::lower_child;
 use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Format, Kind, Lane, Limits, Quality,
-    Reader, Tools, ffmpeg_step, kind_of,
+    Reader, Step, Tools, ffmpeg_step, kind_of,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
@@ -40,11 +41,10 @@ const USAGE: &str = "usage: convert_bench <folder> <format> [quality] [repeats] 
 /// How long the processor is watched before the first run.
 const SAMPLE: Duration = Duration::from_secs(2);
 
-/// One `ffmpeg` command of the loop by hand: `args` stand between the input and the output.
+/// One `ffmpeg` command of the loop by hand.
 struct Hand {
     source: PathBuf,
-    lane: Lane,
-    args: Vec<OsString>,
+    step: Step,
 }
 
 fn main() {
@@ -89,7 +89,7 @@ fn run() -> Result<(), String> {
     let lib = mpv::dll().ok_or("libmpv not found")?;
     let lib = MpvLib::load(&lib).map_err(|e| e.to_string())?;
     let choice = Choice { format, quality };
-    let (files, hand) = survey(folder, choice, &Capabilities::probe(&ffmpeg), &lib)?;
+    let (files, hand) = survey(folder, choice, &ffmpeg, &lib)?;
     let choices = Choices {
         audio: choice,
         picture: choice,
@@ -166,9 +166,10 @@ fn run() -> Result<(), String> {
 fn survey(
     folder: &Path,
     choice: Choice,
-    caps: &Capabilities,
+    ffmpeg: &Path,
     lib: &Arc<MpvLib>,
 ) -> Result<(Vec<(PathBuf, Kind)>, Option<Vec<Hand>>), String> {
+    let caps = Capabilities::probe(ffmpeg);
     let entries = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut found: Vec<PathBuf> = entries
         .filter_map(|entry| Some(entry.ok()?.path()))
@@ -192,14 +193,15 @@ fn survey(
         let facts = reader
             .media(&path, &AtomicBool::new(false))
             .map_err(|e| format!("{}: {e:?}", path.display()))?;
-        let Some((lane, args)) = ffmpeg_step(&facts, choice, caps) else {
+        let step = ffmpeg_step(&facts, choice, &caps, ffmpeg, &path)
+            .map_err(|e| format!("{}: its cover cannot be taken out: {e:?}", path.display()))?;
+        let Some(step) = step else {
             left += 1;
             continue;
         };
         hand.push(Hand {
             source: path.clone(),
-            lane,
-            args,
+            step,
         });
         files.push((path, kind));
     }
@@ -232,7 +234,7 @@ fn by_hand(
         let of_lane: Vec<(usize, &Hand)> = hand
             .iter()
             .enumerate()
-            .filter(|(_, h)| h.lane == lane)
+            .filter(|(_, h)| h.step.lane == lane)
             .collect();
         let next = AtomicUsize::new(0);
         thread::scope(|scope| {
@@ -248,14 +250,18 @@ fn by_hand(
                         command
                             .args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
                             .arg(input)
-                            .args(&file.args)
+                            .args(&file.step.args)
                             .arg(output)
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::null());
+                            .stdin(match file.step.input.is_empty() {
+                                true => Stdio::null(),
+                                false => Stdio::piped(),
+                            })
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::piped());
                         // At the priority of the batch, or a busy computer favours one side.
                         lower_child(&mut command);
                         // Without a console on Windows, so what it says has to be passed on.
-                        match command.output() {
+                        match fed(&mut command, &file.step.input) {
                             Ok(run) if run.status.success() => {}
                             Ok(run) => {
                                 eprintln!("{}", String::from_utf8_lossy(&run.stderr));
@@ -276,6 +282,16 @@ fn by_hand(
         0 => Ok(time),
         n => Err(format!("{n} commands by hand failed")),
     }
+}
+
+/// Runs `command`, giving it `input` when it asks for one.
+fn fed(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // It fails only when ffmpeg has ended, which says why itself.
+        let _ = stdin.write_all(input);
+    }
+    child.wait_with_output()
 }
 
 /// Seconds a batch takes to convert `files` into `out`.

@@ -19,9 +19,9 @@ concurrency:
 
 env:
   # Same service pre-release as release.yml: keep these three values in sync with it.
-  LIBMPV_TAG: libmpv-bin-2
-  LIBMPV_ASSET: lanterna-libmpv-bin-2.zip
-  LIBMPV_SHA256: 9b0d192da513e75d683cff9a4e17bc17ff9e486d2e284b2e388ccb2dbd2c2f64
+  LIBMPV_TAG: libmpv-bin-3
+  LIBMPV_ASSET: lanterna-libmpv-bin-3.zip
+  LIBMPV_SHA256: e65c8e821b32c4977198f6fba87dc9458a24047ddf418f09d4eab1eb02ba3a26
 
 jobs:
   agent-cards:
