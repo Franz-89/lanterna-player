@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use lanterna_core::convert::{Kind, Session, input_formats};
+use lanterna_core::convert::{Session, input_formats};
 pub use lanterna_core::panels::convert::*;
 use lanterna_core::panels::viewport_height;
 
@@ -38,6 +38,8 @@ pub(crate) struct ConvertState {
     from_start: bool,
     /// The drop target of the window: it reads what a drag carries only while the panel is open.
     drops: Option<gtk::DropTarget>,
+    /// The open file and its sound track as last told to the session.
+    sound: (Option<String>, Option<i64>),
 }
 
 /// What a request to close the window does.
@@ -115,22 +117,6 @@ pub fn draw(c: &ConvertPanel, p: &Painter) {
     frame(p, header, || draw_content(c, p));
 }
 
-/// The rectangle around the qualities of `kind` when they stand side by side: they are one control.
-fn segmented(parts: &[PartView], kind: Kind) -> Option<Rect> {
-    let mut of_kind = parts
-        .iter()
-        .filter(|p| matches!(p.part, Part::Quality(k, _) if k == kind));
-    let first = of_kind.next()?.rect;
-    let mut right = first.right();
-    for part in of_kind {
-        if part.rect.y != first.y {
-            return None;
-        }
-        right = right.max(part.rect.right());
-    }
-    Some(Rect::new(first.x, first.y, right - first.x, first.h))
-}
-
 fn draw_content(c: &ConvertPanel, p: &Painter) {
     let shown = Rect::new(
         0.0,
@@ -165,23 +151,14 @@ fn draw_content(c: &ConvertPanel, p: &Painter) {
             }
         }
     }
-    let parts = c.parts();
-    let joined: Vec<Kind> = [Kind::Audio, Kind::Picture, Kind::Video]
-        .into_iter()
-        .filter(|&kind| {
-            let around = segmented(&parts, kind);
-            if let Some(around) = around {
-                draw_control_frame(p, around);
-            }
-            around.is_some()
-        })
-        .collect();
-    for part in parts.iter().filter(|part| part.part != Part::Close) {
+    for around in c.frames() {
+        draw_control_frame(p, around);
+    }
+    for part in c.parts().iter().filter(|part| part.part != Part::Close) {
         if part.rect.bottom() < shown.y || part.rect.y > shown.bottom() {
             continue;
         }
-        let in_row = matches!(part.part, Part::Quality(kind, _) if joined.contains(&kind));
-        draw_part(c, p, part, in_row);
+        draw_part(c, p, part);
     }
 }
 
@@ -192,7 +169,7 @@ fn draw_control_frame(p: &Painter, r: Rect) {
     p.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, Color::black(0.15));
 }
 
-fn draw_part(c: &ConvertPanel, p: &Painter, part: &PartView, in_row: bool) {
+fn draw_part(c: &ConvertPanel, p: &Painter, part: &PartView) {
     let r = part.rect;
     let focused = c.focus_visible && c.focus == part.part;
     let radius = theme::CONTROL_RADIUS;
@@ -225,7 +202,7 @@ fn draw_part(c: &ConvertPanel, p: &Painter, part: &PartView, in_row: bool) {
     };
     let face = r.inflate(-3.0, -3.0);
     let corner = radius - 3.0;
-    if !in_row {
+    if !part.joined {
         draw_control_frame(p, r);
     }
     if raised {
@@ -245,7 +222,7 @@ fn draw_part(c: &ConvertPanel, p: &Painter, part: &PartView, in_row: bool) {
         p.stroke_rrect(r, radius, 1.5, theme::WARM);
     }
     if focused {
-        if in_row {
+        if part.joined {
             p.focus(face.inflate(-3.0, -3.0), corner);
         } else {
             p.focus(r, radius);

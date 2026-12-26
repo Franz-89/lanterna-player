@@ -3,6 +3,8 @@
 //! swap until the user cannot work. A run that goes past the limit is stopped like one that takes too
 //! long: it is not Blender failing on the file, so nothing is remembered about it.
 
+use crate::common::memory::physical;
+
 /// The share of the physical memory a run may use, in percent.
 const SHARE: u64 = 75;
 
@@ -24,32 +26,6 @@ pub(super) use windows_job::Watch;
 
 #[cfg(unix)]
 pub(super) use unix_group::Watch;
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn physical() -> Option<u64> {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut status = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-        ..MEMORYSTATUSEX::default()
-    };
-    // SAFETY: `status` is a valid structure with its length set.
-    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
-    Some(status.ullTotalPhys).filter(|t| *t > 0)
-}
-
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn physical() -> Option<u64> {
-    // SAFETY: `sysconf` only reads system constants.
-    let (pages, size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_PHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
-    };
-    (pages > 0 && size > 0).then(|| pages as u64 * size as u64)
-}
 
 /// Windows: the run is also put in a job of its own (inside the application's), which refuses it more
 /// than a little past the limit and says the most it ever used.

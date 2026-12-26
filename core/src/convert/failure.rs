@@ -23,12 +23,34 @@ pub enum Failure {
 /// Why a file is never converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
+    /// The colours are said in a way no encoder here can be given the pixels in.
+    Colours,
     NotMedia,
     NoSound,
+    /// A GIF is of the picture, and the file holds none.
+    NoVideo,
     Protected,
     Network,
     Unreadable(String),
+    /// A kind of picture that is never converted, whatever it holds (`convert_cannot_photo`).
+    Unsupported(String),
+    /// A side or the number of pixels is beyond what the format holds (`convert_too_large`).
+    TooLarge,
     NotOffered(Format),
+    /// The format needs a video encoder of the graphics card or the system, and there is none.
+    NeedsHardware,
+    /// The computer has too little memory to encode a picture of this size.
+    NoMemory,
+    /// The format cannot keep HDR here, and HDR is never turned into normal colours.
+    Hdr,
+    /// Dolby Vision with no base of normal colours: it can only be copied.
+    DolbyVisionOnly,
+    /// An original of a 360° camera.
+    Camera360,
+    /// A GIF is made of a video of a minute at most, and this one is longer or does not say.
+    TooLongForGif,
+    /// The new file would be larger than its format can say.
+    TooLong,
 }
 
 impl From<io::Error> for Failure {

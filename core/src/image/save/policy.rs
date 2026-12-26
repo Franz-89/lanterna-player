@@ -134,14 +134,14 @@ pub(super) fn decodable_here(format: ImageFormat, windows: bool) -> bool {
 }
 
 /// What is known about a file before anything is decoded.
-pub(super) struct Facts {
-    pub(super) sniffed: Sniffed,
-    pub(super) meta: ImageMeta,
+pub(in crate::image) struct Facts {
+    pub(in crate::image) sniffed: Sniffed,
+    pub(in crate::image) meta: ImageMeta,
 }
 
 impl Facts {
     /// Reads the content of `path`; `None` when it is no picture.
-    pub(super) fn read(path: &Path) -> Option<Self> {
+    pub(in crate::image) fn read(path: &Path) -> Option<Self> {
         let sniffed = sniff(path)?;
         let meta = meta::read(path);
         Some(Self { sniffed, meta })
@@ -152,6 +152,12 @@ impl Facts {
         if self.sniffed.animated {
             return Err(Refusal::Animation);
         }
+        self.decodable(path)
+    }
+
+    /// Whether this system can read the picture, or the first one of an animation, as colours a
+    /// photo can hold.
+    pub(in crate::image) fn decodable(&self, path: &Path) -> Result<(), Refusal> {
         if !decodable_here(self.sniffed.format, cfg!(windows)) {
             return Err(Refusal::System);
         }

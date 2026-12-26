@@ -267,6 +267,7 @@ impl App {
         self.speech_tell(crate::speech::Input::StopAll);
         self.cancel_subtitle_sync(false);
         self.cast.sleep = Some(SleepGuard::new(Hold::System));
+        self.convert_playing();
         // SAFETY: plain timer call on our own window.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_CAST_TICK, TICK_MS, None);
@@ -351,6 +352,7 @@ impl App {
         }
         // This gives the PC back its permission to sleep.
         self.cast.sleep = None;
+        self.convert_playing();
         // The file is at the position of the TV already.
         let paused = left.resume.paused();
         self.engine

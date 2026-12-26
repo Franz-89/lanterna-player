@@ -16,6 +16,7 @@ mod tests;
 
 pub(crate) use apply::{Decoder, render};
 pub use find::{find_gain_map, has_other_pictures};
+pub(crate) use find::{find_gain_map_in, has_other_pictures_in};
 pub use params::{GainForm, GainMapParams};
 
 /// The screen the picture is shown on, as the host measured it. Values are rounded to

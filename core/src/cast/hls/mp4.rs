@@ -1,6 +1,10 @@
 use std::io::{Read, Seek};
 use std::time::Duration;
 
+use crate::common::binary::bmff::tables::{
+    CttsRun, ElstEntry, MAX_TABLE_ENTRIES, SttsRun, parse_ctts, parse_elst, parse_mvhd, parse_stts,
+    read_box_payload, sample_raw_pts,
+};
 use crate::common::binary::bmff::{BoxHdr, MAX_STEPS, box_header, children};
 use crate::common::binary::bytes::be32;
 use crate::common::binary::read_at;
@@ -11,28 +15,7 @@ use super::keyframes::{
     finish_keyframes, ticks_to_duration,
 };
 
-const MAX_TABLE_ENTRIES: usize = 2_000_000;
 const MAX_MP4_SAMPLES: u64 = 10_000_000;
-const MAX_ELST_ENTRIES: usize = 4096;
-
-#[derive(Clone, Copy)]
-struct SttsRun {
-    count: u32,
-    delta: u32,
-}
-
-#[derive(Clone, Copy)]
-struct CttsRun {
-    count: u32,
-    offset: i32,
-}
-
-#[derive(Clone, Copy)]
-struct ElstEntry {
-    segment_duration: u64,
-    media_time: i64,
-    rate_int: i16,
-}
 
 struct VideoTrackBoxes {
     enabled: bool,
@@ -75,7 +58,7 @@ pub(super) fn read_mp4_keyframes<R: Read + Seek>(
     }
 
     let elst = match track.elst {
-        Some(b) => parse_elst(r, &b, len)?,
+        Some(b) => parse_elst(r, &b, len).ok_or(IndexError::NoIndex)?,
         None => Vec::new(),
     };
 
@@ -103,7 +86,7 @@ pub(super) fn read_mp4_keyframes<R: Read + Seek>(
     }
 
     let stts_box = track.stts.ok_or(IndexError::NoIndex)?;
-    let stts = parse_stts(r, &stts_box, len)?;
+    let stts = parse_stts(r, &stts_box, len).ok_or(IndexError::NoIndex)?;
     let stts_samples: u64 = stts
         .iter()
         .try_fold(0u64, |acc, e| acc.checked_add(u64::from(e.count)))
@@ -121,7 +104,7 @@ pub(super) fn read_mp4_keyframes<R: Read + Seek>(
     }
 
     let ctts = match track.ctts {
-        Some(b) => parse_ctts(r, &b, len)?,
+        Some(b) => parse_ctts(r, &b, len).ok_or(IndexError::NoIndex)?,
         None => Vec::new(),
     };
 
@@ -136,7 +119,8 @@ pub(super) fn read_mp4_keyframes<R: Read + Seek>(
         }
     };
 
-    let (mut raw_pts, total_stts_ticks) = sample_raw_pts(&key_indices, &stts, &ctts)?;
+    let (mut raw_pts, total_stts_ticks) =
+        sample_raw_pts(&key_indices, &stts, &ctts).ok_or(IndexError::NoIndex)?;
 
     let keyframes = apply_elst(
         &mut raw_pts,
@@ -210,28 +194,6 @@ fn scan_top_level<R: Read + Seek>(r: &mut R, len: u64) -> Option<TopLevelBoxes> 
         sidx_count,
         saw_moof,
     })
-}
-
-fn parse_mvhd<R: Read + Seek>(r: &mut R, mvhd: &BoxHdr, len: u64) -> Option<(u32, Option<u64>)> {
-    let pos = mvhd.content();
-    let version = read_at(r, pos, 1, mvhd.end().min(len))?[0];
-    match version {
-        0 => {
-            let data = read_at(r, pos + 12, 8, mvhd.end().min(len))?;
-            let scale = be32(&data, 0)?;
-            let dur = be32(&data, 4)?;
-            let dur = (dur != 0 && dur != u32::MAX).then_some(u64::from(dur));
-            Some((scale, dur))
-        }
-        1 => {
-            let data = read_at(r, pos + 20, 12, mvhd.end().min(len))?;
-            let scale = be32(&data, 0)?;
-            let dur = u64::from_be_bytes(data[4..12].try_into().ok()?);
-            let dur = (dur != 0 && dur != u64::MAX).then_some(dur);
-            Some((scale, dur))
-        }
-        _ => None,
-    }
 }
 
 fn parse_mvex_mehd<R: Read + Seek>(r: &mut R, moov_kids: &[BoxHdr], len: u64) -> Option<u64> {
@@ -488,84 +450,13 @@ fn parse_tkhd<R: Read + Seek>(
     }
 }
 
-fn read_box_payload<R: Read + Seek>(
-    r: &mut R,
-    box_hdr: &BoxHdr,
-    max_bytes: u64,
-    len: u64,
-) -> Result<Vec<u8>, IndexError> {
-    let payload_len = box_hdr
-        .end()
-        .checked_sub(box_hdr.content())
-        .ok_or(IndexError::NoIndex)?;
-    if payload_len < 8 || payload_len > max_bytes {
-        return Err(IndexError::NoIndex);
-    }
-    read_at(r, box_hdr.content(), payload_len, len).ok_or(IndexError::NoIndex)
-}
-
-fn parse_stts<R: Read + Seek>(
-    r: &mut R,
-    box_hdr: &BoxHdr,
-    len: u64,
-) -> Result<Vec<SttsRun>, IndexError> {
-    let data = read_box_payload(r, box_hdr, MAX_INDEX_BOX_BYTES, len)?;
-    let count = be32(&data, 4).ok_or(IndexError::NoIndex)? as usize;
-    if count > MAX_TABLE_ENTRIES {
-        return Err(IndexError::NoIndex);
-    }
-    let need = 8usize
-        .checked_add(count.checked_mul(8).ok_or(IndexError::NoIndex)?)
-        .ok_or(IndexError::NoIndex)?;
-    if data.len() < need {
-        return Err(IndexError::NoIndex);
-    }
-    let mut runs = Vec::with_capacity(count);
-    for chunk in data[8..need].as_chunks::<8>().0 {
-        let c = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        let d = u32::from_be_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
-        runs.push(SttsRun { count: c, delta: d });
-    }
-    Ok(runs)
-}
-
-fn parse_ctts<R: Read + Seek>(
-    r: &mut R,
-    box_hdr: &BoxHdr,
-    len: u64,
-) -> Result<Vec<CttsRun>, IndexError> {
-    let data = read_box_payload(r, box_hdr, MAX_INDEX_BOX_BYTES, len)?;
-    if data[0] > 1 {
-        return Err(IndexError::NoIndex);
-    }
-    let count = be32(&data, 4).ok_or(IndexError::NoIndex)? as usize;
-    if count > MAX_TABLE_ENTRIES {
-        return Err(IndexError::NoIndex);
-    }
-    let need = 8usize
-        .checked_add(count.checked_mul(8).ok_or(IndexError::NoIndex)?)
-        .ok_or(IndexError::NoIndex)?;
-    if data.len() < need {
-        return Err(IndexError::NoIndex);
-    }
-    let mut runs = Vec::with_capacity(count);
-    for chunk in data[8..need].as_chunks::<8>().0 {
-        let c = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        // Many writers store negative composition offsets in version 0 `ctts` tables and FFmpeg
-        // reads both version 0 and version 1 as signed `i32`.
-        let offset = i32::from_be_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
-        runs.push(CttsRun { count: c, offset });
-    }
-    Ok(runs)
-}
-
 fn parse_stss<R: Read + Seek>(
     r: &mut R,
     box_hdr: &BoxHdr,
     total_samples: u64,
     len: u64,
 ) -> Result<Vec<u64>, IndexError> {
-    let data = read_box_payload(r, box_hdr, MAX_INDEX_BOX_BYTES, len)?;
+    let data = read_box_payload(r, box_hdr, MAX_INDEX_BOX_BYTES, len).ok_or(IndexError::NoIndex)?;
     let count = be32(&data, 4).ok_or(IndexError::NoIndex)? as usize;
     if count == 0 || count > MAX_KEYFRAMES {
         return Err(IndexError::NoIndex);
@@ -587,137 +478,6 @@ fn parse_stss<R: Read + Seek>(
     indices.sort_unstable();
     indices.dedup();
     Ok(indices)
-}
-
-fn parse_elst<R: Read + Seek>(
-    r: &mut R,
-    box_hdr: &BoxHdr,
-    len: u64,
-) -> Result<Vec<ElstEntry>, IndexError> {
-    let data = read_box_payload(r, box_hdr, MAX_SMALL_BOX_BYTES, len)?;
-    let version = data[0];
-    let entry_size = match version {
-        0 => 12usize,
-        1 => 20usize,
-        _ => return Err(IndexError::NoIndex),
-    };
-    let count = be32(&data, 4).ok_or(IndexError::NoIndex)? as usize;
-    if count > MAX_ELST_ENTRIES {
-        return Err(IndexError::NoIndex);
-    }
-    let need = 8usize
-        .checked_add(count.checked_mul(entry_size).ok_or(IndexError::NoIndex)?)
-        .ok_or(IndexError::NoIndex)?;
-    if data.len() < need {
-        return Err(IndexError::NoIndex);
-    }
-    let mut out = Vec::with_capacity(count);
-    for chunk in data[8..need].chunks_exact(entry_size) {
-        let (segment_duration, media_time, rate_off) = if version == 0 {
-            let sd = u64::from(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-            let mt = i64::from(i32::from_be_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
-            (sd, mt, 8)
-        } else {
-            let sd = u64::from_be_bytes(chunk[0..8].try_into().map_err(|_| IndexError::NoIndex)?);
-            let mt = i64::from_be_bytes(chunk[8..16].try_into().map_err(|_| IndexError::NoIndex)?);
-            (sd, mt, 16)
-        };
-        let rate_int = i16::from_be_bytes([chunk[rate_off], chunk[rate_off + 1]]);
-        out.push(ElstEntry {
-            segment_duration,
-            media_time,
-            rate_int,
-        });
-    }
-    Ok(out)
-}
-
-/// Computes raw presentation times (in `media_timescale`) for each sorted 0-based sample index
-/// in `key_indices`, plus the total decoding duration across all `stts` runs.
-fn sample_raw_pts(
-    key_indices: &[u64],
-    stts: &[SttsRun],
-    ctts: &[CttsRun],
-) -> Result<(Vec<i128>, u128), IndexError> {
-    let mut out = Vec::with_capacity(key_indices.len());
-
-    let mut stts_idx = 0usize;
-    let mut stts_rem = stts.first().map_or(0u64, |r| u64::from(r.count));
-    let mut stts_delta = stts.first().map_or(0u64, |r| u64::from(r.delta));
-
-    let mut ctts_idx = 0usize;
-    let mut ctts_rem = ctts.first().map_or(0u64, |r| u64::from(r.count));
-    let mut ctts_off = ctts.first().map_or(0i32, |r| r.offset);
-
-    let mut cur_sample = 0u64;
-    let mut cur_dts = 0i128;
-
-    for &target in key_indices {
-        let mut advance = target.checked_sub(cur_sample).ok_or(IndexError::NoIndex)?;
-        while advance > 0 {
-            if stts_rem == 0 {
-                stts_idx += 1;
-                let Some(run) = stts.get(stts_idx) else {
-                    return Err(IndexError::NoIndex);
-                };
-                stts_rem = u64::from(run.count);
-                stts_delta = u64::from(run.delta);
-                continue;
-            }
-            let take = advance.min(stts_rem);
-            let dt = i128::from(take)
-                .checked_mul(i128::from(stts_delta))
-                .ok_or(IndexError::NoIndex)?;
-            cur_dts = cur_dts.checked_add(dt).ok_or(IndexError::NoIndex)?;
-            stts_rem -= take;
-            advance -= take;
-        }
-
-        let mut c_adv = target.checked_sub(cur_sample).ok_or(IndexError::NoIndex)?;
-        while c_adv > 0 && ctts_idx < ctts.len() {
-            if ctts_rem == 0 {
-                ctts_idx += 1;
-                if let Some(run) = ctts.get(ctts_idx) {
-                    ctts_rem = u64::from(run.count);
-                    ctts_off = run.offset;
-                }
-                continue;
-            }
-            let take = c_adv.min(ctts_rem);
-            ctts_rem -= take;
-            c_adv -= take;
-        }
-        // Advance into the first non-zero ctts run if `ctts_rem` hit zero right at `target`.
-        while ctts_rem == 0 && ctts_idx + 1 < ctts.len() {
-            ctts_idx += 1;
-            ctts_rem = u64::from(ctts[ctts_idx].count);
-            ctts_off = ctts[ctts_idx].offset;
-        }
-        let cts = if ctts_idx < ctts.len() && ctts_rem > 0 {
-            ctts_off
-        } else {
-            0
-        };
-
-        let pts = cur_dts
-            .checked_add(i128::from(cts))
-            .ok_or(IndexError::NoIndex)?;
-        out.push(pts);
-        cur_sample = target;
-    }
-
-    // Finish summing `stts` for total media duration.
-    let mut total_dts = u128::try_from(cur_dts).unwrap_or(0);
-    total_dts = total_dts
-        .checked_add(u128::from(stts_rem) * u128::from(stts_delta))
-        .ok_or(IndexError::NoIndex)?;
-    for run in stts.iter().skip(stts_idx + 1) {
-        total_dts = total_dts
-            .checked_add(u128::from(run.count) * u128::from(run.delta))
-            .ok_or(IndexError::NoIndex)?;
-    }
-
-    Ok((out, total_dts))
 }
 
 fn elst_duration(elst: &[ElstEntry], movie_timescale: u32) -> Option<Duration> {
@@ -1124,7 +884,7 @@ fn try_mfra<R: Read + Seek>(
     }
     let kids = children(r, mfra.content(), mfra.end(), len, &mut 0, 64);
     for kid in kids.iter().filter(|k| &k.kind == b"tfra") {
-        let data = read_box_payload(r, kid, MAX_INDEX_BOX_BYTES, len)?;
+        let data = read_box_payload(r, kid, MAX_INDEX_BOX_BYTES, len).ok_or(IndexError::NoIndex)?;
         if data.len() < 16 {
             continue;
         }

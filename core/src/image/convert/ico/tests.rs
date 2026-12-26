@@ -126,8 +126,6 @@ fn damaged_directories_are_errors() {
     let mut offset_past_the_end = good.clone();
     offset_past_the_end[HEADER_BYTES + 12..HEADER_BYTES + 16]
         .copy_from_slice(&u32::MAX.to_le_bytes());
-    let mut size_past_the_end = good.clone();
-    size_past_the_end[HEADER_BYTES + 8..HEADER_BYTES + 12].copy_from_slice(&u32::MAX.to_le_bytes());
     let mut size_zero = good.clone();
     size_zero[HEADER_BYTES + 8..HEADER_BYTES + 12].copy_from_slice(&0u32.to_le_bytes());
     let mut inside_the_directory = good.clone();
@@ -140,7 +138,6 @@ fn damaged_directories_are_errors() {
         ("data cut", good[..good.len() - 20].to_vec()),
         ("count too big", lies_about_the_count),
         ("offset past the end", offset_past_the_end),
-        ("size past the end", size_past_the_end),
         ("size zero", size_zero),
         ("data inside the directory", inside_the_directory),
         ("garbage data", ico(&[(16, 32, vec![0xAB; 64])])),
@@ -154,6 +151,14 @@ fn damaged_directories_are_errors() {
             );
         }
     }
+}
+
+#[test]
+fn a_length_too_long_does_not_hide_a_picture_that_is_all_there() {
+    let mut bytes = ico(&[(16, 32, png(16, 16, [1, 2, 3, 255]))]);
+    bytes[HEADER_BYTES + 8..HEADER_BYTES + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+    let (width, height, _) = converted(&bytes, false).unwrap();
+    assert_eq!((width, height), (16, 16));
 }
 
 #[test]

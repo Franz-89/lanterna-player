@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lanterna_core::convert::{
-    Choice, Destination, Failure, Format, Group, Phase, Progress, Quality, Summary, View,
+    Choice, Destination, Failure, Format, Group, Kind, Phase, Progress, Quality, Summary, View,
 };
 use lanterna_core::panels::settings::NoteSetting;
 
@@ -34,6 +34,8 @@ pub(crate) fn test_panel(phase: Phase, height: f32) -> ConvertPanel {
                 format: Format::Wav,
                 quality: Quality::High,
             },
+            waiting: false,
+            copied: 0,
         }],
         destination: Destination::Beside,
         warnings: Vec::new(),

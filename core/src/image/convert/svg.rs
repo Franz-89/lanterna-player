@@ -72,6 +72,35 @@ pub(super) fn convert(source: &Path, out: &Path, long_side: Option<u32>) -> Resu
     writer.finish()
 }
 
+/// Most bytes of a drawing parsed for its size alone.
+const MAX_SIZED_BYTES: u64 = 1024 * 1024;
+
+/// The size [`convert`] draws `source` at: parsed with no fonts and no images, which do not change it.
+pub(super) fn size(source: &Path) -> Result<(u32, u32)> {
+    check_file_size(source, MAX_SIZED_BYTES)?;
+    let bytes = read_svg_bytes(source)?;
+    if bytes.len() as u64 > MAX_SIZED_BYTES {
+        return Err(CoreError::Io("the drawing is too large to size".into()));
+    }
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| CoreError::Io("SVG is not valid UTF-8".into()))?;
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        ..usvg::Resolvers::default()
+    };
+    let options = usvg::Options {
+        resources_dir: None,
+        ..usvg::Options::default()
+    };
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let tree = usvg::Tree::from_str(text, &options, &resolvers)
+        .map_err(|e| CoreError::Io(e.to_string()))?;
+    target_size(tree.size().width(), tree.size().height(), None)
+}
+
 /// Reads an SVG or gzip-compressed SVGZ with a strict byte limit on the decompressed output.
 fn read_svg_bytes(source: &Path) -> Result<Vec<u8>> {
     let mut file = File::open(source)?;

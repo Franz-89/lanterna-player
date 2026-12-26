@@ -13,6 +13,7 @@ Encoders:
  V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
  A....D aac                  AAC (Advanced Audio Coding)
  A....D pcm_s16le            PCM signed 16-bit little-endian
+ A....D pcm_s24le            PCM signed 24-bit little-endian
 ";
 
 const MUXERS: &str = "\
@@ -71,6 +72,13 @@ fn lossless_formats_hide_the_quality() {
 }
 
 #[test]
+fn a_gif_has_no_quality_to_choose() {
+    assert!(!Format::Gif.has_quality(Kind::Video));
+    assert!(!Format::Gif.has_quality(Kind::Picture));
+    assert!(Format::Mp4.has_quality(Kind::Video));
+}
+
+#[test]
 fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
     let high = |format| Choice {
         format,
@@ -83,16 +91,48 @@ fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
 }
 
 #[test]
-fn only_wav_is_offered_for_audio() {
+fn a_format_is_offered_with_its_encoder_and_muxer() {
     let caps = Capabilities::from_lists(ENCODERS, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), [Format::Wav]);
-    assert_eq!(caps.formats(Kind::Picture), []);
-    assert_eq!(caps.formats(Kind::Video), []);
+    // Core writes pictures, once `ffmpeg` has answered.
+    assert_eq!(caps.formats(Kind::Picture), Format::all_for(Kind::Picture));
+    let silent = Capabilities::from_lists("", "");
+    assert_eq!(silent.formats(Kind::Picture), []);
+    // The pictures of a video, and its sound alone.
+    assert_eq!(caps.formats(Kind::Video), [Format::Mp4, Format::Wav]);
+}
+
+#[test]
+fn a_video_format_is_offered_with_what_it_takes() {
+    use Format::*;
+    let encoders = [
+        " A....D aac x",
+        " A....D libopus x",
+        " V....D libsvtav1 x",
+        " V....D gif x",
+    ];
+    let muxers = "  E  mp4 x\n  E  matroska x\n  E  mov x\n  E  webm x\n  E  gif x\n";
+    let offered = |encoders: &[&str], muxers: &str| {
+        Capabilities::from_lists(&encoders.join("\n"), muxers).formats(Kind::Video)
+    };
+    assert_eq!(offered(&encoders, muxers), [Mp4, Mkv, Mov, WebM, Gif]);
+    // A WebM holds Opus, and AV1 where nothing can be copied.
+    for gone in ["libopus", "libsvtav1"] {
+        let left: Vec<&str> = encoders
+            .iter()
+            .copied()
+            .filter(|e| !e.contains(gone))
+            .collect();
+        assert_eq!(offered(&left, muxers), [Mp4, Mkv, Mov, Gif], "{gone}");
+    }
+    let without_aac: Vec<&str> = encoders[1..].to_vec();
+    assert_eq!(offered(&without_aac, muxers), [WebM, Gif]);
+    assert_eq!(offered(&encoders, "  E  matroska x\n"), [Mkv]);
 }
 
 #[test]
 fn a_missing_encoder_hides_its_format() {
-    let without = ENCODERS.replace("pcm_s16le", "pcm_s24le");
+    let without = ENCODERS.replace("pcm_s16le", "pcm_s8");
     let caps = Capabilities::from_lists(&without, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), []);
 }
@@ -156,6 +196,23 @@ fn the_saved_ids_stay_as_they_are() {
     );
 }
 
+/// Every format of sound, each with the encoder and the muxer it needs.
+#[test]
+fn every_sound_format_is_offered_by_a_build_that_has_it_all() {
+    let encoders = "libmp3lame aac libopus libvorbis flac alac pcm_s16le pcm_s24le \
+                    pcm_s16be pcm_s24be";
+    let encoders: String = encoders
+        .split_whitespace()
+        .map(|name| format!(" A....D {name} name\n"))
+        .collect();
+    let muxers: String = "mp3 ipod opus ogg flac wav aiff"
+        .split_whitespace()
+        .map(|name| format!("  E  {name} name\n"))
+        .collect();
+    let caps = Capabilities::from_lists(&encoders, &muxers);
+    assert_eq!(caps.formats(Kind::Audio), Format::all_for(Kind::Audio));
+}
+
 #[test]
 fn the_inputs_are_videos_songs_and_pictures() {
     let kinds: Vec<_> = input_formats().iter().map(|formats| formats.kind).collect();
@@ -174,4 +231,27 @@ fn the_name_of_a_file_says_its_kind() {
     // A 3D model is never converted.
     assert_eq!(kind("a.glb"), None);
     assert_eq!(kind("a"), None);
+}
+
+#[test]
+fn the_codecs_that_can_be_read_are_listed_by_both_names() {
+    let text = "Decoders:\n V..... = Video\n ------\n\
+                \x20A....D aac                  AAC (Advanced Audio Coding)\n\
+                \x20A....D dca                  DCA (DTS Coherent Acoustics) (codec dts)\r\n\
+                \x20A....D apac                 Marian's A-pac audio\n";
+    let mut caps = Capabilities::from_lists("", "");
+    // Not known: nothing is left out for it.
+    assert!(caps.decodes("ac4"));
+    caps.decoders = parse_decoder_list(text);
+    for (codec, reads) in [
+        ("aac", true),
+        ("dts", true),
+        ("dca", true),
+        ("apac", true),
+        ("apple_apac", false),
+        ("ac4", false),
+        ("", false),
+    ] {
+        assert_eq!(caps.decodes(codec), reads, "{codec}");
+    }
 }

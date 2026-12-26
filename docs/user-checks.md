@@ -76,10 +76,12 @@ A release build shows the entry only when started with the environment variable 
 - [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
 - [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
 - [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] While 500 photos are converted to JPG, and then 100 to AVIF, use a browser (scroll long pages, play a video in it): it answers as usual.
 - [ ] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
 - [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
 - [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
+- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player).
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 
@@ -405,6 +407,32 @@ Work on copies of your photos.
 - [ ] Put a damaged file between two good ones and open the three together: the error shows and the third one plays, with the window, full screen or picture-in-picture as it was.
 - [ ] Cast the first of three files chosen together to a real TV: at its end the TV plays the second, then the third, nothing is heard from the computer in between, and after the last one the cast ends with its notice. Stop the cast during the second file: it goes on in the window from there.
 - [ ] Cast one file to a real TV, let it end there, then open another file by hand: it plays at once in the window. Pause a file, cast it, pause it on the TV, stop the cast and open another file: that one opens paused.
+
+## Conversion of sound (all platforms)
+
+A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
+
+- [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
+- [ ] Convert an audiobook with chapters to M4A (WAV and FLAC hold no chapters): the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
+- [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A at Medium (at High an AAC sound is copied, without the silence): the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
+- [ ] With a split camera recording open from its first part and a sound track that is not the default playing, add only a later part to the list and convert it: it has the track you were hearing.
+- [ ] Convert the sound of a film with several sound tracks to M4A while one that is not the default plays: the new file has the track you were hearing, and a chapter falls where it does in the film.
+- [ ] With the conversion panel open on that film, change its sound track, then press "Convert": the new file has the track chosen last.
+- [ ] Open some of the new files (MP3, M4A, Opus, FLAC) in Windows Media Player or Music: they play, seek, and show title and cover.
+- [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
+- [ ] Convert a file whose sound is HE-AAC v2 (stereo made from one channel, as some web radio recordings are) to WAV and to MP3: the new file is stereo, at the right speed and pitch, and as long as the original.
+- [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
+
+## Conversion of pictures (all platforms)
+
+A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
+
+- [ ] Convert a folder of iPhone photos (HEIC, portrait and landscape) to JPG: every one is upright, has the colours, date and place of the original, and opens in the system's viewer.
+- [ ] Convert a folder of screenshots to WebP and a camera RAW file to TIFF: the new files open in the system's viewer and look like the originals.
+- [ ] Convert a transparent PNG to JPG: the panel says before the start that it gets a white background, and it has one.
+- [ ] Convert an animated GIF to WebP, and that WebP to GIF: both move as fast as the original and repeat as often, in Lanterna and in a browser.
+- [ ] Convert photos to AVIF and open them in a browser, in the system's viewer and on a phone.
+- [ ] Add a CMYK JPEG, an EXR and a cut picture with good ones: each is listed as failed with its reason and the others are converted.
 
 ## After the code audit: rules moved into core (all platforms)
 
