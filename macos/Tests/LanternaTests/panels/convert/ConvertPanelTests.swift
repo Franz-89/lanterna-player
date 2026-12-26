@@ -90,13 +90,20 @@ final class ConvertPanelTests: XCTestCase {
         XCTAssertFalse(convert.takes([folder.appendingPathComponent("a.srt")]))
     }
 
+    /// Presses the WAV button of the songs: the panel starts with another format chosen.
+    private func chooseWav(in content: ConvertContentView) throws {
+        func wav() -> ConvertScenePart? {
+            content.shown.parts.first { $0.id.hasPrefix("part Format(Audio") && $0.text == "WAV" }
+        }
+        XCTAssertTrue(AppFixture.wait(timeout: 30) { wav() != nil }, "\(content.shown)")
+        XCTAssertTrue(app.controls.convert.press(part: try XCTUnwrap(wav()).id))
+    }
+
     func testAChosenFormatIsSaved() throws {
         guard FfmpegLocator.find() != nil else { throw XCTSkip("no ffmpeg here") }
         let content = try open()
         app.controls.convert.drop([try song("a.aiff")])
-        func format() -> ConvertScenePart? { content.shown.parts.first { $0.id.hasPrefix("part Format(Audio") } }
-        XCTAssertTrue(AppFixture.wait(timeout: 30) { format() != nil }, "\(content.shown)")
-        XCTAssertTrue(app.controls.convert.press(part: try XCTUnwrap(format()).id))
+        try chooseWav(in: content)
         XCTAssertEqual(app.controls.player?.settings?.convertAudio.hasPrefix("wav:"), true)
     }
 
@@ -105,6 +112,7 @@ final class ConvertPanelTests: XCTestCase {
         let content = try open()
         let convert = app.controls.convert
         convert.drop([try song("a.aiff")])
+        try chooseWav(in: content)
         XCTAssertTrue(
             AppFixture.wait(timeout: 30) { content.shown.parts.contains { $0.id == "part Convert" && $0.enabled } }, "\(content.shown)")
         app.announcedForget()
