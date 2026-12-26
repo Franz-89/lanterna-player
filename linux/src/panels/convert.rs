@@ -42,6 +42,13 @@ pub(crate) struct ConvertState {
     sound: (Option<String>, Option<i64>),
 }
 
+impl ConvertState {
+    /// A batch runs or is about to: the sleep timer's shutdown waits for it.
+    pub(crate) fn busy(&self) -> bool {
+        self.session.as_ref().is_some_and(Session::busy)
+    }
+}
+
 /// What a request to close the window does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CloseStep {

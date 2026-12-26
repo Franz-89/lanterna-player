@@ -145,10 +145,14 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 
 ### Task 8: Speed, real apps, documents, opening the feature
 
-- [ ] `convert_bench` on the three systems: 20 copies MKV to MP4, 6 encodes of 1080p, 2 of 4K; ratio at most 1.10; numbers in the pull request
-- [ ] The number of videos at once checked at 1, 2 and 3 on the card, and at 1 and 2 with SVT-AV1 for 1080p and 4K; `Limits` and the design changed together if the numbers say so
-- [ ] In the three real apps: a film MKV to MP4 by copy, an old AVI to MP4, an HDR video at Small, a WebM; the results play in the system player, on a phone and on the TV
+- [x] `convert_bench` on the development PC: 20 copies MKV to MP4, 6 encodes of 1080p, 2 of 4K, timed
+- [ ] The ratio against `ffmpeg` by hand (at most 1.10), macOS and Linux; numbers in a pull request
+- [x] The number of videos at once checked at 1, 2 and 3 on the card, and at 1 and 2 with SVT-AV1 for 1080p and 4K; `Limits` and the design changed together if the numbers say so (unchanged)
+- [x] In the real apps: on Windows a copy to MP4, an AVI to MP4, an HDR video to MP4 at Small and a WebM, reopened in Lanterna; on Linux a film to MP4 and WebM
+- [ ] The rest on the three apps, with an MKV copied on macOS and Linux; the results play in the system player, on a phone and on the TV
 - [ ] Linux without VA-API: MP4 through SVT-AV1 works, MOV says why not
-- [ ] `README.md:7`, `docs/vlc-comparison.md` (lines 11, 80 and 168), `site/formats.html`, `site/compare.html` and their translations (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, the cards
-- [ ] Ask the owner in which version "Convert…" becomes visible; then `convert::available()` returns true and the switch and its test are removed
-- [ ] CI green; pull request opened, reviewed, and merged once `v1.0.0` is published
+- [x] `README.md`, `docs/vlc-comparison.md`, `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, the cards
+- [ ] The site pages (`site/index.html`, `formats.html`, `compare.html`): merge `initial-development-convert-site` when 1.1.0 is released
+- [x] Ask the owner in which version "Convert…" becomes visible (1.1.0); the apps always offer it, and the switch and its test are removed
+- [x] CI green; pull requests of the four parts opened, reviewed, and merged once `v1.0.0` is published
+- [ ] Merge the pull request that opens the entry (374)

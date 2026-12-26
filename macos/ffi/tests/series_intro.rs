@@ -197,6 +197,7 @@ fn facts(position: f64) -> SeriesFacts {
         skip_mode: SkipMode::Ask,
         auto_next: true,
         sleep_action: SleepAction::Pause,
+        converting: false,
     }
 }
 

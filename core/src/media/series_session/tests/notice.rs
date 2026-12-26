@@ -37,6 +37,7 @@ fn all() -> Vec<(Notice, Severity)> {
         (Notice::SleepSet(SleepSetting::EndOfPlaylist), Info),
         (Notice::SleepPaused, Info),
         (Notice::SleepCancelled, Info),
+        (Notice::SleepWaitsForConversion, Info),
         (
             Notice::SleepIn {
                 action: SleepAction::Suspend,
@@ -112,10 +113,14 @@ fn every_notice_has_its_severity() {
 }
 
 #[test]
-fn only_the_seconds_before_power_down_are_brief() {
+fn the_seconds_before_power_down_are_brief_and_the_waiting_is_long_enough_to_be_read() {
     for (notice, _) in all() {
-        let brief = matches!(notice, Notice::SleepIn { .. });
-        assert_eq!(notice.hold_ms(), brief.then_some(1_500), "{notice:?}");
+        let hold = match notice {
+            Notice::SleepIn { .. } => Some(1_500),
+            Notice::SleepWaitsForConversion => Some(8_000),
+            _ => None,
+        };
+        assert_eq!(notice.hold_ms(), hold, "{notice:?}");
     }
 }
 

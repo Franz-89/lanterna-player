@@ -59,6 +59,8 @@ fn notice_osd(notice: Notice) -> Osd {
 
 impl App {
     pub(super) fn run_effects(&mut self, effects: Vec<Effect<Instant>>) {
+        // Before the effects: a suspend finds the computer free to sleep.
+        self.series_hold_awake();
         for effect in effects {
             self.run_effect(effect);
         }

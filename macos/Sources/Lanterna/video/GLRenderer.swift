@@ -24,9 +24,9 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     /// A frame was consumed unseen while its colours were checked (main thread only).
     var renderAfterCheck = false
     /// The pass that projects 360 video; created on first use, on the GL thread.
-    let sphere = SpherePass()
+    private(set) lazy var sphere = SpherePass(host: self)
     /// The pass that shows a picture with the changes of the photo editor (GL thread).
-    let edit = EditPassDrawer()
+    private(set) lazy var edit = EditPassDrawer(host: self)
     /// Whether the open file is a 3D model, so that the layer draws it instead of mpv's frame (main thread only).
     private(set) var showsModel = false
     /// Draws the open model into the layer's framebuffer. Made by the first model's draw, never at start-up, and kept

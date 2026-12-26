@@ -139,9 +139,7 @@ impl App {
         if !view.model.enabled(part) {
             return false;
         }
-        let ring = view.model.focus_visible;
-        let outcome = view.model.click(part);
-        view.model.focus_visible = ring;
+        let outcome = view.model.invoke(part);
         self.transcript_outcome(outcome);
         self.transcript_changed();
         true

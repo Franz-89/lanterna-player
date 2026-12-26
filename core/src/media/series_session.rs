@@ -201,12 +201,14 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
 
     /// A setting the buttons depend on changed: skip mode, automatic next episode, repeat, A-B loop.
     pub fn settings_changed(&mut self, f: &Facts) -> Vec<Effect<L>> {
+        self.cancel_waiting_if_action_changed(f);
         self.refresh_prompts(f);
         self.take()
     }
 
     /// Playback was paused or resumed, or reached or left its end.
     pub fn state_changed(&mut self, f: &Facts) -> Vec<Effect<L>> {
+        self.cancel_waiting_if_resumed(f);
         self.hold = self.hold.advance(f.paused, f.now_ms);
         if self.next_shown || !self.prompts_may_run(f) {
             self.refresh_prompts(f);

@@ -117,6 +117,8 @@ pub trait SpeechHost: Send + Sync {
     fn message(&self, message: SpeechMessage, severity: SpeechSeverity);
     /// A question of a run: show it and call `SpeechController::answer(id, yes)`.
     fn ask(&self, id: u64, answers: SpeechAnswers, text: String, link: Option<String>);
+    /// The run that asked the question `id` was stopped: close it. An answer counts for nothing.
+    fn ask_withdraw(&self, id: u64);
     /// The user asked to delete the models (`megabytes` of them): ask, then call `answer_delete`.
     fn confirm_delete(&self, megabytes: u64);
     /// The rows of the settings (space used) changed.

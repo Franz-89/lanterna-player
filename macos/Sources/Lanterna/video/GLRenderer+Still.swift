@@ -61,9 +61,8 @@ extension GLRenderer {
         return try offscreen(width: width, height: height) { framebuffer in
             let projection = player.shownProjection()
             let fallback = videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : videoSize
-            let source = SpherePass.sourceSize(projection: projection, fallback: fallback)
             // A sphere the pass cannot draw is flat on screen too.
-            guard still == .view, projection.isSphere, sphere.prepare(video: source, float: sphere.isFloat) else {
+            guard still == .view, projection.isSphere, sphere.prepare(projection: projection, video: fallback, target: (width, height), float: sphere.isFloat) else {
                 try player.renderStill(still: still, fbo: GLint(framebuffer), width: width, height: height)
                 return .topDown
             }
@@ -71,7 +70,7 @@ extension GLRenderer {
             defer { sphere.isEmpty = true }
             try player.renderStill(still: still, fbo: GLint(sphere.framebuffer), width: sphere.size.width, height: sphere.size.height)
             glBindFramebuffer(GLenum(GL_FRAMEBUFFER), framebuffer)
-            sphere.draw(SpherePass.Parameters(player: player, projection: projection, level: levelHorizon), width: width, height: height)
+            sphere.draw(view: player.view(), projection: projection, level: levelHorizon, target: framebuffer, width: width, height: height)
             return .bottomUp
         }
     }

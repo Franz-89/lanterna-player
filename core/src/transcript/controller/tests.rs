@@ -258,6 +258,7 @@ fn question(translation: bool) -> Question {
         kind: AskKind::Download,
         translation,
         reply: ReplySender::channel().0,
+        stop: Default::default(),
     }
 }
 

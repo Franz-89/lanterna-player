@@ -21,11 +21,14 @@ const VP8L: [u8; 34] = [
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-fn libmpv() -> Option<Arc<MpvLib>> {
+pub(super) fn libmpv() -> Option<Arc<MpvLib>> {
     crate::convert::libmpv::dll().map(|path| MpvLib::load(&path).unwrap())
 }
 
-fn through_mpv(path: &Path, adjustments: &Adjustments) -> Option<Result<Saved, EditError>> {
+pub(super) fn through_mpv(
+    path: &Path,
+    adjustments: &Adjustments,
+) -> Option<Result<Saved, EditError>> {
     let lib = libmpv()?;
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let cache = path.parent().unwrap().join("cache-for-tests");

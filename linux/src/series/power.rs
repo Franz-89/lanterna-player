@@ -153,7 +153,7 @@ impl Inner {
             }
         }
         let answer = read_power_answer(choice, withdrawn);
-        self.series_call(|s, _| s.power_answered(id, answer));
+        self.series_call(|s, f| s.power_answered(id, answer, f));
     }
 
     /// Saves what a computer that goes down would lose, then suspends or shuts down.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::video360::projection::ProjectionOverride;
+use crate::video360::projection::{DualFisheye, ProjectionOverride, StereoLayout};
 
 #[test]
 fn yaw_wraps_into_half_open_range() {

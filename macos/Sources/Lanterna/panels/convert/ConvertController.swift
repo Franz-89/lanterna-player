@@ -38,6 +38,9 @@ final class ConvertController: NSObject {
 
     var isAwake: Bool { awake != nil }
 
+    /// A batch runs or is about to: the sleep timer's shutdown waits for it.
+    var batchBusy: Bool { converter?.busy() ?? false }
+
     private func session() -> Converter? {
         if let converter { return converter }
         guard let settings = controls.player?.settings else { return nil }
@@ -55,7 +58,7 @@ final class ConvertController: NSObject {
 
     /// The menu entry and the button of the start screen.
     func show() {
-        guard convertAvailable(), !window.isPip, panel == nil else { return }
+        guard !window.isPip, panel == nil else { return }
         if controls.leaveEditor(for: { [weak self] in self?.show() }) { return }
         controls.closeGear()
         guard let converter = session() else { return }
@@ -161,7 +164,6 @@ final class ConvertController: NSObject {
 
     private func pickFolders() {
         let picker = folderPicker(.convertAddFolder)
-        picker.allowsMultipleSelection = true
         // It starts in the folder of the open file.
         if controls.hasMedia, let path = controls.info?.path, !SourceName.isAddress(path) {
             picker.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()

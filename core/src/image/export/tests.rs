@@ -1083,7 +1083,7 @@ fn a_transparent_avif_arrives_transparent() {
 }
 
 /// A 128 x 128 AVIF of one gray with that alpha, the gray stored multiplied by it.
-fn premultiplied_avif() -> Vec<u8> {
+pub(in crate::image) fn premultiplied_avif() -> Vec<u8> {
     let full = rav1e::prelude::PixelRange::Full;
     let alpha = |x: usize| wanted_alpha(x as u32);
     let color = gray_av1(128, full, |x| {
@@ -1105,7 +1105,7 @@ fn premultiplied_avif() -> Vec<u8> {
 }
 
 /// One gray plane of `side` x `side` as AV1, without loss.
-fn gray_av1(
+pub(in crate::image) fn gray_av1(
     side: usize,
     range: rav1e::prelude::PixelRange,
     value: impl Fn(usize) -> u8,
@@ -1499,4 +1499,16 @@ fn a_clip_or_gain_map_is_told_whatever_the_name_of_the_file() {
             assert!(lost.contains(&wanted), "{name}: {lost:?}");
         }
     }
+}
+
+/// Turned or with a border cut off, a picture in tiles is still whole; one tile of it is not.
+#[test]
+fn one_tile_is_not_taken_for_the_picture() {
+    let phone = Some((4032, 3024));
+    for whole in [(4032, 3024), (3024, 4032), (4000, 3000)] {
+        assert!(!super::read::is_one_tile(phone, whole), "{whole:?}");
+    }
+    assert!(super::read::is_one_tile(phone, (512, 512)));
+    assert!(super::read::is_one_tile(Some((1024, 512)), (512, 512)));
+    assert!(!super::read::is_one_tile(None, (512, 512)));
 }

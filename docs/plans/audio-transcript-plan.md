@@ -418,7 +418,7 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 
 - [x] Tests in `audio_mode/tests.rs`: `the_closed_window_keeps_its_height`, `an_open_panel_asks_for_its_height`, `a_smaller_window_shrinks_the_panel`
 - [x] Implement, update the cards (`audio-mode`, `speech-ui-linux`, `features/transcript`), and commit `Linux: the transcript of an audio file`
-- [ ] CI passes; run the checks of Task 10 on a Linux machine, on Wayland too (done: CI; open: the checks)
+- [ ] CI passes; run the checks of Task 10 on a Linux machine, on Wayland too (done: CI, most checks on Wayland; open: the lines left in `docs/user-checks.md`)
 
 ### Task 12: macOS
 
@@ -431,7 +431,7 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 
 - [x] Bridge tests: `the_transcript_reaches_swift`, `events_reach_their_owner`; Swift tests: `testClosedWindowKeepsItsHeight`, `testOpenPanelStaysOnScreen`
 - [x] Implement, update the cards (`audio-mode`, `speech-ui-macos`, `features/transcript`), and commit `macOS: the transcript of an audio file`
-- [ ] CI passes; run the checks of Task 10 on a Mac (done: CI; open: the checks)
+- [ ] CI passes; run the checks of Task 10 on a Mac (done: CI, most checks; open: the lines left in `docs/user-checks.md`)
 
 ## Phase 6: Closing
 

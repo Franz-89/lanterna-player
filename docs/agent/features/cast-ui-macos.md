@@ -5,7 +5,7 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T07:41:17+01:00
+timestamp: 2026-12-26T11:31:42+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
 src_hash: 235e5b2bf7d1
 ---
@@ -32,5 +32,6 @@ GOTCHAS:
 - Swift never keeps cast state beyond the last snapshot: a new UI element reads `snapshot`, it does not track events.
 - The Rust files of the coordinator are not in this card's `covers`; a change there still needs this card re-read (the stale check will not flag it).
 - Starting a cast calls `series.castStarted()` (and `overlayChanged`): the intro search stops, a sleep power countdown is cancelled, prompts clear and a faded volume is given back.
+- The search of the Cast submenus belongs in `menuWillOpen`, never in `menuNeedsUpdate`: AppKit calls that one with every menu closed too (a ⌘ key, VoiceOver), and the first search makes macOS ask about the local network.
 CHANGE: UI/texts → `CastController.swift`, `CastModel.swift`, `CastStatusView.swift`; new observer method → `macos/ffi/src/cast/types.rs` + regenerate bindings (system/build-macos) + Swift conformance. Verify: `swift test` in `macos/` (`CastTests.swift`), `cargo test -p lanterna-ffi cast`.
 SEE: features/cast-session, features/cast-discovery, features/cast-http-transcode, integrations/uniffi-bridge, features/cast-ui-windows, features/cast-ui-linux, features/menus (Cast submenu), features/controls-bottom-bar, features/speech-ui-macos (`castActive`)

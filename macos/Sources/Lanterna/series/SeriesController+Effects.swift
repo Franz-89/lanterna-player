@@ -4,6 +4,8 @@ import LanternaCore
 extension SeriesController {
     /// Carries out what the session asked, in order.
     func carryOut(_ effects: [SeriesEffect]) {
+        // Before the effects: a sleep request finds the Mac free to sleep.
+        holdAwake()
         for effect in effects {
             switch effect {
             case .skip(let shown, let autoInSecs, let appeared): showSkip(shown, autoInSecs: autoInSecs, appeared: appeared)
@@ -102,7 +104,9 @@ extension SeriesController {
         question.answered = true
         if openQuestion === question { openQuestion = nil }
         let choice = Self.powerChoice(chosen)
-        call { session, _ in session.powerAnswered(id: question.id, choice: choice, withdrawn: question.withdrawn) }
+        call { session, facts in
+            session.powerAnswered(id: question.id, choice: choice, withdrawn: question.withdrawn, facts: facts)
+        }
     }
 
     /// The Mac suspends or shuts down: what a computer that goes down would lose is saved first.

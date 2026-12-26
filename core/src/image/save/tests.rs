@@ -1,3 +1,4 @@
+mod alpha;
 mod chosen;
 mod common;
 mod exif;

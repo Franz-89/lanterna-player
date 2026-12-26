@@ -482,8 +482,10 @@ fn color_args(hdr_out: Hdr, tonemap: bool) -> Vec<String> {
 }
 
 fn audio_args(action: &AudioAction, source: &AudioCodec, audio_only: bool) -> Vec<String> {
+    // At 48 kHz whatever the source: at 24 kHz and under this bit rate is 4 bits a sample, and there
+    // the encoder of FFmpeg 9.1 never ends some sounds.
     let aac = || {
-        ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+        ["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"]
             .map(String::from)
             .to_vec()
     };

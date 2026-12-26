@@ -164,8 +164,9 @@ final class PhotoEditController: NSObject {
     func saved(_ end: EditSaveEnd) {
         Strings.handOverTexts()
         switch end {
-        case .saved(let path):
-            controls.osd(editSavedText(path: path))
+        case .saved(let path, let withoutTransparency):
+            controls.osd(editSavedText(path: path, withoutTransparency: withoutTransparency),
+                         severity: withoutTransparency ? .warning : .info)
             editor?.saveEnded(failure: nil)
         case .failed(let failure):
             Log.error("the edited picture was not saved: \(failure.details())")

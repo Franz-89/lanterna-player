@@ -20,7 +20,7 @@ use super::model::{Drawn, ModelPass, Wake, keep_ticking};
 use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
 use crate::video::gl;
-use crate::video::gl::{Clear, ClearColor, GetIntegerv, GlLoader};
+use crate::video::gl::{BindFramebuffer, Clear, ClearColor, GetIntegerv, GlLoader, SetViewport};
 use crate::view360::sphere;
 use crate::view360::sphere::SpherePass;
 
@@ -59,6 +59,8 @@ struct Gl {
     get_integerv: GetIntegerv,
     clear_color: ClearColor,
     clear: Clear,
+    bind_framebuffer: BindFramebuffer,
+    viewport: SetViewport,
 }
 
 /// mpv options for a CPU rasterizer (llvmpipe), applied only there; a real graphics card keeps mpv's
@@ -165,8 +167,17 @@ impl Inner {
             loader.function::<GetIntegerv>("glGetIntegerv"),
             loader.function::<ClearColor>("glClearColor"),
             loader.function::<Clear>("glClear"),
+            loader.function::<BindFramebuffer>("glBindFramebuffer"),
+            loader.function::<SetViewport>("glViewport"),
         );
-        let (Some(get_integerv), Some(clear_color), Some(clear)) = entry_points else {
+        let (
+            Some(get_integerv),
+            Some(clear_color),
+            Some(clear),
+            Some(bind_framebuffer),
+            Some(viewport),
+        ) = entry_points
+        else {
             self.fail("the OpenGL context lacks basic functions".into());
             return;
         };
@@ -177,6 +188,8 @@ impl Inner {
             get_integerv,
             clear_color,
             clear,
+            bind_framebuffer,
+            viewport,
         });
         self.try_attach();
     }
@@ -286,74 +299,98 @@ impl Inner {
             }
             let (width, height) = (viewport[2], viewport[3]);
             self.surface.set((width, height));
-            // A 3D model is drawn by the core's own renderer: mpv holds no file.
-            if let Some(model) = player.model() {
-                self.render_model(gl, player, &model, framebuffer, (width, height));
+            let drawn = self.draw(gl, player, framebuffer, (width, height));
+            // The next draw reads the size of GTK's buffer from the viewport, which GTK sets only when
+            // the area is resized. mpv leaves the one of whatever it drew into (the offscreen picture of
+            // the 360 pass and of the edit preview has the size of the video).
+            // SAFETY: the area's context is current; both calls take the values read above.
+            unsafe {
+                (gl.bind_framebuffer)(gl::FRAMEBUFFER, framebuffer as u32);
+                (gl.viewport)(viewport[0], viewport[1], width, height);
+            }
+            if drawn {
                 return;
-            }
-            self.model.borrow_mut().clear_scene();
-            let done = |new_frame: bool| {
-                if new_frame {
-                    player.report_swap();
-                    (self.hooks.new_frame)();
-                }
-            };
-            // The photo editor's preview: mpv draws the picture offscreen and the pass draws it with the
-            // adjustments into GTK's framebuffer (first row at the bottom, as GL has it).
-            if let Some(pass) = self.edit.borrow_mut().as_mut()
-                && let Some(drawn) =
-                    pass.render(player, framebuffer, (width, height), false, |fbo, w, h| {
-                        player.render_frame(fbo, w, h, false)
-                    })
-            {
-                match drawn {
-                    Ok(new_frame) => {
-                        done(new_frame);
-                        return;
-                    }
-                    Err(e) => eprintln!("lanterna: edit preview: {e}"),
-                }
-            }
-            if let Some(pass) = self.sphere.borrow_mut().as_mut() {
-                pass.sync_generation(self.hooks.generation.get());
-                // A flat video has no use for the offscreen picture.
-                if pass.has_target() && sphere::active(player).is_none() {
-                    pass.release_target();
-                }
-            }
-            // A 360 video goes through the second pass: mpv draws the flat picture offscreen and
-            // the pass projects it into GTK's framebuffer (origin at the bottom left, as GL has it).
-            if let Some(view) = sphere::active(player)
-                && let Some(pass) = self.sphere.borrow_mut().as_mut()
-                && !pass.is_broken()
-            {
-                let video = self.hooks.video_size.get();
-                match pass.render(
-                    view,
-                    video,
-                    framebuffer,
-                    (width, height),
-                    false,
-                    |fbo, w, h| player.render_frame(fbo, w, h, false),
-                ) {
-                    Ok(new_frame) => {
-                        done(new_frame);
-                        return;
-                    }
-                    Err(e) => eprintln!("lanterna: 360 view: {e}"),
-                }
-            }
-            // GTK's framebuffer is a texture with the origin at the bottom left, which GTK flips
-            // itself when it composes the window: mpv must draw upside down into it.
-            match player.render_frame(framebuffer, width, height, true) {
-                Ok(new_frame) => {
-                    done(new_frame);
-                    return;
-                }
-                Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),
             }
         }
         Self::clear(gl);
+    }
+
+    /// Draws what is open into GTK's framebuffer. False when nothing could be drawn (the caller
+    /// clears the area).
+    fn draw(
+        &self,
+        gl: &Gl,
+        player: &Arc<Player>,
+        framebuffer: i32,
+        (width, height): (i32, i32),
+    ) -> bool {
+        // A 3D model is drawn by the core's own renderer: mpv holds no file.
+        if let Some(model) = player.model() {
+            self.render_model(gl, player, &model, framebuffer, (width, height));
+            return true;
+        }
+        self.model.borrow_mut().clear_scene();
+        let done = |new_frame: bool| {
+            if new_frame {
+                player.report_swap();
+                (self.hooks.new_frame)();
+            }
+        };
+        // The photo editor's preview: mpv draws the picture offscreen and the pass draws it with the
+        // adjustments into GTK's framebuffer (first row at the bottom, as GL has it).
+        if let Some(pass) = self.edit.borrow_mut().as_mut()
+            && let Some(drawn) =
+                pass.render(player, framebuffer, (width, height), false, |fbo, w, h| {
+                    player.render_frame(fbo, w, h, false)
+                })
+        {
+            match drawn {
+                Ok(new_frame) => {
+                    done(new_frame);
+                    return true;
+                }
+                Err(e) => eprintln!("lanterna: edit preview: {e}"),
+            }
+        }
+        if let Some(pass) = self.sphere.borrow_mut().as_mut() {
+            pass.sync_generation(self.hooks.generation.get());
+            // A flat video has no use for the offscreen picture.
+            if pass.has_target() && sphere::active(player).is_none() {
+                pass.release_target();
+            }
+        }
+        // A 360 video goes through the second pass: mpv draws the flat picture offscreen and
+        // the pass projects it into GTK's framebuffer (origin at the bottom left, as GL has it).
+        if let Some(view) = sphere::active(player)
+            && let Some(pass) = self.sphere.borrow_mut().as_mut()
+            && !pass.is_broken()
+        {
+            let video = self.hooks.video_size.get();
+            match pass.render(
+                view,
+                video,
+                framebuffer,
+                (width, height),
+                false,
+                |fbo, w, h| player.render_frame(fbo, w, h, false),
+            ) {
+                Ok(new_frame) => {
+                    done(new_frame);
+                    return true;
+                }
+                Err(e) => eprintln!("lanterna: 360 view: {e}"),
+            }
+        }
+        // GTK's framebuffer is a texture with the origin at the bottom left, which GTK flips
+        // itself when it composes the window: mpv must draw upside down into it.
+        match player.render_frame(framebuffer, width, height, true) {
+            Ok(new_frame) => {
+                done(new_frame);
+                return true;
+            }
+            Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),
+        }
+        false
     }
 
     fn clear(gl: &Gl) {

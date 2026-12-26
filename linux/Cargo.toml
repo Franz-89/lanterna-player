@@ -26,6 +26,8 @@ toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# The checks of the GL passes save the pictures they compare.
+png = "0.18"
 
 [build-dependencies]
 toml = "1.2.3"

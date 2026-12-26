@@ -222,6 +222,8 @@ pub struct SeriesFacts {
     /// The setting "next episode automatically".
     pub auto_next: bool,
     pub sleep_action: SleepAction,
+    /// A batch of file conversions runs or is about to.
+    pub converting: bool,
 }
 
 impl From<SeriesFacts> for ss::Facts {
@@ -249,6 +251,7 @@ impl From<SeriesFacts> for ss::Facts {
             sleep_action: f.sleep_action.into(),
             can_suspend: true,
             can_shutdown: true,
+            converting: f.converting,
         }
     }
 }
@@ -595,9 +598,15 @@ impl SeriesSession {
         id: u64,
         choice: PowerChoice,
         withdrawn: bool,
+        facts: SeriesFacts,
     ) -> Vec<SeriesEffect> {
         let answer = sleep::read_power_answer(choice.into(), withdrawn);
-        self.run(|s| s.power_answered(id, answer))
+        self.run(|s| s.power_answered(id, answer, &facts.into()))
+    }
+
+    /// Whether a suspend or a shutdown is on its way: the Mac is kept awake meanwhile.
+    pub fn power_pending(&self) -> bool {
+        lock_unpoisoned(&self.inner).power_pending()
     }
 }
 
@@ -637,6 +646,7 @@ mod tests {
             skip_mode: SkipMode::Ask,
             auto_next: true,
             sleep_action: SleepAction::Pause,
+            converting: false,
         }
     }
 
@@ -716,7 +726,7 @@ mod tests {
             })
             .expect("the question");
         // Esc closes it without a button: nothing goes down.
-        let closed = session.power_answered(id, PowerChoice::Closed, false);
+        let closed = session.power_answered(id, PowerChoice::Closed, false, f);
         assert!(
             !closed
                 .iter()
@@ -738,7 +748,7 @@ mod tests {
                 _ => None,
             })
             .expect("the question");
-        let now = session.power_answered(id, PowerChoice::Now, false);
+        let now = session.power_answered(id, PowerChoice::Now, false, f);
         assert!(now.contains(&SeriesEffect::RunPower {
             action: SleepAction::Suspend
         }));

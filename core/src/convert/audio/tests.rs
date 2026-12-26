@@ -311,10 +311,36 @@ fn every_option_can_be_given_a_track_number() {
     }
 }
 
-/// AAC cannot fill its bit rate from few samples.
+/// AAC gets no more than 3 bits a sample: from 4 on the encoder of FFmpeg 9.1 may never end.
+#[test]
+fn a_low_rate_lowers_the_bit_rate_of_aac() {
+    for (quality, channels, rate, kilobits) in [
+        (Quality::High, 1, 32_000, 96),
+        (Quality::Medium, 1, 22_050, 66),
+        (Quality::Medium, 1, 24_000, 72),
+        (Quality::Medium, 2, 24_000, 144),
+        (Quality::Small, 1, 16_000, 48),
+        (Quality::Small, 1, 22_050, 64),
+        (Quality::High, 2, 48_000, 256),
+        (Quality::High, 6, 48_000, 768),
+    ] {
+        let (got, _) = args(
+            Format::M4a,
+            quality,
+            AudioCodec::Pcm,
+            "pcm_s16le",
+            channels,
+            rate,
+            16,
+        );
+        let wanted = format!("-b:a {kilobits}k");
+        assert!(got.contains(&wanted), "{got}, not {wanted}");
+    }
+}
+
 #[test]
 fn the_estimate_of_aac_follows_a_low_rate() {
-    assert_eq!(lossless(Format::M4a, 1, 8_000).1.bits_per_second, 48_000);
+    assert_eq!(lossless(Format::M4a, 1, 8_000).1.bits_per_second, 24_000);
     assert_eq!(lossless(Format::M4a, 2, 48_000).1.bits_per_second, 256_000);
 }
 

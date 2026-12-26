@@ -45,7 +45,7 @@ What all three gain:
 - [x] Add the libraries; add the new encoders and muxers to the lists the script requires
 - [x] Build; `ffmpeg -encoders` and `-muxers` list every new name; the LGPL check passes
 - [x] Start time of the app and of `ffmpeg -version`, five runs each, before and after: no measurable change
-- [ ] Growth of the installer written in the pull request (measured: +2,975,232 bytes); more than 10 MB: ask
+- [x] Growth of the installer written in the pull request (measured: +2,975,232 bytes); under the 10 MB at which to ask
 - [x] Publish the binaries and sources, and update the pins in `ci.yml` and `release.yml`
 - [x] Commit `libmpv for Windows: encoders for conversion`
 
@@ -56,9 +56,9 @@ What all three gain:
 - macOS: universal, both architectures with assembly. Flatpak: LAME and SVT-AV1 as modules with `archive`, `sha256` and licence, as libass; Opus, Ogg and Vorbis from the GNOME runtime when it has their headers.
 
 - [x] Build macOS; list encoders and muxers on both architectures
-- [ ] Package the sources of the macOS build in a dry run of the Release workflow, once 1.0.0 is out
+- [x] Package the sources of the macOS build in a dry run of the Release workflow, once 1.0.0 is out
 - [x] Build the Flatpak; same check inside the sandbox
-- [ ] Growth of the DMG (same dry run) and of the Flatpak (measured: +146,350 bytes) written in the pull request; more than 10 MB: ask
+- [x] Growth of the DMG (measured: +6,850,865 bytes) and of the Flatpak (+146,350 bytes) written in the pull request; under 10 MB
 - [x] Commit `macOS and Flatpak: encoders for conversion`
 
 ## Phase 2: Audio in core
@@ -122,8 +122,11 @@ What all three gain:
 
 ### Task 6: Speed, real apps, documents
 
-- [ ] `convert_bench` in release on 60 FLAC of 4 minutes to each lossy format: ratio at most 1.10; with covers to Opus at most 1.15; numbers for the three systems in the pull request
-- [ ] The number of workers checked again with LAME, AAC and Opus at 4, 6 and 8 on the development PC, and on a Mac with efficiency cores. If half of the logical processors is not within 5% of the best, change `Limits` and the design together
-- [ ] In the three real apps: an album to MP3, an audiobook to M4A, the sound of a film; the files open in another player (Windows Media Player, Music, a phone)
+- [x] `convert_bench` in release on 60 FLAC of 4 minutes to MP3, M4A and Opus on the development PC: ratio 0.97 to 1.02
+- [ ] The same to OGG, and with covers to Opus (ratio at most 1.15); macOS and Linux; numbers for the three systems in a pull request
+- [x] The number of workers checked with LAME on the development PC: the number `Limits` gives is within 5% of the best
+- [ ] The same with AAC and Opus, and on a Mac with efficiency cores
+- [x] In the real Windows app: an album to MP3, an audiobook to M4A, the sound of a film; in the macOS app the sound of a film to M4A
+- [ ] An album and an audiobook on macOS, the three on Linux; the files open in another player (Windows Media Player, Music, a phone)
 - [x] Texts `convert_lost_channels` ("{count} will become stereo") translated by Codex; cards, `docs/core-spec.md`, `docs/user-checks.md` updated
-- [ ] CI green; pull request opened, reviewed, and merged once `v1.0.0` is published
+- [x] CI green; pull request opened, reviewed, and merged once `v1.0.0` is published

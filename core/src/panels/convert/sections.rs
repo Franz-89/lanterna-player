@@ -147,7 +147,7 @@ impl Page<'_> {
         );
         let folder = match destination {
             Destination::Beside => None,
-            Destination::Folder(folder) => Some(folder.display().to_string()),
+            Destination::Folder(folder) => Some(shown_folder(folder)),
         };
         let beside = self.text("convert_beside");
         let name = self.spoken(&[&label, &beside]);
@@ -277,5 +277,20 @@ impl Page<'_> {
             let text = self.counted("convert_more", more);
             self.note(BlockId::More, BlockKind::Note, text);
         }
+    }
+}
+
+/// A folder as the user knows it. One that the document portal of Linux lends to the Flatpak has a
+/// path of the portal (`/run/user/1000/doc/<id>/Music`): only what follows the id means something.
+pub(super) fn shown_folder(folder: &Path) -> String {
+    let lent = folder.strip_prefix("/run/flatpak/doc").ok().or_else(|| {
+        let mut parts = folder.strip_prefix("/run/user").ok()?.components();
+        parts.next()?;
+        parts.as_path().strip_prefix("doc").ok()
+    });
+    let name = lent.map(|inside| inside.components().skip(1).collect::<PathBuf>());
+    match name {
+        Some(name) if !name.as_os_str().is_empty() => name.display().to_string(),
+        _ => folder.display().to_string(),
     }
 }

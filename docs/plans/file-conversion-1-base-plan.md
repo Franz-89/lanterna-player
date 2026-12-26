@@ -18,9 +18,9 @@ Plans of this feature, in order: **1 base**, 2 audio, 3 pictures, 4 video. The c
 - It starts before 1.0.0, but nothing is merged until `v1.0.0` is published, or it would enter that release untested.
 - One pull request per plan, into `initial-development`. On 2026-12-24 the owner authorised opening, reviewing and merging them, and publishing the FFmpeg binaries they need, without asking. A merge needs CI green on the three systems and the diff reviewed. The step to `main` and the release stay with the owner.
 - When a plan starts, its file moves to `docs/plans/`; when it is done, to `docs/plans/archivio/`.
-- Speed is a requirement: a batch takes at most 10% longer than the same `ffmpeg` commands run by hand with the same number at once.
+- Speed is a requirement: a batch of sound takes at most 10% longer than the same `ffmpeg` commands run by hand with the same number at once; for pictures, more at once is not slower than fewer, within the noise of the measure, up to the limit.
 - Originals are only read. No existing file is ever replaced. Cancel and failure leave no file.
-- Workers for pictures and songs: half of the logical processors, at least 1, at most 8. Graphics card video: 2. Processor video: 2 up to 1080p, 1 above. Copies: 1.
+- Workers for pictures and songs: the logical processors less a sixth of them, at least one left free, from 1 to 32. Videos read at once: the memory of the pictures over 200 MiB, from 1 to that number. Graphics card video: 2. Processor video: 2 up to 1080p, 1 above. Copies: 1.
 - Order of the lanes: pictures and songs, copies, graphics card, processor. They do not overlap.
 - Priority a little below normal; never Windows efficiency mode or macOS background QoS.
 - FFmpeg stays LGPL: no x264, no x265.
@@ -222,7 +222,7 @@ pub enum Failure { Refused(Refusal), Missing, DiskFull, CannotWrite, Stalled, To
 - `DiskFull` stops the batch; every other failure goes on to the next file. Free space is checked against the estimate plus 64 MiB before each file.
 - A panic in a worker counts as a failure of its file.
 
-- [x] Tests of `next` and `Limits`: `twelve_processors_give_six_workers`, `one_processor_gives_one`, `sixty_four_give_eight`, `lanes_do_not_overlap`, `two_on_the_graphics_card`, `one_above_1080p_on_the_processor`, `a_picture_over_the_memory_limit_runs_alone`, `unknown_memory_runs_alone`
+- [x] Tests of `next` and `Limits`: `a_share_of_the_processors_is_left_free`, `as_many_light_files_run_as_the_limit_says`, `the_videos_read_at_once_follow_the_memory`, `lanes_do_not_overlap`, `two_videos_at_once_and_one_above_1080p`, `a_picture_over_the_memory_limit_runs_alone`, `unknown_memory_runs_alone`
 - [x] Tests of the batch with a fake writer: `a_failure_does_not_stop_the_others`, `a_missing_file_fails_alone`, `a_full_disk_stops_the_batch`, `cancel_leaves_no_file`, `cancel_at_the_last_file_gives_one_summary`, `a_panic_is_a_failure`
 - [x] Integration test `core/tests/convert.rs` with real tools: three songs to WAV, read back with `Reader`, tags present, originals with the same checksum
 - [x] Implement, pass, commit `Convert: batches in lanes`
@@ -373,7 +373,8 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - [x] Same list as Windows, with GTK accessibility
 - [x] In `linux/`: `cargo test --locked -- --test-threads=1` and clippy pass
-- [ ] Checks in the real app, native and Flatpak
+- [x] Checks in the real app, native and Flatpak, in a virtual machine
+- [ ] What `docs/user-checks.md` leaves open under File conversion (Linux)
 - [x] Commit `Linux: convert files`
 
 ### Task 12: macOS
@@ -385,7 +386,8 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - [x] Same list as Windows, with VoiceOver
 - [x] `cargo test --locked` in `macos/ffi`, `bash ffi/generate-swift.sh --debug`, `swift test --skip FileAssociationTests` pass
-- [ ] Checks in the real app
+- [x] Checks in the real app, in the background on an isolated copy
+- [ ] What `docs/user-checks.md` leaves open under File conversion (macOS)
 - [x] Commit `macOS: convert files`
 
 ## Phase 4: Speed and closing
@@ -396,7 +398,9 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - `convert_bench <folder> <format>` runs the folder first with bare `ffmpeg` commands, as many at once as the lane allows, then through `Batch`, three times each in alternating order, and prints the medians and the ratio. The later plans use it too.
 
-- [ ] 60 songs of 4 minutes to WAV in a release build: ratio at most 1.10 on the development PC, at least one run on macOS and on Linux; numbers in the pull request
-- [ ] The same batch with a 4K video playing: dropped frames (`frame-drop-count`) no higher than without the batch
+- [x] 60 songs of 4 minutes to WAV in a release build on the development PC: ratio 0.98 (at most 1.10); numbers in the pull request
+- [ ] The same measure at least once on macOS and on Linux
+- [x] No dropped frames (`frame-drop-count`) with 60 songs to MP3 while libmpv, with the options of Lanterna, plays a 4K video
+- [ ] The same with the batch to WAV and the video playing in the app
 - [x] Cards, parity matrix, user checks and `docs/core-spec.md` updated
-- [ ] CI green on the three systems; pull request opened, reviewed, and merged once `v1.0.0` is published
+- [x] CI green on the three systems; pull request opened, reviewed, and merged once `v1.0.0` is published

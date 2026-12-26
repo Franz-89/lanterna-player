@@ -129,6 +129,7 @@ fn the_menu_keeps_its_order_on_every_platform() {
         "menu_cast",
         "-",
         "menu_open",
+        "convert",
         "menu_open_recent",
         "menu_settings",
         "menu_about",
@@ -232,7 +233,6 @@ fn the_list_of_texts_is_complete() {
             is_360: n == 1,
             can_motion: true,
             passthrough: true,
-            convert: true,
             casting: n == 2,
             ..s.facts
         },
@@ -1257,21 +1257,12 @@ fn facts_of_video() -> Availability {
     can(facts(MediaKind::Video))
 }
 
-/// `state`, in an app that offers conversion.
-fn with_convert(kind: MediaKind) -> MenuState {
-    let mut s = state(kind);
-    s.facts.convert = true;
-    s
-}
-
 #[test]
 fn convert_stands_after_open() {
-    let mut nothing_open = MenuState::default();
-    nothing_open.facts.convert = true;
     let states = [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
-        .map(with_convert)
+        .map(state)
         .into_iter()
-        .chain([nothing_open]);
+        .chain([MenuState::default()]);
     for s in states {
         for platform in Platform::ALL {
             let entries = context_menu(&s, platform, &names);
@@ -1288,7 +1279,7 @@ fn convert_stands_after_open() {
 
 #[test]
 fn the_compact_window_greys_convert() {
-    let mut s = with_convert(MediaKind::Video);
+    let mut s = state(MediaKind::Video);
     s.facts.pip = true;
     let greyed = Some((false, false, String::new()));
     assert_eq!(item(&menu(&s), &Action::Convert), greyed);
@@ -1296,15 +1287,8 @@ fn the_compact_window_greys_convert() {
 
 #[test]
 fn a_model_has_no_convert() {
-    let s = with_convert(MediaKind::Model);
+    let s = state(MediaKind::Model);
     assert_eq!(item(&menu(&s), &Action::Convert), None);
-}
-
-#[test]
-fn convert_is_absent_when_not_available() {
-    for kind in [MediaKind::Video, MediaKind::Audio, MediaKind::Image] {
-        assert_eq!(item(&menu(&state(kind)), &Action::Convert), None);
-    }
 }
 
 fn transcript_entry(s: &MenuState) -> Option<Entry> {

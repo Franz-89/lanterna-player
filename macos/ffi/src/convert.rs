@@ -721,12 +721,6 @@ impl Converter {
     }
 }
 
-/// Whether the app offers conversion.
-#[uniffi::export]
-pub fn convert_available() -> bool {
-    lc::convert::available()
-}
-
 /// The files that can be converted, by kind: what the picker of files to add offers.
 #[uniffi::export]
 pub fn convert_input_formats() -> Vec<KindFormats> {

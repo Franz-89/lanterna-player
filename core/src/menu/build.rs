@@ -148,8 +148,7 @@ fn topmost(c: &Ctx) -> Option<Entry> {
 fn app_entries(c: &Ctx) -> Vec<Entry> {
     let (s, can) = (c.s, c.can);
     let model = s.facts.has_media && s.facts.profile.renderer == Renderer::Model;
-    let convert = (s.facts.convert && !model)
-        .then(|| Entry::plain(Action::Convert, c.text("convert"), can.panels));
+    let convert = (!model).then(|| Entry::plain(Action::Convert, c.text("convert"), can.panels));
     let mut entries = vec![Entry::submenu(
         c.text("menu_open"),
         true,

@@ -1192,3 +1192,17 @@ fn a_file_too_long_for_its_format_says_so() {
     let why = "The file is too long for this format";
     assert_eq!(part(&panel, Part::Failure(0)).detail, why);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_lent_by_the_portal_is_shown_by_its_name() {
+    for (path, shown) in [
+        ("/run/user/1000/doc/ab12cd34/Music", "Music"),
+        ("/run/flatpak/doc/ab12cd34/Music/New", "Music/New"),
+        ("/run/user/1000/doc/ab12cd34", "/run/user/1000/doc/ab12cd34"),
+        ("/run/user/1000/gvfs/share", "/run/user/1000/gvfs/share"),
+        ("/home/anna/Music", "/home/anna/Music"),
+    ] {
+        assert_eq!(sections::shown_folder(Path::new(path)), shown);
+    }
+}

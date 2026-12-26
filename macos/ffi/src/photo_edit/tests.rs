@@ -141,36 +141,20 @@ fn what_went_wrong_crosses_as_a_warning_to_read_aloud() {
 }
 
 #[test]
-fn the_curves_cross_only_when_they_are_others() {
-    let source = EditPassSource::new();
-    let table = Arc::new(vec![0x0102_u16, 0xFFFF]);
-    let sent = source.curves(Arc::clone(&table)).expect("the first ones");
-    assert_eq!(sent.width, 1024);
-    let bytes: Vec<u8> = [0x0102_u16, 0xFFFF]
-        .iter()
-        .flat_map(|v| v.to_ne_bytes())
-        .collect();
-    assert_eq!(sent.pixels, bytes);
-    assert_eq!(source.curves(Arc::clone(&table)), None);
-    // The same numbers in another session are another table.
-    assert!(source.curves(Arc::new(table.to_vec())).is_some());
-}
-
-#[test]
-fn the_shader_is_the_one_of_the_layers_context() {
-    let text = edit_pass_shader();
-    assert!(text.starts_with("#version 150\n"));
-    for name in ["uTex", "uCurves", "uTarget", "uFlip"] {
-        assert!(text.contains(name), "{name}");
-    }
-}
-
-#[test]
 fn a_failure_says_why_in_the_language_of_the_interface() {
     set_language(Lang::En);
     let failure = EditFailure::new(EditError::NotWritable);
     let message = failure.message();
     assert!(!message.is_empty() && !message.contains('_'), "{message}");
     assert!(!edit_file_changed_text().contains('_'));
-    assert!(edit_saved_text("/tmp/a/beach.jpg".into()).contains("beach.jpg"));
+    for without_transparency in [false, true] {
+        let text = edit_saved_text("/tmp/a/beach.jpg".into(), without_transparency);
+        // Without the texts of the app, a message is its own name.
+        let id = if without_transparency {
+            "edit_saved_without_transparency"
+        } else {
+            "edit_saved"
+        };
+        assert!(text == id || text.contains("beach.jpg"), "{text}");
+    }
 }

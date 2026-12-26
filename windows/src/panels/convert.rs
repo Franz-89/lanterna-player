@@ -34,6 +34,13 @@ pub(crate) struct ConvertState {
     pub(crate) from_start: bool,
 }
 
+impl ConvertState {
+    /// A batch runs or is about to: the sleep timer's shutdown waits for it.
+    pub(crate) fn busy(&self) -> bool {
+        self.session.as_ref().is_some_and(Session::busy)
+    }
+}
+
 /// What "Convert" does: the person may have changed the track since the file was listed.
 fn start(session: &mut Session, heard: Option<(Vec<PathBuf>, Option<i64>)>) -> Start {
     session.set_open_file(heard);

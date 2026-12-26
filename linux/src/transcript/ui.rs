@@ -439,12 +439,7 @@ impl Inner {
         if self.panel_open() || self.transcript_area().is_none() {
             return;
         }
-        let outcome = self.transcript_view(|view, _| {
-            let ring = view.model.focus_visible;
-            let outcome = view.model.click(part);
-            view.model.focus_visible = ring;
-            outcome
-        });
+        let outcome = self.transcript_view(|view, _| view.model.invoke(part));
         if let Some(outcome) = outcome {
             self.transcript_outcome(outcome);
             self.transcript_changed();

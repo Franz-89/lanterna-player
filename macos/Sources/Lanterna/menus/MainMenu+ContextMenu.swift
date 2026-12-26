@@ -20,9 +20,10 @@ extension MainMenu {
         return menu
     }
 
-    /// The Cast submenu of the context menu, opened before any search ran.
+    /// The Cast submenu of the menu bar, or that of the context menu when no search ran before it: opening it asks
+    /// for TVs.
     func menuWillOpen(_ menu: NSMenu) {
-        if menu === contextCastMenu { controls.cast.searchBeforeMenu(fromButton: false) }
+        if menu === castMenu || menu === contextCastMenu { controls.cast.searchBeforeMenu(fromButton: false) }
     }
 
     func fill(_ menu: NSMenu, _ entries: [MenuEntry]) {

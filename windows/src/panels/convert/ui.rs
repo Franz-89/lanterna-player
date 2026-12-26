@@ -133,9 +133,6 @@ impl App {
         if self.convert_open || self.win.is_pip() || self.ui.is_none() {
             return;
         }
-        if !lanterna_core::convert::available() {
-            return;
-        }
         if self.leave_editor_for(App::open_convert) {
             return;
         }

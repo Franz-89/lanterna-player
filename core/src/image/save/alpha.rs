@@ -3,10 +3,12 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use image::{ImageBuffer, Luma, imageops};
 
+use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
 use crate::image::Sniffed;
 use crate::image::decoder::{Decoder, Which};
@@ -15,6 +17,32 @@ use crate::image::format::ImageFormat;
 use crate::image::heif;
 
 use super::orient;
+
+/// The alpha plane the headers of the picture at `path` name; `None` for one that has none.
+pub(super) fn plane(path: &Path, format: ImageFormat) -> Option<heif::AlphaItem> {
+    if !matches!(format, ImageFormat::Heif | ImageFormat::Avif) {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    heif::alpha_item(&mut file, len)
+}
+
+/// [`join`] with a libmpv of its own, started only for a picture that has an alpha plane.
+pub(super) fn join_alone(
+    lib: &Arc<MpvLib>,
+    cache_dir: &Path,
+    path: &Path,
+    sniffed: &Sniffed,
+    cancel: &AtomicBool,
+    pixels: &mut PixelBuf,
+) -> Result<()> {
+    if pixels.channels() == 4 || plane(path, sniffed.format).is_none() {
+        return Ok(());
+    }
+    let mut decoder = Decoder::start(lib, cache_dir)?;
+    join(&mut decoder, path, sniffed, cancel, pixels)
+}
 
 /// Gives `pixels`, the upright colour of the picture at `path`, the alpha plane the file has for
 /// it: turned as the colour is, brought to its size, and with the colour straight.
@@ -25,12 +53,10 @@ pub(super) fn join(
     cancel: &AtomicBool,
     pixels: &mut PixelBuf,
 ) -> Result<()> {
-    if !matches!(sniffed.format, ImageFormat::Heif | ImageFormat::Avif) || pixels.channels() == 4 {
+    if pixels.channels() == 4 {
         return Ok(());
     }
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    let Some(alpha) = heif::alpha_item(&mut file, len) else {
+    let Some(alpha) = plane(path, sniffed.format) else {
         return Ok(());
     };
     // The tracks of an animation are not numbered as its items are.

@@ -101,9 +101,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         main.addItem(submenu(Strings.fileMenu) { menu in
             add(menu, Strings.open, #selector(openDocument(_:)), command: .open)
             add(menu, Strings.text(.menuAddress), #selector(openAddress(_:)), command: .openAddress)
-            if convertAvailable() {
-                add(menu, Strings.text(.convert), #selector(showConvert(_:)), command: .convert)
-            }
+            add(menu, Strings.text(.convert), #selector(showConvert(_:)), command: .convert)
             menu.addItem(lazySubmenu(Strings.openRecent, recentMenu, command: .recentMenu))
             menu.addItem(.separator())
             add(menu, Strings.close, #selector(closeWindow(_:)), command: .close)

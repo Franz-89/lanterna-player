@@ -21,7 +21,7 @@ mod whole;
 mod write;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::image) mod tests;
 
 pub(crate) use animation::{convert_animation, is_kept, keeps};
 pub(crate) use metadata::{Held, will_lose};

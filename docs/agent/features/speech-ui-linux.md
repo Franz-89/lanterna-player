@@ -5,9 +5,9 @@ description: The GTK4 side of generated and translated subtitles - the platform 
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:32:39+01:00
+timestamp: 2026-12-26T12:26:46+01:00
 covers: [linux/src/speech/**]
-src_hash: 3afdd504abb5
+src_hash: 6c41b1e3c312
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Linux, native or Flatpak, and show them in the GTK app: questions, the track in mpv and the menu/settings states. The differences from Windows are the engine search, the processor facts and the Flatpak rules.
 ENTRY: `linux/src/speech/mod.rs` (module root); `platform.rs` (`LinuxPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: `Controller` + `Driver` of core `subtitles`; `impl Inner`, quick main-loop code), `speech_ui/words.rs` (notices, track titles, buttons), `speech_ui/indicator.rs`
@@ -30,7 +30,7 @@ RULES:
 - `keyring.rs` deletes leftover items of schema `io.github.franz_89.Lanterna.TranslationKey` once (the app ID those versions had, kept on purpose: the old keys live there) (`clear_all`); in debug builds only a schema named by `LANTERNA_DEBUG_LEGACY_KEY_SCHEMA` (starting with the real name plus `.Test`) is cleaned.
 GOTCHAS:
 - `e2e.rs` and `translate_e2e.rs` are ignored tests against real engines: run with `cargo test e2e -- --ignored`; they need `LANTERNA_WHISPER_SERVER`/`LANTERNA_LLAMA_SERVER`, `LANTERNA_MODELS_DIR` and a sample file.
-- Dialogs asked from workers wait on a reply channel (`await_reply`) that a stop or a file change cancels; never block the main loop on it.
+- Dialogs asked from workers wait on a reply channel (`await_reply`) that a stop or a file change cancels, and close by themselves then (`confirm::ask_unless_withdrawn` with `Question::withdrawn`); never block the main loop on it.
 - The GPU is used only when the engine in use can (the Flatpak's own and a PATH `whisper-server` may).
 - Saving the finished subtitles next to the video: `speech_with_folder` turns the setting off for a run whose existing video folder cannot be written (`platform::sandbox::folder_is_writable`; addresses and paths without a folder are not judged) and tells the user once per session (`OsdSubtitlesNotSaved`); the Flatpak has `host:ro`, so it does so unless the user grants write access (the settings row counts any writable grant of the host, home, a path or an `xdg-*` user folder, `platform::sandbox::reaches_files`).
 CHANGE: engine or Flatpak rules → core `runtime/search.rs`; processor facts → `gpu.rs`; processes, downloads → `platform.rs`; the runs → core; what happens when → core `subtitles/controller/`; words, dialogs, indicator → `speech_ui*`. Verify: `cargo test -p lanterna-linux speech`.

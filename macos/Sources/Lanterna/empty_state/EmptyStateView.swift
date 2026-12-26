@@ -13,8 +13,8 @@ final class EmptyStateView: NSView {
     private let name = NSTextField(labelWithString: Strings.appName)
     private let hint = NSTextField(labelWithString: Strings.emptyHint)
     private let button = EmptyButton()
-    /// "Convert…", beside the open button where conversion is offered.
-    private let convertButton: EmptyButton? = convertAvailable() ? EmptyButton(title: .convert, icon: nil) : nil
+    /// "Convert…", beside the open button.
+    private let convertButton = EmptyButton(title: .convert, icon: nil)
     private let rows = RecentRowsView()
     private let thumbnails = RecentThumbnails()
     /// The unfinished files offered under the button, newest first (already limited to five).
@@ -30,13 +30,13 @@ final class EmptyStateView: NSView {
 
     /// Called when the "Convert…" button is clicked.
     var onConvert: (() -> Void)? {
-        get { convertButton?.onClick }
-        set { convertButton?.onClick = newValue }
+        get { convertButton.onClick }
+        set { convertButton.onClick = newValue }
     }
 
     /// Gives the "Convert…" button back to assistive technology, after the panel it opened closed.
     func focusConvertButton() {
-        guard !isHidden, let convertButton else { return }
+        guard !isHidden else { return }
         NSAccessibility.post(element: convertButton, notification: .focusedUIElementChanged)
     }
 
@@ -65,7 +65,7 @@ final class EmptyStateView: NSView {
         hint.frame = centred(CGRect(x: 16, y: 190, width: Theme.emptyW - 32, height: 26), hint)
         placeButtons(blockWidth: Theme.emptyW, y: Theme.emptyH - Theme.emptyButtonH - 40, height: Theme.emptyButtonH)
         block.addSubview(button)
-        if let convertButton { block.addSubview(convertButton) }
+        block.addSubview(convertButton)
         block.addSubview(rows)
         addSubview(lantern)
         addSubview(block)
@@ -79,7 +79,7 @@ final class EmptyStateView: NSView {
         hint.stringValue = Strings.emptyHint
         rows.refreshLanguage()
         button.refreshLanguage()
-        convertButton?.refreshLanguage()
+        convertButton.refreshLanguage()
         relayout()
     }
 
@@ -156,7 +156,7 @@ final class EmptyStateView: NSView {
 
     /// The open button, and the convert button beside it, in the middle of the block (where the core puts them).
     private func placeButtons(blockWidth: CGFloat, y: CGFloat, height: CGFloat) {
-        let buttons = [button] + [convertButton].compactMap { $0 }
+        let buttons = [button, convertButton]
         let places = startScreenButtons(blockW: Float(blockWidth), buttonW: Float(Theme.emptyButtonW), count: UInt32(buttons.count))
         for (view, place) in zip(buttons, places) {
             view.frame = CGRect(x: CGFloat(place.x), y: y, width: CGFloat(place.width), height: height)
@@ -172,7 +172,7 @@ final class EmptyStateView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        return hit === button || hit === rows || (hit != nil && hit === convertButton) ? hit : nil
+        return hit === button || hit === rows || hit === convertButton ? hit : nil
     }
 }
 

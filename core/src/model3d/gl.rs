@@ -4,7 +4,7 @@
 //! ([`shader`](super::shader)).
 //!
 //! The host owns the context. Every method needs it current, and every method puts back all the
-//! GL state it touched (see `state::SavedState`), because mpv's render context and the toolkit use
+//! GL state it touched (see `gl_pass::state::SavedState`), because mpv's render context and the toolkit use
 //! the same context.
 //!
 //! # Conventions
@@ -33,13 +33,12 @@ use super::slots::{self, SlotBinding};
 use super::{BACKGROUND, DecodedTexture, Material, ModelFrame, Scene};
 
 mod points;
-mod state;
 mod target;
 mod textures;
 
 use super::plan::{DrawPlan, Run};
+use crate::gl_pass::state::{SavedState, TEXTURE_UNITS, set_clean};
 use points::{Cloud, PointProgram};
-use state::{SavedState, TEXTURE_UNITS, set_clean};
 use target::{Target, drain_errors};
 use textures::{ANISOTROPY, MAX_TEXTURE_MAX_ANISOTROPY, Placeholders};
 

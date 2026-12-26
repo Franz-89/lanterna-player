@@ -93,6 +93,7 @@ pub trait Platform: Send + Sync + 'static {
                 kind: ask.kind,
                 translation: ask.translation,
                 reply,
+                stop: Arc::clone(stop),
             },
         });
         await_reply(answer, stop)

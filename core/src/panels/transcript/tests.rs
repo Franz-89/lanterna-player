@@ -194,6 +194,16 @@ fn a_very_long_word_stays_inside() {
 }
 
 #[test]
+fn the_press_of_a_screen_reader_leaves_the_keys_where_they_are() {
+    let mut panel = panel(&lines(5), Some(0), Instant::now());
+    for ring in [true, false] {
+        panel.focus_visible = ring;
+        assert_eq!(panel.invoke(Part::Line(2)), Outcome::Seek(4.0));
+        assert_eq!(panel.focus_visible, ring);
+    }
+}
+
+#[test]
 fn a_click_seeks_to_the_start_of_the_line() {
     let mut panel = panel(&lines(5), Some(0), Instant::now());
     let row = panel.line_rect(2);

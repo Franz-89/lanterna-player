@@ -327,6 +327,11 @@ fn read_picture(
             "the decoder gave a picture of one colour for a file that holds more".into(),
         )));
     }
+    if facts.sniffed.tiles.is_some() && is_one_tile(declared, (pixels.width(), pixels.height())) {
+        return Err(Failure::Refused(Refusal::Unsupported(
+            "libmpv does not join the tiles of this picture".into(),
+        )));
+    }
     let mut found = Found {
         exif,
         lost: extras.lost.clone(),
@@ -371,6 +376,13 @@ fn read_picture(
         followed,
         profile_lost,
     })
+}
+
+/// Whether a picture in tiles came out as the first tile alone, as a libmpv before 0.42 gives it. A
+/// picture may also lose a border to its clean aperture, never a quarter of itself.
+pub(super) fn is_one_tile(declared: Option<(u32, u32)>, read: (u32, u32)) -> bool {
+    let area = |(width, height)| u64::from(width) * u64::from(height);
+    declared.is_some_and(|declared| area(read) * 4 <= area(declared) * 3)
 }
 
 /// Whether a file whose decoder would give what there is as the whole picture is cut short. A JPEG

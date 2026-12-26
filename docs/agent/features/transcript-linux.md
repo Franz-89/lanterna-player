@@ -5,9 +5,9 @@ description: The GTK side of the transcript of an audio file - the window that d
 tags: [speech, transcript, linux, gtk, panel, audio]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T08:09:53+01:00
+timestamp: 2026-12-26T11:03:01+01:00
 covers: [linux/src/transcript.rs, linux/src/transcript/**]
-src_hash: 10079af61be3
+src_hash: 64d26e03c00d
 ---
 PURPOSE: show and drive the transcript (features/transcript) on Linux, under the compact audio player (features/audio-mode).
 ENTRY: `linux/src/transcript.rs` (`TranscriptUi` in `Inner::transcript`: the core `Controller`; `impl Inner`: `transcript_loaded/closed/state/event/surroundings`, `transcript_do`, `transcript_refresh`, `transcript_changed`, `toggle_transcript_panel`, `transcript_outcome`)
@@ -23,6 +23,7 @@ CONTRACT: the runner keeps one run of a kind: `busy` of the transcript is `model
 RULES:
 - Line heights are measured with the font the text is drawn with (`Font::BODY`, `Inner::transcript_view`).
 - The panel has the keys only while it shows its focus ring (`transcript_has_keys`): after a click, space and the arrows are the player's. `focus_clear` takes the ring off the bar and off the panel; a press anywhere does it, on the panel too. Tab goes from the bar into the panel and out of it at its ends, Shift+Tab with no ring goes into it; Left and Right always seek. Ctrl, Alt and Super combinations are never its own.
+- The countdown of the next episode has Esc and Enter before the panel (`on_key`), as on Windows and macOS.
 - A press on the panel is claimed: it neither moves the window, pauses nor fills the screen. The wheel over it scrolls it and leaves the volume alone.
 - Under Settings, the gear panel, the playlist or the file conversion the panel is dimmed and takes no pointer, key or screen reader action; a tooltip of it goes when one opens.
 - The menu entry is accepted in full screen too: the window takes the height when it is compact again.

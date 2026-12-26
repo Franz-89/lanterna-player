@@ -3,12 +3,13 @@
 - First version: December 17, 2026, with Lanterna 0.2.0.
 - Updated December 18, 2026: Lanterna 0.7.1 (Windows app), status verified in the code.
 - Fact check of December 19, 2026, against VLC 3.0.24 (latest stable, released September 22, 2026) and the VLC 4 nightly builds. VLC 4.0 has not been released: it exists only in nightly builds, so its features are marked as such. Claims about VLC come from VideoLAN's manual, source and changelogs; sources are listed at the end.
+- Updated December 26, 2026: file conversion, new in Lanterna 1.1.0; the VLC side was not checked again.
 - New in this version: interesting features from other players (PotPlayer, MPC-HC and MPC-BE, mpv and mpv.net, SMPlayer, IINA, Infuse, Movist Pro, Plex, Jellyfin, Kodi, MX Player).
 
 ## At a glance
 
 - Since December 17, Lanterna has closed almost all common-use gaps with VLC (sections 3.O–3.R of the plan): subtitle and audio delays remembered per file, recent files, subtitle size and background, repeat, A-B, shuffle, playlist panel, audio device, clearer dialogue, fill screen, rotation, automatic deinterlacing. It also has all 10 languages, casting to DLNA TVs with the interface, and locally generated subtitles.
-- Almost everything VLC still does beyond that is long-tail functionality (discs, conversion, streaming, capture, extensions). The remaining gaps that matter: **subtitles downloaded from the internet, open a URL, two subtitles at once**, and Google Cast, already in the plan.
+- Almost everything VLC still does beyond that is long-tail functionality (discs, streaming, capture, extensions). The remaining gaps that matter: **subtitles downloaded from the internet, open a URL, two subtitles at once**, and Google Cast, already in the plan.
 - The most interesting ideas come from other players rather than VLC: **skip intro, next episode with a countdown, sleep timer, automatic subtitle synchronization with audio, dual subtitles with translation, technical statistics**. Almost all are low-cost with libmpv or reuse components Lanterna already has (whisper, `ffmpeg.exe`, cast HTTP server).
 
 ## How the features were selected
@@ -21,7 +22,7 @@
 
 Legend: ✅ present, 🟡 partial or in development, ❌ absent. "Novità" indicates features added after December 17.
 
-| Feature | VLC 3.0.24 | Lanterna 0.7.1 | Usage (estimate) |
+| Feature | VLC 3.0.24 | Lanterna 0.7.1 (later versions where a row says so) | Usage (estimate) |
 |---|---|---|---|
 | **Playback** | | | |
 | Formats, hardware decoding, HDR with tone mapping | ✅ | ✅ libplacebo | high |
@@ -77,7 +78,8 @@ Legend: ✅ present, 🟡 partial or in development, ❌ absent. "Novità" indic
 | DLNA TVs | 🟡 VLC 3 browses UPnP servers and can stream and transcode by hand; renderer discovery and output only in VLC 4 | ✅ new: button, list, GPU conversion, subtitles | medium |
 | Chromecast | ✅ | 🟡 planned (3.N) | medium |
 | **VLC's long tail** | | | |
-| Discs, conversion, streaming, recording, capture, extensions, skins, web interface | ✅ | ❌ by choice | low |
+| Conversion of video and audio files | ✅ | ✅ new in 1.1.0: a format and a quality, many files at once, no advanced settings; pictures too | low |
+| Discs, streaming, recording, capture, extensions, skins, web interface | ✅ | ❌ by choice | low |
 
 ## What VLC still does beyond Lanterna
 
@@ -87,7 +89,7 @@ Legend: ✅ present, 🟡 partial or in development, ❌ absent. "Novità" indic
   - **Two subtitles at once:** VLC 4 nightly has a secondary subtitle, and other players do too (see the ideas below). Stock VLC 3.0.24 does not.
   - **Passthrough** to a receiver: few users need it, but for them it is essential; in libmpv it is an option (`audio-spdif`). One setting.
 - Already in the plan: Google Cast (3.N).
-- Do not implement: equalizer and effects, customizable keys, mouse gestures, library, bookmarks, go to a time, network folders, editable queue, discs, and the entire long tail. They remain rarely used or conflict with the non-goals.
+- Do not implement: equalizer and effects, customizable keys, mouse gestures, library, bookmarks, go to a time, network folders, editable queue, discs, and the rest of the long tail. They remain rarely used or conflict with the non-goals.
 
 ## Ideas from other players
 
@@ -165,7 +167,7 @@ Each item is checked against VLC 3.0.24 and the VLC 4 nightly builds (December 1
 
 - **Discs and capture:** DVD, Blu-ray, Audio CD and VCD/SVCD playback, capture devices, desktop recording.
 - **Network input:** opens network URLs and streams, browses NAS and UPnP sources, and sends to Chromecast. VLC 3.0.24 removed its bundled YouTube script, so generic URLs are the real strength.
-- **Conversion and streaming:** remuxing, conversion to files, stream output and VLM for multiple streams.
+- **Streaming:** stream output and VLM for multiple streams. File conversion is in both players; Lanterna offers only a format and a quality, with no codec, bitrate or resolution settings, and does not cut or join files.
 - **Queue and navigation tools:** playlist files, editable and saveable queues, bookmarks, jump to a time, codec information.
 - **Audio and video controls:** 10-band equalizer, spatializer, HDMI passthrough, arbitrary rotation, more picture filters.
 - **Extensions and control:** Lua extensions, skins, customizable hotkeys, mouse gestures, web interface. The VLSub extension searches OpenSubtitles, with results depending on the service.

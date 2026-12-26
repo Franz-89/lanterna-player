@@ -21,6 +21,8 @@ struct SeriesHooks {
     var playsSelection: () -> Bool = { false }
     /// A modal question about the open file waits for its answer.
     var questionOpen: () -> Bool = { false }
+    /// A batch of file conversions runs or is about to: a shutdown waits for it.
+    var converting: () -> Bool = { false }
     /// "Then close Lanterna": the app quits.
     var quit: () -> Void
     /// The settings and the resume position are saved, as at quit: the computer is about to suspend or shut down.
@@ -53,6 +55,8 @@ final class SeriesController {
     var offMain: (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
 
     private var timer: Timer?
+    /// Held while a suspend or shutdown is on its way.
+    private var powerAwake: NSObjectProtocol?
     private let tickInterval: TimeInterval = 0.25
     var introAttached = false
 
@@ -79,6 +83,20 @@ final class SeriesController {
     deinit { timer?.invalidate() }
 
     var isTicking: Bool { timer != nil }
+
+    var isHoldingAwake: Bool { powerAwake != nil }
+
+    /// An idle Mac must not sleep while a suspend or shutdown is on its way: the question would be found past its
+    /// time, and the shutdown that waits would never happen.
+    func holdAwake() {
+        let pending = session.powerPending()
+        if pending, powerAwake == nil {
+            powerAwake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated], reason: "Sleep timer")
+        } else if !pending, let held = powerAwake {
+            ProcessInfo.processInfo.endActivity(held)
+            powerAwake = nil
+        }
+    }
 
     /// What the skip button shows.
     var skipShown: SkipShown { session.skipShown() }
@@ -108,7 +126,8 @@ final class SeriesController {
             seriesProfile: controls.profile.series, pip: controls.window.isPip, casting: controls.cast.isActive,
             overlayOpen: overlayOpen, questionOpen: hooks.questionOpen(), isLast: isLastFile,
             canStep: controls.canStep(forward: true), selection: hooks.playsSelection(), repeat: controls.repeatMode,
-            abLoop: controls.abLoop != .off, skipMode: skipMode, autoNext: autoNextEnabled, sleepAction: sleepAction)
+            abLoop: controls.abLoop != .off, skipMode: skipMode, autoNext: autoNextEnabled, sleepAction: sleepAction,
+            converting: hooks.converting())
     }
 
     /// Calls the session with the facts, then carries out what it returns (the session is not borrowed by then, so
@@ -252,6 +271,7 @@ extension SeriesHooks {
             stepToNextFile: { [weak controls] load in controls?.stepFile(forward: true, play: true, expecting: load) },
             playsSelection: { [weak controls] in controls?.player?.player?.playsSelection() ?? false },
             questionOpen: { [weak controls] in controls?.speech.asks ?? false },
+            converting: { [weak controls] in controls?.createdConvert?.batchBusy ?? false },
             quit: { NSApp.terminate(nil) },
             saveBeforePower: { [weak controls] in controls?.onPowerDown?() },
             presentCountdown: { [weak controls] text, answer in

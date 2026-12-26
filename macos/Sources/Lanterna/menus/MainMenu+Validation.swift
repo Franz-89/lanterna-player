@@ -118,6 +118,8 @@ extension MainMenu {
         return state
     }
 
+    /// Fills a submenu. AppKit asks for this also with every menu closed, to look for the item of a ⌘ key or for
+    /// VoiceOver: nothing the user would notice may start here (`menuWillOpen` is for that).
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === audioTopMenu { return refreshAudioOptions(menu) }
         if menu === modelLayersMenu { return fillModelLayers(menu) }
@@ -128,7 +130,6 @@ extension MainMenu {
         ]
         guard let part = parts.first(where: { $0.0 === menu })?.1 else { return }
         if part == .recent { recents.refresh() }
-        if part == .cast { controls.cast.searchBeforeMenu(fromButton: false) }
         fill(menu, MenuModel.part(part, menuState(withRecents: part == .recent)))
         // The key of the intro lives in the keyboard table: a key equivalent here would only ever mark the start.
         if part == .intro { menu.items.forEach { $0.keyEquivalent = "" } }

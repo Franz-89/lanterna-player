@@ -152,7 +152,7 @@ final class TranscriptController: NSObject {
     }
 
     func scroll(by points: CGFloat) {
-        guard isShown, points != 0 else { return }
+        guard isShown, !covered, points != 0 else { return }
         core?.transcriptScroll(by: Double(points), measurer: measurer)
         reload()
     }
@@ -429,7 +429,8 @@ private final class SaveFormatPopUp: NSObject {
         let container = NSStackView(views: [label, popUp.button])
         container.orientation = .horizontal
         container.spacing = 8
-        container.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        // The compact save panel puts the view against its left edge.
+        container.edgeInsets = NSEdgeInsets(top: 8, left: 20, bottom: 8, right: 20)
         panel.accessoryView = container
         popUp.changed()
         return popUp

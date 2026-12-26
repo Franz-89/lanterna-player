@@ -179,9 +179,17 @@ pub struct Question {
     /// Asked by a translation (its session numbers are its own), not by the generation.
     pub translation: bool,
     pub(crate) reply: ReplySender,
+    /// Set when the run that asks is stopped.
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 impl Question {
+    /// Set when the run that asks is stopped, as when another file is opened: the question no longer
+    /// applies and the window closes it.
+    pub fn withdrawn(&self) -> &Arc<AtomicBool> {
+        &self.stop
+    }
+
     /// Gives the answer to the thread that waits for it. Only the first answer counts.
     pub fn answer(&self, yes: bool) {
         self.reply.answer(yes);

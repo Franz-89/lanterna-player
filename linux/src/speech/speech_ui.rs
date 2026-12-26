@@ -326,7 +326,8 @@ impl Inner {
     pub(crate) fn speech_ask(&self, question: Question) {
         let text = question.text.clone();
         let buttons = words::buttons_for(question.kind);
-        confirm::ask(&self.window, &text, buttons, move |yes| {
+        let withdrawn = Arc::clone(question.withdrawn());
+        confirm::ask_unless_withdrawn(&self.window, &text, buttons, withdrawn, move |yes| {
             question.answer(yes)
         });
     }

@@ -394,3 +394,45 @@ fn a_tooltip_of_a_button_above_the_bar_sits_above_that_button() {
         bar + theme::BAR_SLIDE + button
     );
 }
+
+/// The window is still as tall as it was with the panel when the panel closes: the compact bar must
+/// keep the button that closed it, which has the keyboard.
+#[test]
+fn a_tall_window_leaves_the_compact_player_as_it_is() {
+    let (w, h) = (
+        theme::AUDIO_WINDOW_DEFAULT_W as f32,
+        theme::AUDIO_CLIENT_H as f32,
+    );
+    let mut m = Model {
+        wanted: true,
+        empty: false,
+        controls_t: 1.0,
+        audio: Some(AudioView {
+            compact: true,
+            top: 47.0,
+            title: "A song title".into(),
+            details: String::new(),
+            cover: None,
+            panel: false,
+        }),
+        ..Model::default()
+    };
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Compact);
+    m.bar.apply_view(&BarView {
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            profile: MediaProfile::for_kind(MediaKind::Audio),
+            ..BarFacts::default()
+        },
+        duration: 600.0,
+        ..BarView::default()
+    });
+    m.sync_geometry(w, 47.0 + h);
+    let bar = m.bar_rect(w, 47.0 + h);
+    assert!(m.bar.focus_order().contains(&WidgetId::Transcript));
+    m.sync_geometry(w, 47.0 + h + 320.0);
+    assert_eq!(m.bar_rect(w, 47.0 + h + 320.0), bar);
+    assert!(m.bar.focus_order().contains(&WidgetId::Transcript));
+}

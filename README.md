@@ -5,7 +5,8 @@ A fast, beautiful desktop player for video, music, photos and 3D models. Named a
 - Plays almost everything, through [libmpv](https://mpv.io/).
 - Opens files fast: from double click to first frame with no wait.
 - Makes subtitles from speech and writes out the text of audio files, with a translation into ten languages, all on your computer (on a Mac, Apple Silicon only; the Linux Flatpak does not translate).
-- Keeps the features most people use and drops the rest (no streaming server, transcoding wizard, skins or hundreds of advanced settings).
+- Converts video, music and photos to other formats, many files at once: you pick a format and a quality, and the originals are never changed.
+- Keeps the features most people use and drops the rest (no streaming server, skins or hundreds of advanced settings).
 
 **Website:** https://lanternaplayer.com
 

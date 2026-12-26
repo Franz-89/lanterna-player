@@ -161,7 +161,7 @@ pub(crate) fn sound_args(
             }
             Format::M4a => {
                 add("-c:a", "aac");
-                add("-b:a", &kilobits([256, 192, 128][level], out));
+                add("-b:a", &aac_kilobits(AAC_OF_TWO[level], out, rate));
             }
             Format::Opus => {
                 add("-c:a", "libopus");
@@ -202,7 +202,7 @@ pub(crate) fn sound_args(
     // For stereo.
     let kilobits_of_two = match format {
         Format::Mp3 => Some([260, 200, 140][level]),
-        Format::M4a => Some([256, 192, 128][level]),
+        Format::M4a => Some(u64::from(AAC_OF_TWO[level])),
         Format::Opus => Some([192, 128, 80][level]),
         Format::Ogg => Some([256, 192, 112][level]),
         _ => None,
@@ -211,8 +211,7 @@ pub(crate) fn sound_args(
         Some(of_two) => {
             let bits = of_two * 500 * u64::from(out);
             match (format, u64::from(rate)) {
-                // AAC holds no more than 6 bits a sample.
-                (Format::M4a, 1..) => bits.min(6 * u64::from(rate) * u64::from(out)),
+                (Format::M4a, rate @ 1..) => bits.min(aac_most(rate, out)),
                 _ => bits,
             }
         }
@@ -240,6 +239,26 @@ pub(crate) fn sound_args(
 /// The bit rate for `channels`, given that for two.
 fn kilobits(of_two: u32, channels: u8) -> String {
     format!("{}k", of_two * u32::from(channels) / 2)
+}
+
+/// The bit rates of AAC for two channels, by quality.
+const AAC_OF_TWO: [u32; 3] = [256, 192, 128];
+
+/// The most bits a second AAC gets for `channels` at `rate`: 3 a sample, as 256 kbit/s is for
+/// stereo at 44.1 kHz. More would be spent on nothing in a recording of a low rate, and the encoder
+/// of FFmpeg 9.1 never ends some sounds (a silence, then speech) between 4 and 4.4 bits a
+/// sample.
+fn aac_most(rate: u64, channels: u8) -> u64 {
+    rate * u64::from(channels) * 3
+}
+
+/// [`kilobits`] for AAC at `rate`, 0 when it is not known.
+fn aac_kilobits(of_two: u32, channels: u8, rate: u32) -> String {
+    let wanted = u64::from(of_two) * u64::from(channels) / 2;
+    match rate {
+        0 => format!("{wanted}k"),
+        rate => format!("{}k", wanted.min(aac_most(rate.into(), channels) / 1000)),
+    }
 }
 
 /// The rate `format` is written at from `source`: the same where it takes it, else the next one up,

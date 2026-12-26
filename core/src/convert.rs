@@ -2,7 +2,7 @@
 
 use crate::media::formats::{KindFormats, kind_of_path, openable};
 use std::collections::HashSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -242,16 +242,4 @@ pub fn input_formats() -> Vec<KindFormats> {
 /// The kind of the file named `path`, or `None` when files of that name are never converted.
 pub fn kind_of(path: &Path) -> Option<Kind> {
     kind_of_path(path).and_then(session::bar_kind)
-}
-
-/// Whether the apps offer conversion. Hidden in release builds; `LANTERNA_CONVERT=1` shows it.
-pub fn available() -> bool {
-    shown(
-        cfg!(debug_assertions),
-        std::env::var_os("LANTERNA_CONVERT").as_deref(),
-    )
-}
-
-fn shown(debug: bool, asked: Option<&OsStr>) -> bool {
-    debug || asked.is_some_and(|value| value == "1")
 }

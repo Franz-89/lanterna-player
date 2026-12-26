@@ -42,6 +42,14 @@ impl TranscriptPanel {
         self.activate(part)
     }
 
+    /// A press on `part` by a screen reader: what a click does, but the keys stay where they were.
+    pub fn invoke(&mut self, part: Part) -> Outcome {
+        let ring = self.focus_visible;
+        let outcome = self.click(part);
+        self.focus_visible = ring;
+        outcome
+    }
+
     fn activate(&mut self, part: Part) -> Outcome {
         match part {
             Part::Line(index) => match self.rows.line(index) {
