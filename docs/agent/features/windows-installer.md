@@ -5,7 +5,7 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T10:07:17+01:00
+timestamp: 2026-12-26T10:09:11+01:00
 covers: [.cargo/**, windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
 src_hash: 16d2cb20bc41
 ---
@@ -44,7 +44,7 @@ GOTCHAS:
 - The silent updater and the wizard share Engine. Setup tests are in windows/setup/src/tests.rs, windows/setup/tests/lifecycle.rs (real install flows; skipped on the hosted CI runner, run locally before a release) and windows/installer/test-install.ps1. Registry parity fixture windows/setup/testdata/inno-registry.txt is the frozen record of what the old Inno installer wrote (video and audio only, including `.360`); it is not extended for pictures, whose entries the tests in windows/setup/src/tests.rs list themselves; the plan test also applies the 360 ProgID and per-class icon differences on top of it.
 - A test build without `LANTERNA_PAYLOAD` embeds a fixture payload (`cfg(lanterna_fixture)`); its silent install refuses to run.
 - Installer UI strings come from shared i18n through windows/kit (`setup_*` keys), not a Setup catalog.
-- No program may need the Visual C++ runtime (`VCRUNTIME140.dll`, not part of Windows): 1.0.0 did, and on a clean PC its setup stopped at a system error, silent mode included (winget refused it). `.cargo/config.toml` links it statically (`+crt-static`, only for windows-msvc, only when cargo runs inside the repo); a unit test of lanterna-setup and `Assert-NoVisualCppRuntime` (Signing.ps1, called by build.ps1 on the staged files and on the setup) guard it.
+- No program may need the Visual C++ runtime (`VCRUNTIME140.dll`, not part of Windows): 1.0.0 did, and on a clean PC its setup stopped at a system error, silent mode included. `.cargo/config.toml` links it statically (`+crt-static`, only for windows-msvc, only when cargo runs inside the repo); a unit test of lanterna-setup and `Assert-NoVisualCppRuntime` (Signing.ps1, called by build.ps1 on the staged files and on the setup) guard it.
 - Code signing is optional in build.ps1 (`-CertThumbprint` or `-PfxPath`, env `LANTERNA_SIGN_*`); releases are signed only by sign-release.ps1 with the Certum "Open Source Code Signing in the Cloud" certificate (subject "Open Source Developer Francesco Annunziato", renewed yearly). Its key stays in Certum's cloud and each session needs the owner's one-time code, so CI cannot sign. The Microsoft Store refuses an installer that holds an unsigned program or library, so never go back to signing by a list of names. While the certificate's reputation is new, SmartScreen may still warn on first run. It is Windows-only: macOS needs Apple's Developer ID, Flatpak uses the repository's GPG key.
 - Per platform: Windows only. macOS ships a universal ad-hoc-signed dmg, Linux a Flatpak; no installer crate there.
 CHANGE: new file to ship → build.ps1 staging (it enters the manifest automatically). New registry value → windows/setup/src/registry.rs (`install_plan` and `uninstall_plan` together) and test-install.ps1. New switch → windows/setup/src/cli.rs. Verify with `cargo test -p lanterna-setup` and `powershell -File windows\installer\test-install.ps1` on Windows.
