@@ -125,6 +125,7 @@ final class SeriesIntegrationTests: XCTestCase {
     private var stepLoads: [Int?] = []
     private var selection = false
     private var question = false
+    private var converting = false
     private var pauses = 0
     /// The fade factors the series asked the player for.
     private var volumes: [Double] = []
@@ -164,7 +165,7 @@ final class SeriesIntegrationTests: XCTestCase {
             playlist: { [unowned self] in playlist }, seek: { [unowned self] in seeks.append(($0, $1)) },
             pause: { [unowned self] in pauses += 1 }, setFadeGain: { [unowned self] in volumes.append($0) },
             stepToNextFile: { [unowned self] in steps += 1; stepLoads.append($0) }, playsSelection: { [unowned self] in selection },
-            questionOpen: { [unowned self] in question }, quit: { [unowned self] in quits += 1 },
+            questionOpen: { [unowned self] in question }, converting: { [unowned self] in converting }, quit: { [unowned self] in quits += 1 },
             saveBeforePower: { [unowned self] in saves += 1 },
             presentCountdown: { [unowned self] text, answer in
                 let dialog = FakeCountdownDialog(text: text, answer: answer)
@@ -678,6 +679,24 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertNil(series.openQuestion)
         XCTAssertTrue(power.calls.isEmpty)
         XCTAssertEqual(announced.last, Strings.text(.osdSleepCancelled))
+        XCTAssertEqual(saves, 0)
+    }
+
+    func testAShutdownWaitsForAConversionAndThenAsks() {
+        settings.sleepAction = .shutdown
+        converting = true
+        series.setSleepTimer(.endOfFile)
+        series.fileEnded()
+        XCTAssertTrue(dialogs.isEmpty)
+        XCTAssertEqual(announced.last, Strings.text(.osdSleepWaitsConversion))
+        XCTAssertTrue(series.isHoldingAwake)
+        converting = false
+        play(at: 40, paused: true)
+        XCTAssertEqual(dialogs.count, 1)
+        XCTAssertTrue(series.isHoldingAwake)
+        dialogs[0].answer(0)
+        XCTAssertFalse(series.isHoldingAwake)
+        XCTAssertTrue(power.calls.isEmpty)
         XCTAssertEqual(saves, 0)
     }
 

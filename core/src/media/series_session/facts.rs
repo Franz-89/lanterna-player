@@ -48,6 +48,8 @@ pub struct Facts {
     /// The system lets the app suspend the computer, or shut it down.
     pub can_suspend: bool,
     pub can_shutdown: bool,
+    /// A batch of file conversions runs or is about to: a shutdown of the sleep timer waits for it.
+    pub converting: bool,
 }
 
 /// A file that just opened.

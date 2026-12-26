@@ -46,6 +46,8 @@ impl Inner {
     /// Carries out what the session returned, in order. The session is not borrowed here: an effect
     /// may call back into it.
     pub(super) fn run_effects(self: &Rc<Self>, effects: Vec<Effect<Instant>>) {
+        // Before the effects: a suspend finds the computer free to sleep.
+        self.series_hold_awake();
         for effect in effects {
             match effect {
                 Effect::Skip {
