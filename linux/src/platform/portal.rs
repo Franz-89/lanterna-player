@@ -20,7 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(1);
 /// the path as it was. Only such paths reach the session bus: they exist only where a document
 /// portal serves a sandbox (`/run/flatpak/doc` inside the Flatpak, `/run/user/<uid>/doc` on the
 /// host), so a native run with ordinary paths never opens a bus connection here. All the
-/// documents are asked in one call, which is synchronous, on the main thread, with a short timeout.
+/// documents are asked in one call, which blocks the thread that makes it (the main thread, or a worker for what the
+/// file conversion is given) for a short timeout at most.
 pub fn host_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let runtime_dir = glib::user_runtime_dir();
     let documents: Vec<Option<(String, PathBuf)>> = paths
@@ -60,6 +61,16 @@ pub fn host_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// to the portal and never reaches the host.
 pub fn is_document(path: &Path) -> bool {
     document_id(path, &glib::user_runtime_dir()).is_some()
+}
+
+/// Whether `dir` is the folder the portal makes to lend one file: nothing else written there
+/// reaches the host. A lent folder, whose files are inside it under its name, is not one.
+pub fn is_lent_file_folder(dir: &Path) -> bool {
+    holds_one_file(dir, &glib::user_runtime_dir())
+}
+
+fn holds_one_file(dir: &Path, runtime_dir: &Path) -> bool {
+    document_id(dir, runtime_dir).is_none() && document_id(&dir.join("file"), runtime_dir).is_some()
 }
 
 /// The document id and the path inside the document of a path under the document portal's mount:

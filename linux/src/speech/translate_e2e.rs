@@ -66,6 +66,7 @@ fn the_local_engine_starts_and_answers() {
         Arc::new(LocalHttp),
         &format!("http://127.0.0.1:{port}"),
         "gemma",
+        "subtitle lines",
     )
     .with_api_key(&key);
     client.timeout = Duration::from_secs(120);

@@ -9,6 +9,8 @@
 # Code signing (optional): pass -CertThumbprint <sha1 of a code-signing certificate in the user's store>
 # or -PfxPath <file.pfx> (password in the LANTERNA_SIGN_PFX_PASSWORD environment variable). The same
 # values can come from LANTERNA_SIGN_THUMBPRINT / LANTERNA_SIGN_PFX. Without them nothing is signed.
+# With one, every program and library of the installer is signed, libmpv and FFmpeg included: the
+# Microsoft Store refuses an installer that holds an unsigned one.
 param(
     [string]$Version,
     [string]$OutDir,
@@ -20,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
 . "$PSScriptRoot\Version.ps1"
+. "$PSScriptRoot\Signing.ps1"
 
 if (-not $Version) { $Version = Get-LanternaVersion $root }
 if (-not $OutDir) { $OutDir = Join-Path $root 'windows\installer\dist' }
@@ -84,25 +87,14 @@ if ($CertThumbprint -or $PfxPath) {
     }
     'Signing enabled with ' + $signtool.FullName
 }
-function Sign-File($path) {
+function Sign-File([string[]]$paths) {
     if (-not $signtool) { return }
-    & $signtool.FullName @signArgs $path
-    if ($LASTEXITCODE -ne 0) { throw "Signing $path failed" }
+    & $signtool.FullName @signArgs @paths
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($paths -join ', ')" }
 }
-# Stops when one of $Paths needs the Visual C++ runtime. It is not part of Windows: on a PC without it
-# the program shows a system error and never starts, so a silent installation waits for ever.
-# The names are looked for in the whole file, which also finds libraries loaded on demand.
-function Assert-NoVisualCppRuntime([string[]]$Paths) {
-    foreach ($path in $Paths) {
-        $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($path))
-        $found = [regex]::Match($text, '(?i)(vcruntime|msvcp|concrt|vcomp)\d+\w*\.dll')
-        if ($found.Success) { throw "$path needs $($found.Value), which is not part of Windows (see .cargo\config.toml)" }
-    }
-}
-Assert-NoVisualCppRuntime @(Get-ChildItem "$stage\*.exe", "$stage\*.dll" | ForEach-Object FullName)
-# The program and the uninstaller, before they are packed into the setup.
-Sign-File (Join-Path $stage 'lanterna.exe')
-Sign-File (Join-Path $stage 'lanterna-uninstall.exe')
+Assert-NoVisualCppRuntime @(Get-PeFile $stage)
+# Every program and library, before they are packed into the setup.
+Sign-File @(Get-PeFile $stage)
 
 # The payload: the manifest with hashes and the compressed files.
 $payload = Join-Path $work 'lanterna.payload'

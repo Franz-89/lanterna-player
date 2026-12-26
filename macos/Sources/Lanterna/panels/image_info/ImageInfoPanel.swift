@@ -10,9 +10,7 @@ final class ImageInfoPanel {
     /// Changes whenever the panel opens or closes or another picture is read: a reading that comes back for an older
     /// one is dropped.
     private var run = 0
-    /// The rows on screen.
-    private(set) var rows: [SettingsRow] = []
-    /// What the core read last, kept to word the rows again after a language change.
+    /// What the core read last: the facts on screen, kept to word the rows again after a language change.
     private var read: [InfoRow] = []
 
     init(controls: ControlsController) { self.controls = controls }
@@ -45,12 +43,11 @@ final class ImageInfoPanel {
 
     private func start() {
         run += 1
-        rows = []
         read = []
         let overlay = controls.overlay()
         overlay.onImageInfoLeft = { [weak self] in self?.stop() }
         overlay.onImageInfoLanguageChanged = { [weak self] in self?.languageChanged() }
-        overlay.openImageInfo(rows: rows)
+        overlay.openImageInfo(facts: read)
         // Another panel may have been open: the bar's button follows the panel that shows now.
         controls.syncBar()
         request()
@@ -74,13 +71,7 @@ final class ImageInfoPanel {
             let core
         else { return }
         read = core
-        show(ImageInfoRows.make(core))
-    }
-
-    private func show(_ new: [SettingsRow]) {
-        guard new != rows else { return }
-        rows = new
-        controls.settingsPanel?.showImageInfo(rows: new)
+        controls.settingsPanel?.showImageInfo(facts: core)
     }
 
     /// Another file loaded: another picture or model keeps the panel open with the rows of the old one until the new
@@ -98,7 +89,6 @@ final class ImageInfoPanel {
     /// The interface language changed: the labels and the title are said again in the new language.
     func languageChanged() {
         guard isOpen else { return }
-        rows = ImageInfoRows.make(read)
-        controls.settingsPanel?.refreshImageInfoLanguage(rows: rows)
+        controls.settingsPanel?.showImageInfo(facts: read)
     }
 }

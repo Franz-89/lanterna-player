@@ -25,7 +25,7 @@ RULES:
 - bottom bar → the control strip over the video (seek bar, buttons) that shows on pointer movement → windows/src/controls/bottom_bar.rs, macos BottomBarView.swift
 - offload (Linux video) → `LANTERNA_VIDEO=offload`: mpv draws into dmabuf textures GTK hands to the compositor as a separate layer; default is `glarea` → linux/src/video.rs
 - offload (speech) → how many model layers run on the graphics card (all on GPU, none on CPU) → core/src/speech/process.rs
-- speech → everything about generated subtitles: whisper recognition of the audio, translation, model download → core/src/speech/
+- speech → whisper recognition of audio, translation of text, model download, for any feature → core/src/speech/; the generated and translated subtitles of a film → core/src/subtitles/
 - generation → one run that transcribes the file chunk by chunk ahead of the playback position into the subtitle cache → `run_generation`
 - chunk → a stretch of audio the planner picks next (ahead of the playhead first) → `planner::next_chunk`
 - whisper-server → the local recognition process started per run, stopped after 60 s idle → `IDLE_STOP_SECS`

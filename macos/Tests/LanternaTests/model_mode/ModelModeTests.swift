@@ -156,7 +156,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
     private func layout(_ width: CGFloat) -> BarFrames {
         BarFrames(
             BarLayoutParams(
-                width: width, mode: .model, pipAllowed: false, cast: false, motion: false, playPause: false, timeline: false,
+                width: width, mode: .model, pipAllowed: false, cast: false, transcript: false, motion: false, playPause: false, timeline: false,
                 elapsedWidth: 0, totalWidth: 0))
     }
 

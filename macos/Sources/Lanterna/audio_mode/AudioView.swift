@@ -102,6 +102,7 @@ final class AudioView: NSView {
             element.setAccessibilityRole(.staticText)
             element.setAccessibilityLabel(text)
             element.setAccessibilityValue(text)
+            element.setAccessibilityEnabled(true)
             element.setAccessibilityParent(self)
             element.setAccessibilityFrameInParentSpace(rect)
             return element

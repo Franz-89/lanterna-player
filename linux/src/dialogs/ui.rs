@@ -43,6 +43,63 @@ impl Inner {
         });
     }
 
+    /// Like [`Inner::pick_file`], for any number of files; those that are not on this computer's
+    /// disk show the error and the others are still handed over.
+    pub(crate) fn pick_files(
+        self: &Rc<Self>,
+        dialog: gtk::FileDialog,
+        chosen: impl FnOnce(&Rc<Self>, Vec<PathBuf>) + 'static,
+        not_local: fn() -> &'static str,
+    ) {
+        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            alive(&weak, |i| {
+                i.s.borrow_mut().dialog_open = false;
+                // Cancelled.
+                let Ok(files) = result else { return };
+                let all = files.iter::<gio::File>().flatten().count();
+                let paths: Vec<PathBuf> = files
+                    .iter::<gio::File>()
+                    .flatten()
+                    .filter_map(|file| file.path())
+                    .collect();
+                if paths.len() < all {
+                    i.osd_error(move || not_local().to_owned());
+                }
+                if !paths.is_empty() {
+                    chosen(i, paths);
+                }
+            })
+        });
+    }
+
+    /// Like [`Inner::pick_file`], for a folder.
+    pub(crate) fn select_folder(
+        self: &Rc<Self>,
+        dialog: gtk::FileDialog,
+        chosen: impl FnOnce(&Rc<Self>, PathBuf) + 'static,
+        not_local: fn() -> &'static str,
+    ) {
+        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        dialog.select_folder(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            alive(&weak, |i| {
+                i.s.borrow_mut().dialog_open = false;
+                match result.map(|folder| folder.path()) {
+                    Ok(Some(path)) => chosen(i, path),
+                    Ok(None) => i.osd_error(move || not_local().to_owned()),
+                    // Cancelled.
+                    Err(_) => {}
+                }
+            })
+        });
+    }
+
     /// The open dialog, modal to the window; the chosen files open through the controller, several
     /// as one playlist in the order given. A file that is not on this computer's disk (sftp://,
     /// trash://) shows the error; the others still open.

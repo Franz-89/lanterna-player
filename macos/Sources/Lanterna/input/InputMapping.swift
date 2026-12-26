@@ -70,22 +70,6 @@ extension KeyChord {
     }
 }
 
-/// The subtitle tracks the C key brings back.
-enum SubtitleToggle {
-    /// The `(first, second)` tracks to show after the key. Both off when either is showing (or the file has no
-    /// subtitle track). Otherwise the first track shown last when the file still has it, else the first track
-    /// that is not the second one; the second comes back when it is still there and not the same track.
-    static func pick(
-        ids: [Int64], currentPrimary: Int64?, currentSecondary: Int64?, lastPrimary: Int64?, lastSecondary: Int64?
-    ) -> (primary: Int64?, secondary: Int64?) {
-        if currentPrimary != nil || currentSecondary != nil || ids.isEmpty { return (nil, nil) }
-        let remembered = lastPrimary.flatMap { ids.contains($0) ? $0 : nil }
-        let secondary = lastSecondary.flatMap { ids.contains($0) && $0 != remembered ? $0 : nil }
-        let primary = remembered ?? ids.first { $0 != secondary } ?? ids.first
-        return (primary, secondary == primary ? nil : secondary)
-    }
-}
-
 /// Two-finger scrolling: which axis the gesture is on, and how far it has gone.
 /// Directions are already corrected for natural scrolling: up and forward (right) are positive.
 struct ScrollTracker {

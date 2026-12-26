@@ -7,7 +7,7 @@ use crate::input::Chord;
 use crate::media::log_video::LogColors;
 use crate::media::sleep::{SleepAction, SleepSetting};
 use crate::model3d::ModelLayer;
-use crate::speech::source::TranslateAvail;
+use crate::subtitles::source::TranslateAvail;
 use crate::{AbLoop, ImageViewState, ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
 
 /// Display aspect ratios the menu offers.
@@ -116,8 +116,12 @@ pub enum Action {
     SpeechToggle,
     /// The language of the speech to recognize; `None` detects it.
     SpokenLanguage(Option<String>),
+    /// The language to translate the transcript into (`transcript::controller::Input::Translate`).
+    TranscriptLanguage(String),
     /// Translates the selected subtitles, or stops the translation (or its download) that runs.
     TranslateToggle,
+    /// Opens or closes the transcript panel.
+    ToggleTranscript,
     /// `None` follows the default output of the system.
     OutputDevice(Option<String>),
     ToggleClearerDialogue,
@@ -181,6 +185,8 @@ pub enum Action {
     OpenAddress,
     OpenRecent(PathBuf),
     ClearRecent,
+    /// Opens the panel that converts files.
+    Convert,
     OpenSettings,
     OpenAbout,
 }
@@ -389,6 +395,8 @@ pub struct CastMenu {
     pub devices: Vec<CastDeviceItem>,
     pub casting: bool,
     pub searching: bool,
+    /// No search ran since the launch, so an empty list does not mean that there is no TV.
+    pub never_searched: bool,
 }
 
 /// The entry that keeps the style of the subtitles while casting.

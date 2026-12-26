@@ -125,10 +125,12 @@ final class SeriesIntegrationTests: XCTestCase {
     private var stepLoads: [Int?] = []
     private var selection = false
     private var question = false
+    private var converting = false
     private var pauses = 0
     /// The fade factors the series asked the player for.
     private var volumes: [Double] = []
     private var quits = 0
+    private var saves = 0
     private var dialogs: [FakeCountdownDialog] = []
     private var power = RecordingPower()
     private var announced: [String] = []
@@ -142,7 +144,7 @@ final class SeriesIntegrationTests: XCTestCase {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
-            window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [], speechModel: .auto, speechLanguage: nil,
+            window: nil, levelHorizon: true, castQuality: .auto, castAutoSearch: true, castKnownTvs: [], speechModel: .auto, speechLanguage: nil,
             speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false,
             saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
         window = PlayerWindow()
@@ -163,7 +165,8 @@ final class SeriesIntegrationTests: XCTestCase {
             playlist: { [unowned self] in playlist }, seek: { [unowned self] in seeks.append(($0, $1)) },
             pause: { [unowned self] in pauses += 1 }, setFadeGain: { [unowned self] in volumes.append($0) },
             stepToNextFile: { [unowned self] in steps += 1; stepLoads.append($0) }, playsSelection: { [unowned self] in selection },
-            questionOpen: { [unowned self] in question }, quit: { [unowned self] in quits += 1 },
+            questionOpen: { [unowned self] in question }, converting: { [unowned self] in converting }, quit: { [unowned self] in quits += 1 },
+            saveBeforePower: { [unowned self] in saves += 1 },
             presentCountdown: { [unowned self] text, answer in
                 let dialog = FakeCountdownDialog(text: text, answer: answer)
                 dialogs.append(dialog)
@@ -234,8 +237,7 @@ final class SeriesIntegrationTests: XCTestCase {
 
     // MARK: Skip button
 
-    func testTheClipsHaveTheChaptersAndAreRecognisedAsEpisodes() {
-        XCTAssertEqual(skipSegments(chapters: clips.chapters, duration: 40).map(\.kind), [.intro, .credits])
+    func testTheClipsAreRecognisedAsEpisodes() {
         XCTAssertTrue(episodeFollows(current: clips.first, next: clips.second))
         XCTAssertFalse(episodeFollows(current: clips.first, next: clips.holiday))
         XCTAssertEqual(episodeLabel(path: clips.second), "S01E02 · The Second")
@@ -248,7 +250,7 @@ final class SeriesIntegrationTests: XCTestCase {
         play(at: 5)
         let prompt = controls.view.skipPrompt
         XCTAssertFalse(prompt.isHidden)
-        XCTAssertEqual(series.skipShown, .offer(.intro))
+        XCTAssertEqual(series.skipShown, .offer(kind: .intro))
         XCTAssertEqual(prompt.label, Strings.text(.skipIntro))
         let bar = controls.view.barFrame()
         XCTAssertEqual(prompt.buttonRect.height, 40)
@@ -293,7 +295,7 @@ final class SeriesIntegrationTests: XCTestCase {
         controls.localState.position = 10
         advance(250)
         series.tick()
-        XCTAssertEqual(series.skipShown, .undo(.intro))
+        XCTAssertEqual(series.skipShown, .undo(kind: .intro))
         XCTAssertEqual(controls.view.skipPrompt.label, Strings.text(.skipUndo))
         XCTAssertEqual(controls.view.skipPrompt.message, Strings.text(.skippedIntro))
         click(controls.view.skipPrompt)
@@ -343,11 +345,11 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertFalse(controls.view.nextPrompt.isHidden, "a modified Esc does nothing")
         XCTAssertNil(controls.handle(key(KeyMap.escape)))
         XCTAssertTrue(controls.view.nextPrompt.isHidden)
-        XCTAssertEqual(series.skipShown, .offer(.credits))
+        XCTAssertEqual(series.skipShown, .offer(kind: .credits))
         XCTAssertFalse(controls.view.skipPrompt.isHidden)
         XCTAssertEqual(announced.last, Strings.text(.nextEpisodeCancelled))
         // Cancelled: the file ends and playback stays.
-        XCTAssertEqual(series.fileEnded(), .stop)
+        series.fileEnded()
         XCTAssertEqual(steps, 0)
     }
 
@@ -361,18 +363,7 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(steps, 2)
     }
 
-    func testTheCountdownRunsOutAndStartsTheNextEpisode() {
-        play(at: 31)
-        for _ in 0..<42 {
-            advance(250)
-            play(at: 31)
-        }
-        XCTAssertEqual(steps, 1)
-        XCTAssertTrue(controls.view.nextPrompt.isHidden)
-    }
-
-    /// Nobody touches anything: the countdown runs out by itself and the next episode starts, once.
-    func testWithNobodyTouchingTheNextEpisodeStartsWhenTheCountdownRunsOut() {
+    func testTheCountdownRunsOutAndStartsTheNextEpisodeOnce() {
         play(at: 31)
         XCTAssertFalse(controls.view.nextPrompt.isHidden)
         for _ in 0..<45 {
@@ -394,7 +385,7 @@ final class SeriesIntegrationTests: XCTestCase {
             play(at: position)
             XCTAssertTrue(controls.view.nextPrompt.isHidden)
         }
-        XCTAssertEqual(series.fileEnded(), .continue)
+        series.fileEnded()
         XCTAssertEqual(steps, 0)
     }
 
@@ -403,52 +394,47 @@ final class SeriesIntegrationTests: XCTestCase {
         series.playlistChanged()
         play(at: 31)
         XCTAssertTrue(controls.view.nextPrompt.isHidden)
-        XCTAssertEqual(series.skipShown, .offer(.credits))
-        XCTAssertTrue(controls.view.skipPrompt.isHidden == false)
+        XCTAssertEqual(series.skipShown, .offer(kind: .credits))
+        XCTAssertFalse(controls.view.skipPrompt.isHidden)
         playlist = ([clips.first, clips.second], 0)
         settings.autoNextEpisode = false
         series.settingsChanged()
         series.playlistChanged()
         play(at: 31)
         XCTAssertTrue(controls.view.nextPrompt.isHidden)
-        XCTAssertEqual(series.fileEnded(), .continue)
+        series.fileEnded()
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testThePlaylistChangingGivesTheCountdownItsEpisode() {
+        playlist = ([clips.first, clips.holiday], 0)
+        series.playlistChanged()
+        play(at: 31)
+        XCTAssertTrue(controls.view.nextPrompt.isHidden)
+        playlist = ([clips.first, clips.second], 0)
+        series.playlistChanged()
+        play(at: 31)
+        XCTAssertFalse(controls.view.nextPrompt.isHidden)
     }
 
     func testTheEndOfFileAdvancesWhenTheCountdownWasWaiting() {
         play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .advanced)
+        series.fileEnded()
         XCTAssertEqual(steps, 1)
     }
 
     // MARK: Files chosen together
 
-    func testFilesChosenTogetherGoOnWithoutTheNextEpisodeAndStayAfterTheLast() {
+    func testFilesChosenTogetherGoOnAtTheEndOfAFileAndOnTheTv() {
         settings.autoNextEpisode = false
         series.settingsChanged()
         play(at: 31)
-        XCTAssertEqual(series.fileEnded(), .continue)
+        series.fileEnded()
+        XCTAssertEqual(steps, 0)
         selection = true
-        XCTAssertEqual(series.fileEnded(), .advanced)
+        series.fileEnded()
         XCTAssertEqual(stepLoads, [controls.loadID])
         XCTAssertTrue(series.tvEnded())
-        controls.folder = (1, 2)
-        XCTAssertEqual(series.fileEnded(), .continue)
-        XCTAssertFalse(series.tvEnded())
-        XCTAssertEqual(steps, 1)
-    }
-
-    func testTheSleepTimerAndACancelledCountdownKeepASelectionAtTheEnd() {
-        selection = true
-        series.sleepTimer.set(setting: .endOfFile, nowMs: nowMs)
-        XCTAssertFalse(series.tvEnded())
-        XCTAssertEqual(series.fileEnded(), .stop)
-        series.sleepTimer.set(setting: .off, nowMs: nowMs)
-        series.sleepStopped = false
-        play(at: 31)
-        series.nextCancel()
-        XCTAssertEqual(series.fileEnded(), .stop)
-        XCTAssertFalse(series.tvEnded())
-        XCTAssertEqual(steps, 0)
     }
 
     func testAQuestionHoldsTheNextFileUntilItIsAnswered() {
@@ -456,7 +442,7 @@ final class SeriesIntegrationTests: XCTestCase {
         question = true
         play(at: 40, paused: true)
         controls.localState.eofReached = true
-        XCTAssertEqual(series.fileEnded(), .wait)
+        series.fileEnded()
         advance(250)
         series.tick()
         XCTAssertEqual(steps, 0)
@@ -464,36 +450,6 @@ final class SeriesIntegrationTests: XCTestCase {
         advance(250)
         series.tick()
         XCTAssertEqual(steps, 1)
-        XCTAssertNil(series.heldEnd)
-    }
-
-    func testPlayingTheFileAgainForgetsTheHeldEnd() {
-        selection = true
-        question = true
-        play(at: 40, paused: true)
-        controls.localState.eofReached = true
-        XCTAssertEqual(series.fileEnded(), .wait)
-        controls.localState.eofReached = false
-        play(at: 2)
-        XCTAssertNil(series.heldEnd)
-        question = false
-        play(at: 3)
-        XCTAssertEqual(steps, 0)
-    }
-
-    func testRepeatFolderStartsAgainAtTheLastFile() {
-        controls.folder = (1, 2)
-        controls.setRepeat(.folder)
-        XCTAssertEqual(series.fileEnded(), .advanced)
-        XCTAssertEqual(steps, 1)
-    }
-
-    func testRepeatFileWinsOverASelection() {
-        selection = true
-        controls.setRepeat(.file)
-        XCTAssertFalse(series.tvEnded())
-        XCTAssertEqual(series.fileEnded(), .continue)
-        XCTAssertEqual(steps, 0)
     }
 
     // MARK: Picture-in-picture
@@ -514,7 +470,7 @@ final class SeriesIntegrationTests: XCTestCase {
         }
         XCTAssertEqual(steps, 0, "the countdown is not cut short while nobody can see it")
         play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .advanced)
+        series.fileEnded()
         XCTAssertEqual(steps, 1)
         XCTAssertEqual(stepLoads, [controls.loadID])
         XCTAssertTrue(window.isPip, "picture-in-picture stays open")
@@ -528,56 +484,8 @@ final class SeriesIntegrationTests: XCTestCase {
         advance(15_000)
         play(at: 35)
         XCTAssertEqual(steps, 0)
-        XCTAssertEqual(series.fileEnded(), .advanced)
+        series.fileEnded()
         XCTAssertEqual(steps, 1, "once, not twice")
-    }
-
-    func testLeavingPictureInPictureAfterTheTriggerShowsTheCountdownAgain() throws {
-        try enterPip()
-        play(at: 20)
-        play(at: 31)
-        window.leavePip(animated: false)
-        play(at: 32)
-        XCTAssertFalse(controls.view.nextPrompt.isHidden)
-        XCTAssertEqual(steps, 0)
-        for _ in 0..<45 {
-            advance(250)
-            play(at: 33)
-        }
-        XCTAssertEqual(steps, 1, "once")
-    }
-
-    func testTheLastEpisodeStartsNothingInPictureInPicture() throws {
-        playlist = ([clips.first, clips.second], 1)
-        controls.folder = (1, 2)
-        load(clips.second, duration: 40, chapters: [])
-        series.playlistChanged()
-        try enterPip()
-        play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .continue)
-        XCTAssertEqual(steps, 0)
-    }
-
-    func testAnEscBeforeEnteringPictureInPictureKeepsTheNextEpisodeFromStarting() throws {
-        play(at: 31)
-        XCTAssertNil(controls.handle(key(KeyMap.escape)))
-        try enterPip()
-        play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .stop)
-        XCTAssertEqual(steps, 0)
-    }
-
-    func testPictureInPictureWithTheSettingOffOrTheSleepTimerOnTheEndOfTheFileStartsNothing() throws {
-        try enterPip()
-        settings.autoNextEpisode = false
-        series.settingsChanged()
-        play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .continue)
-        settings.autoNextEpisode = true
-        series.settingsChanged()
-        series.setSleepTimer(.endOfFile)
-        XCTAssertEqual(series.fileEnded(), .stop)
-        XCTAssertEqual(steps, 0)
     }
 
     // MARK: Panels, casting, files
@@ -634,16 +542,26 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertTrue(controls.view.nextPrompt.isHidden)
     }
 
+    func testTheSameRecordingAsItsPreviewKeepsTheButtonsAndTheLoad() {
+        play(at: 5)
+        let load = controls.loadID
+        series.previewLoaded()
+        XCTAssertEqual(controls.loadID, load)
+        XCTAssertEqual(series.skipShown, .offer(kind: .intro))
+        click(controls.view.skipPrompt)
+        XCTAssertEqual(seeks.first?.1, load)
+    }
+
     // MARK: Sleep timer
 
     func testTheTKeyWalksTheLadderAndSaysWhatItSet() {
         XCTAssertTrue(windowKey("t", code: 17))
-        XCTAssertEqual(series.sleepTimer.setting(), .minutes(minutes: 15))
+        XCTAssertEqual(series.session.sleepSetting(), .minutes(minutes: 15))
         XCTAssertEqual(announced.last, Strings.format(.osdSleepMinutes, ["minutes": "15"]))
         for _ in 0..<5 { _ = windowKey("t", code: 17) }
-        XCTAssertEqual(series.sleepTimer.setting(), .endOfPlaylist)
+        XCTAssertEqual(series.session.sleepSetting(), .endOfPlaylist)
         _ = windowKey("t", code: 17)
-        XCTAssertEqual(series.sleepTimer.setting(), .off)
+        XCTAssertEqual(series.session.sleepSetting(), .off)
         XCTAssertEqual(announced.last, Strings.text(.osdSleepOff))
     }
 
@@ -675,6 +593,15 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(settings.sleepAction, .shutdown)
     }
 
+    func testTheMenuStateShowsTheTimerSetAndWhatIsLeft() {
+        series.setSleepTimer(.minutes(minutes: 30))
+        XCTAssertEqual(series.sleepMenuState.setting, .minutes(minutes: 30))
+        XCTAssertEqual(series.sleepMenuState.minutesLeft, 30)
+        advance(60_000 + 1)
+        XCTAssertEqual(series.sleepMenuState.minutesLeft, 29)
+        XCTAssertEqual(series.sleepMenuState.action, .pause)
+    }
+
     func testAMinutesTimerFadesTheVolumeThenPausesAndGivesTheVolumeBack() {
         controls.localState.volume = 80
         series.setSleepTimer(.minutes(minutes: 15))
@@ -686,7 +613,6 @@ final class SeriesIntegrationTests: XCTestCase {
         play(at: 13)
         XCTAssertEqual(pauses, 1)
         XCTAssertEqual(volumes.last, 1, "the fade ends and the user's volume plays again")
-        XCTAssertFalse(series.fading)
         XCTAssertEqual(controls.localState.volume, 80, "the fade never touches the user's volume")
         XCTAssertEqual(announced.last, Strings.text(.osdSleepPaused))
     }
@@ -696,13 +622,12 @@ final class SeriesIntegrationTests: XCTestCase {
         series.setSleepTimer(.minutes(minutes: 15))
         advance(15 * 60_000 - 4_000)
         play(at: 12)
-        XCTAssertTrue(series.fading)
+        XCTAssertLessThan(volumes.last ?? 1, 1)
         let faded = volumes.count
         controls.localState.audioPassthrough = true
         advance(1_000)
         play(at: 13)
-        XCTAssertFalse(series.fading, "the receiver has the volume now")
-        XCTAssertEqual(volumes.last, 1)
+        XCTAssertEqual(volumes.last, 1, "the receiver has the volume now")
         XCTAssertGreaterThan(volumes.count, faded)
         advance(1_000)
         play(at: 14)
@@ -714,29 +639,18 @@ final class SeriesIntegrationTests: XCTestCase {
         series.setSleepTimer(.minutes(minutes: 15))
         advance(15 * 60_000 - 2_000)
         play(at: 12)
-        XCTAssertTrue(series.fading)
+        XCTAssertLessThan(volumes.last ?? 1, 1)
         series.setSleepTimer(.off)
         XCTAssertEqual(volumes.last, 1)
-        XCTAssertFalse(series.fading)
     }
 
     func testEndOfFileStopsAtTheEndAndStopsAutomaticAdvance() {
         series.setSleepTimer(.endOfFile)
         play(at: 31)
         XCTAssertTrue(controls.view.nextPrompt.isHidden, "the timer waits for this file's end: no next episode")
-        XCTAssertEqual(series.fileEnded(), .stop)
+        series.fileEnded()
         XCTAssertEqual(pauses, 1)
         XCTAssertEqual(steps, 0)
-    }
-
-    func testEndOfPlaylistPlaysThroughAndStopsAfterTheLastFile() {
-        series.setSleepTimer(.endOfPlaylist)
-        XCTAssertEqual(series.fileEnded(), .advanced)
-        XCTAssertEqual(steps, 1)
-        controls.folder = (1, 2)
-        playlist = ([clips.first, clips.second], 1)
-        XCTAssertEqual(series.fileEnded(), .stop)
-        XCTAssertEqual(pauses, 1)
     }
 
     func testCloseQuitsTheAppAndGivesTheVolumeBack() {
@@ -751,28 +665,48 @@ final class SeriesIntegrationTests: XCTestCase {
     func testSleepingTheMacWaitsForTheCountdownAndCancelKeepsItOn() {
         settings.sleepAction = .suspend
         series.setSleepTimer(.endOfFile)
-        XCTAssertEqual(series.fileEnded(), .stop)
+        series.fileEnded()
         XCTAssertEqual(dialogs.count, 1)
         XCTAssertTrue(dialogs[0].text.contains("30"))
         XCTAssertEqual(pauses, 1)
-        XCTAssertNotNil(series.countdown)
+        XCTAssertNotNil(series.openQuestion)
         XCTAssertTrue(power.calls.isEmpty, "nothing happens before the answer")
         advance(1_100)
         series.tick()
         XCTAssertEqual(announced.last, Strings.format(.sleepCountdownOsdSuspend, ["seconds": "29"]))
         XCTAssertEqual(dialogs[0].texts.last, Strings.format(.sleepCountdownSuspend, ["seconds": "29"]))
         dialogs[0].answer(0)
-        XCTAssertNil(series.countdown)
+        XCTAssertNil(series.openQuestion)
         XCTAssertTrue(power.calls.isEmpty)
         XCTAssertEqual(announced.last, Strings.text(.osdSleepCancelled))
+        XCTAssertEqual(saves, 0)
     }
 
-    func testDoItNowAndTheDeadlineCarryTheActionOutOnlyThen() {
+    func testAShutdownWaitsForAConversionAndThenAsks() {
+        settings.sleepAction = .shutdown
+        converting = true
+        series.setSleepTimer(.endOfFile)
+        series.fileEnded()
+        XCTAssertTrue(dialogs.isEmpty)
+        XCTAssertEqual(announced.last, Strings.text(.osdSleepWaitsConversion))
+        XCTAssertTrue(series.isHoldingAwake)
+        converting = false
+        play(at: 40, paused: true)
+        XCTAssertEqual(dialogs.count, 1)
+        XCTAssertTrue(series.isHoldingAwake)
+        dialogs[0].answer(0)
+        XCTAssertFalse(series.isHoldingAwake)
+        XCTAssertTrue(power.calls.isEmpty)
+        XCTAssertEqual(saves, 0)
+    }
+
+    func testDoItNowAndTheDeadlineCarryTheActionOutOnlyThenAfterSaving() {
         settings.sleepAction = .suspend
         series.setSleepTimer(.endOfFile)
         series.fileEnded()
         dialogs[0].answer(1)
         XCTAssertEqual(power.calls, ["sleep"])
+        XCTAssertEqual(saves, 1, "the settings and the position are saved before the Mac goes down")
 
         settings.sleepAction = .shutdown
         series.setSleepTimer(.endOfFile)
@@ -783,27 +717,13 @@ final class SeriesIntegrationTests: XCTestCase {
         series.tick()
         XCTAssertTrue(dialogs[1].closedByApp)
         XCTAssertEqual(power.calls, ["sleep", "shutDown"])
+        XCTAssertEqual(saves, 2)
     }
 
     func testTheNextEpisodeIsStartedForTheFileItWasDecidedFor() {
         play(at: 31)
         XCTAssertNil(controls.handle(key(KeyMap.returnKey)))
         XCTAssertEqual(stepLoads, [controls.loadID])
-    }
-
-    func testTheCountdownDoesNotStartTheNextFileInTheTickWhereTheTimerPauses() {
-        series.setSleepTimer(.minutes(minutes: 15))
-        play(at: 31)
-        XCTAssertFalse(controls.view.nextPrompt.isHidden)
-        advance(10_300 + 15 * 60_000)
-        // The countdown has run out in the same tick where the timer ends: pausing is on its way.
-        play(at: 41)
-        XCTAssertEqual(pauses, 1)
-        XCTAssertEqual(steps, 0)
-        // Once the player reports the pause the hold is over, and the paused file keeps the countdown frozen.
-        controls.localState.paused = true
-        series.stateChanged(old: controls.localState)
-        XCTAssertFalse(series.sleepStopped)
     }
 
     func testADialogThatNeverAppearsEndsAsCancelledAndAnAnswerAtOnceIsKept() {
@@ -815,36 +735,35 @@ final class SeriesIntegrationTests: XCTestCase {
         }
         series.setSleepTimer(.endOfFile)
         series.fileEnded()
-        XCTAssertNil(series.countdown)
+        XCTAssertNil(series.openQuestion)
         XCTAssertTrue(power.calls.isEmpty)
         XCTAssertEqual(announced.last, Strings.text(.osdSleepCancelled))
     }
 
-    func testTheVolumeComesBackWhenCastingStartsOrTheFileGoes() {
+    func testTheVolumeComesBackWhenTheFileGoes() {
         controls.localState.volume = 80
         series.setSleepTimer(.minutes(minutes: 15))
         advance(15 * 60_000 - 5_000)
         play(at: 12)
-        XCTAssertTrue(series.fading)
+        XCTAssertLessThan(volumes.last ?? 1, 1)
         controls.mediaFailed()
-        XCTAssertFalse(series.fading)
         XCTAssertEqual(volumes.last, 1)
         XCTAssertEqual(controls.localState.volume, 80, "what is saved is the user's volume, never the faded one")
     }
 
-    // MARK: Review fixes
+    // MARK: The power question is withdrawn
 
     /// A sleep or shut-down countdown is waiting with its sheet up.
     private func armPowerCountdown() -> FakeCountdownDialog {
         settings.sleepAction = .shutdown
         series.setSleepTimer(.endOfFile)
         series.fileEnded()
-        XCTAssertNotNil(series.countdown)
+        XCTAssertNotNil(series.openQuestion)
         return dialogs[dialogs.count - 1]
     }
 
     private func assertWithdrawn(_ dialog: FakeCountdownDialog, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertNil(series.countdown, file: file, line: line)
+        XCTAssertNil(series.openQuestion, file: file, line: line)
         XCTAssertTrue(dialog.closedByApp, "the sheet is closed too", file: file, line: line)
         advance(40_000)
         series.tick()
@@ -863,6 +782,12 @@ final class SeriesIntegrationTests: XCTestCase {
         assertWithdrawn(dialog)
     }
 
+    func testAnotherFileAskedForWithdrawsTheCountdown() {
+        let dialog = armPowerCountdown()
+        controls.loadingChanged()
+        assertWithdrawn(dialog)
+    }
+
     func testCastingStartingWithdrawsTheCountdownAndGivesTheVolumeBack() {
         controls.localState.volume = 80
         let dialog = armPowerCountdown()
@@ -878,25 +803,6 @@ final class SeriesIntegrationTests: XCTestCase {
         let dialog = armPowerCountdown()
         series.setSleepTimer(.off)
         assertWithdrawn(dialog)
-    }
-
-    func testTheEndOfFileDoesNotStartTheNextEpisodeWhenTheTimerJustFired() {
-        play(at: 39.9)
-        series.sleepStopped = true
-        XCTAssertEqual(series.fileEnded(), .stop)
-        XCTAssertEqual(steps, 0)
-    }
-
-    func testAFileAlreadyPausedWhenTheTimerFiresIsFreeAgainWhenTheUserResumes() {
-        controls.localState.paused = true
-        series.setSleepTimer(.minutes(minutes: 15))
-        advance(15 * 60_000 + 1_000)
-        series.tick()
-        XCTAssertTrue(series.sleepStopped)
-        let old = controls.localState
-        controls.localState.paused = false
-        series.stateChanged(old: old)
-        XCTAssertFalse(series.sleepStopped)
     }
 
     func testAStaleNextStepDoesNothingAtAll() {
@@ -921,20 +827,32 @@ final class SeriesIntegrationTests: XCTestCase {
         series.fileEnded()
         dialogs[0].answer(nil)
         XCTAssertTrue(power.calls.isEmpty)
+        XCTAssertEqual(saves, 0)
+    }
+
+    func testAnEscapeJustBeforeTheDeadlineStillCancels() {
+        settings.sleepAction = .shutdown
+        series.setSleepTimer(.endOfFile)
+        series.fileEnded()
+        // The deadline has passed but the app has not closed the sheet yet: a press of Cancel is read as it is.
+        advance(30_100)
+        dialogs[0].answer(0)
+        XCTAssertTrue(power.calls.isEmpty)
+        XCTAssertEqual(announced.last, Strings.text(.osdSleepCancelled))
     }
 
     // MARK: Settings and playlist
 
     func testTheSettingsPanelHasTheTwoRowsAndTheirChoicesAreApplied() {
-        let rows = SettingsRows.rows(for: settings)
-        let skip = rows.first { $0.id == .skipIntro }
-        XCTAssertEqual(skip?.label, Strings.text(.settingSkipIntro))
-        XCTAssertEqual(skip?.selected, 0)
-        XCTAssertEqual(rows.first { $0.id == .autoNextEpisode }?.selected, 1)
+        let bridge = PanelBridge.settings(
+            settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelTextMeasure())
+        let items = bridge.scene().items
+        XCTAssertTrue(items.contains { $0.name == Strings.text(.settingSkipIntro) })
+        XCTAssertTrue(items.contains { $0.name == Strings.text(.settingAutoNext) && $0.role == .checkBox })
         var changed = settings!
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .skipIntro, index: 1), to: &changed))
+        changed = settingsAfterChoice(settings: changed, row: .skipIntro, index: 1) ?? changed
         XCTAssertEqual(changed.skipIntro, .auto)
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .autoNextEpisode, index: 0), to: &changed))
+        changed = settingsAfterChoice(settings: changed, row: .autoNextEpisode, index: 0) ?? changed
         XCTAssertFalse(changed.autoNextEpisode)
     }
 

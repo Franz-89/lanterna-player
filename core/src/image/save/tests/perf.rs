@@ -82,6 +82,9 @@ fn a_save_of_12_megapixels_by_step() {
                 cache_dir: &cache,
                 mpv: None,
                 cancel: &running(),
+                kept: None,
+                whole: false,
+                converting: false,
             },
         )
         .unwrap();

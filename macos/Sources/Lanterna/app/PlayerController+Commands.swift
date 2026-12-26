@@ -64,6 +64,19 @@ extension PlayerController {
         }
     }
 
+    /// Reads the subtitles the window draws at this moment (`nil` when there are none); `done` runs on the main thread.
+    func readHostSubtitles(done: @escaping (HostSubtitles?) -> Void) {
+        run("read subtitle text") { player in
+            let text = try? player.hostSubtitles()
+            DispatchQueue.main.async { done(text) }
+        }
+    }
+
+    /// The window draws the subtitles (flat, over a 360 video), or mpv does.
+    func setSubtitlesOnHost(_ on: Bool) {
+        run("subtitle visibility") { try $0.setSubtitlesOnHost(on: on) }
+    }
+
     func readFilePreferences(path: String, done: @escaping (FilePrefs) -> Void) {
         run("read preferences") { player in
             guard player.state().path == path else { return }
@@ -207,11 +220,17 @@ extension PlayerController {
     /// with the new one. `failed` runs on the main thread when the file cannot be opened.
     func playPlaylistItem(index: Int, path: String, resume: Bool, failed: @escaping () -> Void) {
         onStartingFile?()
-        run("play playlist item") { player in
+        beginStepping()
+        run("play playlist item") { [weak self] player in
             do {
-                if try player.playPlaylistItem(index: UInt64(index), path: path), resume { try player.setPaused(paused: false) }
+                let changed = try player.playPlaylistItem(index: UInt64(index), path: path)
+                if changed, resume { try player.setPaused(paused: false) }
+                if !changed { DispatchQueue.main.async { self?.endStepping() } }
             } catch {
-                DispatchQueue.main.async { failed() }
+                DispatchQueue.main.async {
+                    self?.endStepping()
+                    failed()
+                }
                 throw error
             }
         }

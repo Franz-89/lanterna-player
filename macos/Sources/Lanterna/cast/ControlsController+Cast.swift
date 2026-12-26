@@ -9,6 +9,8 @@ extension ControlsController {
     /// The title the TV shows: the file's title, and for audio the artist too.
     var castTitle: String { view.videoArea.title.isEmpty ? SourceName.display(info?.path ?? "") : view.videoArea.title }
     var castQuality: CastQuality { player?.settings?.castQuality ?? .auto }
+    /// Lanterna may look for TVs without being asked; not before the settings are known.
+    var castAutoSearch: Bool { player?.settings?.castAutoSearch ?? false }
     var rememberedTvs: [KnownTv] { player?.settings?.castKnownTvs ?? [] }
 
     /// A search finished: the list of remembered TVs goes into the settings, once, when it changed.

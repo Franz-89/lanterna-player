@@ -161,6 +161,10 @@ fn edit_leaves_everything_as_it_was() {
             assert_eq!(prop(&f, "gamut-mapping-mode"), "clip");
             assert!(prop(&f, "glsl-shader-opts").starts_with("other/x=1,edit_"));
             assert_eq!(f.player.image_view(), view, "opening moves nothing");
+            assert!(
+                f.player.edit_pass(640, 400).is_none(),
+                "mpv draws the changes itself: no pass for a host"
+            );
             f.player
                 .edit_set(Adjustments {
                     exposure: 0.5,

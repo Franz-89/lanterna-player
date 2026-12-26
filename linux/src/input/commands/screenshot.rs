@@ -9,24 +9,14 @@ impl Inner {
             self.osd_error(|| i18n::screenshot_failed().to_owned());
             return;
         };
-        let title = self.s.borrow().media_path.as_ref().map(|p| {
-            let name = lanterna_core::media::address::display_name(p);
-            std::path::Path::new(&name)
-                .file_stem()
-                .map_or(name.clone(), |s| s.to_string_lossy().into_owned())
-        });
+        let title = self.s.borrow().media_title.clone();
         let stamp = glib::DateTime::now_local()
             .ok()
             .and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "now".to_string());
         // Two shots in one second get two names; the core keeps the name apart from the other.
-        let path = screenshot_path(
-            &dir,
-            title.as_deref().unwrap_or_default(),
-            i18n::app_name(),
-            &stamp,
-        );
+        let path = screenshot_path(&dir, &title, i18n::app_name(), &stamp);
         self.controller.screenshot(path);
     }
 }

@@ -421,3 +421,23 @@ fn opening_an_entry_removes_old_temporary_files_of_cut_short_saves() {
     );
     assert!(entry.exists());
 }
+
+#[test]
+fn overlapping_ranges_count_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = open(dir.path());
+    assert_eq!(c.percent(400.0), 0);
+    c.add_chunk((0.0, 100.0), vec![]).unwrap();
+    c.add_chunk((50.0, 150.0), vec![]).unwrap();
+    assert_eq!(c.percent(400.0), 37);
+    assert_eq!(c.percent(100.0), 100, "covered to the end");
+    for unknown in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(c.percent(unknown), 0, "{unknown}");
+    }
+    // Almost everything, with a hole: a partial entry never says 100.
+    c.add_chunk((151.0, 400.0), vec![]).unwrap();
+    assert_eq!(c.percent(400.0), 99);
+    c.mark_complete().unwrap();
+    assert_eq!(c.percent(400.0), 100);
+    assert_eq!(c.percent(0.0), 100, "complete whatever the duration");
+}

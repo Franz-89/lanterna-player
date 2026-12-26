@@ -13,20 +13,20 @@ pub(super) const MAX_COMMENT: usize = 65_535 - 2;
 
 /// What goes into the new file besides the picture, the profile, the EXIF block and the XMP packet.
 #[derive(Default)]
-pub(super) struct Extras {
+pub(crate) struct Extras {
     /// The APP13 payload of a JPEG with the IPTC data.
-    pub(super) iptc: Option<Vec<u8>>,
+    pub(in crate::image) iptc: Option<Vec<u8>>,
     /// The comments of a JPEG, one segment each.
-    pub(super) comments: Vec<Vec<u8>>,
+    pub(in crate::image) comments: Vec<Vec<u8>>,
     /// The text chunks and the physical size of a PNG.
-    pub(super) png: Ancillary,
+    pub(in crate::image) png: Ancillary,
     /// What was found and is not kept.
-    pub(super) lost: Vec<Dropped>,
+    pub(in crate::image) lost: Vec<Dropped>,
 }
 
 impl Extras {
     /// The extras of the JPEG whose header segments are `headers`.
-    pub(super) fn of_jpeg(headers: &mut Headers) -> Self {
+    pub(in crate::image) fn of_jpeg(headers: &mut Headers) -> Self {
         let mut extras = Self::default();
         let found = photoshop::find(headers.photoshop.iter().map(Vec::as_slice));
         let mut left_out = found.left_out;

@@ -1,7 +1,7 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
 use lanterna_core::library::playlist::{
-    OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
+    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
 };
 use lanterna_core::video360::insta360::full_resolution_offer;
 
@@ -93,13 +93,17 @@ impl Controller {
         self.run("open", None, move |p| {
             let (target, notice) = split_addresses(paths);
             if let Some(notice) = notice {
-                bridge.push(Raw::Error(notice.to_string()));
+                bridge.push(open_notice(notice));
             }
             let paths = match target {
                 OpenTarget::Nothing => return Ok(()),
                 OpenTarget::Address(address) => {
                     return p.open(&address).inspect_err(|e| {
-                        bridge.push(Raw::Error(format!("cannot open address: {e}")))
+                        bridge.push(Raw::OpenFailed {
+                            failure: e.open_failure(),
+                            address: true,
+                            message: format!("cannot open address: {e}"),
+                        })
                     });
                 }
                 OpenTarget::Files(paths) => paths,
@@ -135,16 +139,11 @@ impl Controller {
                 OpenSelection::Playlist(paths) => p.open_files(paths),
             };
             result.inspect_err(|e| {
-                if let Some(maker) = e.unsupported_raw_maker() {
-                    bridge.push(Raw::UnsupportedCamera(maker.to_string()));
-                } else if let Some(refusal) = refusal_of(e) {
-                    bridge.push(refusal);
-                } else {
-                    bridge.push(Raw::Error(format!(
-                        "cannot open {}: {e}",
-                        first.unwrap_or_default()
-                    )));
-                }
+                bridge.push(Raw::OpenFailed {
+                    failure: e.open_failure(),
+                    address: false,
+                    message: format!("cannot open {}: {e}", first.unwrap_or_default()),
+                })
             })
         });
     }
@@ -307,6 +306,13 @@ impl Controller {
     pub fn set_mpv_option(&self, name: &'static str, value: String) {
         self.run("mpv option", None, move |p| {
             p.set_mpv_property(name, &value)
+        });
+    }
+
+    /// The window draws the subtitles (a 360 video), or mpv does.
+    pub fn set_subtitles_on_host(&self, on: bool) {
+        self.run("subtitles on the window", None, move |p| {
+            p.set_subtitles_on_host(on)
         });
     }
 
@@ -482,9 +488,11 @@ impl Controller {
                     Ok(())
                 }
                 Err(e) => {
-                    bridge.push(refusal_of(&e).unwrap_or_else(|| {
-                        Raw::Error(format!("cannot open {}: {e}", path.display()))
-                    }));
+                    bridge.push(Raw::OpenFailed {
+                        failure: e.open_failure(),
+                        address: false,
+                        message: format!("cannot open {}: {e}", path.display()),
+                    });
                     Err(e)
                 }
             }
@@ -521,4 +529,9 @@ impl Controller {
             switched(&bridge, p.previous_in_folder())
         });
     }
+}
+
+/// The report of a left-out part of an open request: it only informs, unlike a failed open.
+pub(super) fn open_notice(notice: OpenNotice) -> Raw {
+    Raw::OpenNotice(notice.to_string())
 }

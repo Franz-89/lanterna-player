@@ -94,7 +94,33 @@ const fn icon(id: PartId) -> Option<EditIcon> {
     })
 }
 
+/// A text that a screen reader reads aloud, with the part it is on.
+pub type Spoken = (PartId, String);
+
+/// The texts of `after` that were not in `before` or whose text changed, in the order of `after`.
+pub fn newly_spoken(before: &[Spoken], after: &[Spoken]) -> Vec<String> {
+    after
+        .iter()
+        .filter(|(id, name)| {
+            before
+                .iter()
+                .find(|(was, _)| was == id)
+                .is_none_or(|(_, was)| was != name)
+        })
+        .map(|(_, name)| name.clone())
+        .collect()
+}
+
 impl EditPanel {
+    /// The parts a screen reader reads aloud when they come or change ([`PartId::is_spoken`]), as they are now.
+    pub fn spoken(&self) -> Vec<Spoken> {
+        self.parts()
+            .into_iter()
+            .filter(|part| part.id.is_spoken())
+            .map(|part| (part.id, part.name))
+            .collect()
+    }
+
     /// The parts as they are now, in the order of the Tab key: all there is to paint, and to tell a screen reader.
     pub fn parts(&self) -> Vec<PartView> {
         let layout = self.layout();

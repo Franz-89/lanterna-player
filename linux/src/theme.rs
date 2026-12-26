@@ -26,9 +26,6 @@ pub const WORK_MARGIN_W: i32 = 96;
 pub const WORK_MARGIN_H: i32 = 96;
 
 // ---- timing
-// Windows and Linux only: the Mac theme has no such constant.
-/// Animated return of a 360 view to its initial direction.
-pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);
 /// Linux only: the least time between two keyframe seeks while the seek bar is dragged.
 pub const SCRUB_INTERVAL: Duration = Duration::from_millis(50);
 

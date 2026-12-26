@@ -48,6 +48,8 @@ pub(crate) struct Menus {
     context: gtk::PopoverMenu,
     /// The list of TVs, opened at the cast button of the bar.
     cast: gtk::PopoverMenu,
+    /// The choices of a button of the transcript panel.
+    panel: gtk::PopoverMenu,
     actions: gio::SimpleActionGroup,
     /// The title-bar button had the focus when the context or cast menu opened.
     button_had_focus: std::cell::Cell<bool>,
@@ -435,6 +437,20 @@ impl Inner {
                 true
             }),
         );
+        stateful(
+            "transcript-language",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(code) = p.get::<String>() else {
+                    return false;
+                };
+                i.transcript_ask(lanterna_core::transcript::controller::Input::Translate(
+                    code,
+                ));
+                true
+            }),
+        );
         // Check items: the menu is rebuilt from the settings before it opens, so the state only
         // has to follow the click until then.
         let plain = [
@@ -455,6 +471,7 @@ impl Inner {
             ("phone-remote", |i| i.open_phone_remote()),
             ("load-lut", |i| i.load_lut_dialog()),
             ("pip", |i| i.toggle_pip()),
+            ("transcript", |i| i.toggle_transcript_panel()),
         ]
         .map(|(name, run)| (name, Box::new(run) as Box<dyn Fn(&Rc<Inner>)>));
         // One for each layer of a 3D model; the entries exist only for the layers the file has.
@@ -544,6 +561,7 @@ impl Inner {
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
+        plain("convert", true, |i| i.open_convert());
         plain("playlist", true, |i| i.toggle_playlist());
         plain("screenshot", true, |i| i.execute(Command::Screenshot));
         plain("subtitle-sync", true, |i| i.toggle_subtitle_sync());
@@ -624,6 +642,16 @@ impl Inner {
             move |_| cast.unparent()
         });
 
+        let panel = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        panel.set_parent(&self.overlay);
+        panel.set_has_arrow(true);
+        panel.set_position(gtk::PositionType::Top);
+        self.watch_popover(panel.upcast_ref());
+        self.window.connect_destroy({
+            let panel = panel.clone();
+            move |_| panel.unparent()
+        });
+
         let button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             // Empty until the first refresh; it gives the button its popover.
@@ -664,6 +692,7 @@ impl Inner {
             button,
             context,
             cast,
+            panel,
             actions,
             button_had_focus: std::cell::Cell::new(false),
         });

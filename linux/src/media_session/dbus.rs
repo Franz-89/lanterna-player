@@ -36,6 +36,8 @@ pub(super) struct Inner {
     sent: Cell<Option<Snapshot>>,
     flush: RefCell<Option<glib::SourceId>>,
     timeline: RefCell<Option<Timeline>>,
+    /// Decides when the length of the file is looked at again (a stream's becomes known or changes).
+    length_clock: RefCell<now_playing::Timeline>,
     closed: Cell<bool>,
 }
 
@@ -66,6 +68,7 @@ impl Mpris {
             sent: Cell::new(None),
             flush: RefCell::new(None),
             timeline: RefCell::new(None),
+            length_clock: RefCell::new(now_playing::Timeline::default()),
             closed: Cell::new(false),
         });
         // Pictures left by a run that did not end cleanly.
@@ -166,26 +169,37 @@ impl Inner {
         self.track.borrow().is_some()
     }
 
-    fn snapshot(&self) -> Snapshot {
-        let st = self.controller.state();
-        let has_media = self.has_media();
+    /// What the controls are told, from the player's state and the bar's own rule for the neighbours
+    /// (the repeat mode and the playlist order count).
+    fn facts_for(&self, st: &lanterna_core::PlaybackState) -> Facts {
         let folder = self.controller.player().and_then(|p| p.folder_position());
-        let (can_previous, can_next) = if has_media {
-            can_go(folder)
-        } else {
-            (false, false)
-        };
-        let profile = self.profile.get();
-        Snapshot {
-            status: Status::of(has_media, st.paused || !profile.play_pause, st.eof_reached),
-            track_rev: self.track_rev.get(),
-            has_media,
-            can_pause: has_media && profile.play_pause,
-            can_seek: has_media && profile.timeline,
-            volume: st.volume.round() as i32,
-            rate: (st.speed * 1000.0).round() as i32,
+        let (can_previous, can_next) = can_go(folder, self.controller.repeat());
+        Facts {
+            has_media: self.has_media(),
+            profile: self.profile.get(),
+            paused: st.paused,
+            ended: st.eof_reached,
+            position: st.position,
+            duration: st.duration,
+            speed: st.speed,
             can_previous,
             can_next,
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let st = self.controller.state();
+        let controls = self.facts_for(&st).controls();
+        Snapshot {
+            status: controls.status,
+            track_rev: self.track_rev.get(),
+            has_media: self.has_media(),
+            can_pause: controls.can_play,
+            can_seek: controls.can_seek,
+            volume: st.volume.round() as i32,
+            rate: (st.speed * 1000.0).round() as i32,
+            can_previous: controls.can_previous,
+            can_next: controls.can_next,
         }
     }
 
@@ -206,23 +220,33 @@ impl Inner {
                 self.touch_track();
                 self.next_art_generation();
                 *self.timeline.borrow_mut() = None;
+                self.length_clock.borrow_mut().reset();
                 self.schedule_flush();
             }
             Update::Loaded(info) => {
                 self.on_loaded(info);
                 self.schedule_flush();
             }
-            Update::Error(_) | Update::Failed(_) => self.opening.set(false),
-            // The refused file never replaced the playing one: its track comes back.
-            Update::UnsupportedRaw(_) | Update::UnsupportedModel(_) | Update::InvalidModel => {
+            Update::Error(_) | Update::PlayFailed { .. } | Update::Failed(_) => {
+                self.opening.set(false)
+            }
+            Update::OpenFailed { failure, .. } => {
                 self.opening.set(false);
-                if let Some(info) = self.controller.media() {
+                // A refused file never replaced the playing one: its track comes back.
+                if failure.keeps_file()
+                    && let Some(info) = self.controller.media()
+                {
                     self.on_loaded(&info);
                 }
                 self.schedule_flush();
             }
+            // The neighbours follow the repeat mode and the playlist order, as the bar's buttons do.
+            Update::Repeat(_) | Update::Playlist => self.schedule_flush(),
             Update::State | Update::Ended(_) => {
                 self.watch_seek();
+                if self.watch_length() {
+                    self.schedule_flush();
+                }
                 if self.snapshot() != self.sent.get().unwrap_or_else(|| self.snapshot()) {
                     self.schedule_flush();
                 }
@@ -239,7 +263,7 @@ impl Inner {
         let path = PathBuf::from(&info.path);
         *self.track.borrow_mut() = Some(TrackMeta {
             id: track_id(n),
-            title: window::media_title(info),
+            title: now_playing::title(info.title.as_deref(), Path::new(&info.path)),
             // An address is told without user info or query: other programs read this.
             url: address::from_path(&path).map_or_else(
                 || gio::File::for_path(&path).uri().to_string(),
@@ -251,23 +275,47 @@ impl Inner {
                 0
             },
             art_url: None,
-            artist: info
-                .artist
-                .clone()
-                .map(|a| a.trim().to_owned())
-                .filter(|a| !a.is_empty()),
-            album: info
-                .album
-                .clone()
-                .map(|a| a.trim().to_owned())
-                .filter(|a| !a.is_empty()),
+            artist: now_playing::clean_tag(info.artist.as_deref()),
+            album: now_playing::clean_tag(info.album.as_deref()),
         });
         *self.track_path.borrow_mut() = Some(info.path.clone());
         *self.art_file.borrow_mut() = None;
         self.opening.set(false);
         self.touch_track();
         *self.timeline.borrow_mut() = None;
+        self.length_clock.borrow_mut().reset();
         self.request_art(info);
+    }
+
+    /// Takes over the length of the open file when it became known or changed (a stream's does), looked
+    /// at when the shared timeline says the position is due, not on every update. True when it differs.
+    fn watch_length(&self) -> bool {
+        if !self.has_media() {
+            return false;
+        }
+        let st = self.controller.state();
+        if st.path != *self.track_path.borrow() {
+            return false;
+        }
+        let facts = self.facts_for(&st);
+        if !facts.profile.timeline || !self.length_clock.borrow_mut().due(Instant::now(), &facts) {
+            return false;
+        }
+        let length_us = to_micros(st.duration);
+        let changed = {
+            let mut track = self.track.borrow_mut();
+            match track.as_mut() {
+                Some(t) if length_us > 0 && t.length_us != length_us => {
+                    t.length_us = length_us;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.touch_track();
+        }
+        changed
     }
 
     /// Sends `Seeked` when the position is not where playback should have brought it.
@@ -365,6 +413,7 @@ impl Inner {
         let st = self.controller.state();
         let has_media = self.has_media();
         let profile = self.profile.get();
+        let controls = self.facts_for(&st).controls();
         let value = match (iface, name) {
             (ROOT_IFACE, "CanQuit" | "CanRaise") => true.to_variant(),
             (ROOT_IFACE, "HasTrackList") => false.to_variant(),
@@ -372,11 +421,7 @@ impl Inner {
             (ROOT_IFACE, "DesktopEntry") => APP_ID.to_variant(),
             (ROOT_IFACE, "SupportedUriSchemes") => vec!["file".to_owned()].to_variant(),
             (ROOT_IFACE, "SupportedMimeTypes") => self.mimes.to_variant(),
-            (PLAYER_IFACE, "PlaybackStatus") => {
-                Status::of(has_media, st.paused || !profile.play_pause, st.eof_reached)
-                    .as_str()
-                    .to_variant()
-            }
+            (PLAYER_IFACE, "PlaybackStatus") => status_name(controls.status).to_variant(),
             (PLAYER_IFACE, "Rate") => st.speed.to_variant(),
             (PLAYER_IFACE, "Metadata") => metadata(self.track.borrow().as_ref()).to_variant(),
             (PLAYER_IFACE, "Volume") => (st.volume / 100.0).to_variant(),
@@ -388,19 +433,10 @@ impl Inner {
             .to_variant(),
             (PLAYER_IFACE, "MinimumRate") => MIN_RATE.to_variant(),
             (PLAYER_IFACE, "MaximumRate") => MAX_RATE.to_variant(),
-            (PLAYER_IFACE, "CanGoNext" | "CanGoPrevious") => {
-                let folder = self.controller.player().and_then(|p| p.folder_position());
-                let (previous, next) = if has_media {
-                    can_go(folder)
-                } else {
-                    (false, false)
-                };
-                (if name == "CanGoNext" { next } else { previous }).to_variant()
-            }
-            (PLAYER_IFACE, "CanPlay" | "CanPause") => {
-                (has_media && profile.play_pause).to_variant()
-            }
-            (PLAYER_IFACE, "CanSeek") => (has_media && profile.timeline).to_variant(),
+            (PLAYER_IFACE, "CanGoNext") => controls.can_next.to_variant(),
+            (PLAYER_IFACE, "CanGoPrevious") => controls.can_previous.to_variant(),
+            (PLAYER_IFACE, "CanPlay" | "CanPause") => controls.can_play.to_variant(),
+            (PLAYER_IFACE, "CanSeek") => controls.can_seek.to_variant(),
             (PLAYER_IFACE, "CanControl") => true.to_variant(),
             _ => return None,
         };
@@ -522,26 +558,21 @@ impl Inner {
 
     fn request_art(self: &Rc<Self>, info: &MediaInfo) {
         let generation = self.next_art_generation();
-        let is_address = address::from_path(Path::new(&info.path)).is_some();
-        let artwork = MediaProfile::for_info(info).artwork;
-        if artwork == Artwork::Cover {
-            if !is_address {
+        // An address has no picture here, whatever the player allows for previews.
+        let request = now_playing::art_request(
+            &self.profile.get(),
+            info.duration,
+            info.video_width > 0 && info.video_height > 0,
+            address::from_path(Path::new(&info.path)).is_some(),
+            false,
+        );
+        let secs = match request {
+            Some(ArtRequest::Cover) => {
                 self.request_cover(generation, info);
+                return;
             }
-            return;
-        }
-        // A network address has no preview picture.
-        if is_address {
-            return;
-        }
-        // A 3D model has no timeline: its one still is made at 0.
-        let secs = if MediaProfile::for_info(info).renderer == Renderer::Model {
-            Some(0.0)
-        } else {
-            art_seconds(info.duration).filter(|_| info.video_width > 0)
-        };
-        let Some(secs) = secs else {
-            return;
+            Some(ArtRequest::Frame { secs }) => secs,
+            None => return,
         };
         let (libmpv, dir, file) = (
             startup::libmpv_path(),

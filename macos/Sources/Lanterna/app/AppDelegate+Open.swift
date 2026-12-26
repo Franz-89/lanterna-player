@@ -114,12 +114,15 @@ extension AppDelegate {
     /// the error pill says why nothing opened. With nothing playing the empty state is already showing.
     func openRefused(_ message: String, notice: String = Strings.cannotOpen) {
         Log.error(message)
+        // Whoever asks for a file is awake: no suspend or shut down after it.
+        controls.series.fileRequested()
         controls.showError(notice)
     }
 
     /// Holds or releases the display wake according to what is playing now.
     func updateSleepInhibitor() {
         sleepInhibitor.update(nowPlaying?.snapshot ?? MediaSnapshot())
+        controls?.createdConvert?.playbackChanged()
     }
 
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
@@ -132,6 +135,7 @@ extension AppDelegate {
         nowPlaying?.mediaCleared()
         updateSleepInhibitor()
         covers.cancel()
+        window.deferredFit = nil
         window.setLayout(.full)
         controls.mediaFailed()
         showEmptyState(true)

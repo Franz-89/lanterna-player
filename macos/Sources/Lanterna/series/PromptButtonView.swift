@@ -10,6 +10,8 @@ final class PromptButtonView: NSView {
 
     let role: Role
     var onPress: (() -> Void)?
+    /// The pointer entered or left the button, or the button went away under it.
+    var onHover: ((Bool) -> Void)?
 
     private(set) var label = ""
     private(set) var message: String?
@@ -19,6 +21,8 @@ final class PromptButtonView: NSView {
     var isFocused = false { didSet { if oldValue != isFocused { needsDisplay = true } } }
     /// Spoken after the name: the following episode, or the message under the label.
     private var spokenHelp: String?
+    /// What the tooltip says: the same words VoiceOver hears after the name.
+    var tooltipText: String? { spokenHelp }
 
     private var link: CADisplayLink?
 
@@ -126,8 +130,20 @@ final class PromptButtonView: NSView {
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { setHot(true) }
-    override func mouseExited(with event: NSEvent) { setHot(false) }
+    override func mouseEntered(with event: NSEvent) {
+        setHot(true)
+        onHover?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHot(false)
+        onHover?(false)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        onHover?(false)
+    }
 
     func setHot(_ hot: Bool) {
         guard hot != isHot else { return }

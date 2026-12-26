@@ -6,11 +6,12 @@
 //! the player stopping or another file loading makes its result useless, and it is dropped when
 //! the job ends.
 
+use super::hdr::Ahead;
 use super::load::sniff_image;
 use super::*;
 use crate::image::prepare::{Prepared, prepare, prepare_developed, prepare_hdr, prepare_sharper};
 use crate::image::sharper::next_long_side;
-use crate::image::{HdrScreen, ImageFormat, find_gain_map};
+use crate::image::{ImageFormat, find_gain_map};
 
 /// The view must stay as it is this long before a sharper rendering is looked at.
 const SETTLE: Duration = Duration::from_millis(200);
@@ -240,6 +241,8 @@ impl Shared {
             sharper.drawing = false;
             sharper.settle_at = Some(Instant::now());
             match result {
+                // Given up: nothing went wrong.
+                Err(CoreError::Cancelled) => {}
                 Err(e) if sharper.generation == generation && !sharper.failed => {
                     sharper.failed = true;
                     log::warn!("cannot {what}: {e}");
@@ -309,6 +312,7 @@ impl Shared {
             }
             std::mem::replace(&mut sharper.track, added)
         };
+        self.sync_swapped_turn(f);
         self.hdr_swapped_in(generation);
         if let Some(older) = older
             && let Err(e) = self.mpv.command(&["video-remove", &older.to_string()])
@@ -342,12 +346,12 @@ impl Shared {
             prefetch.start(generation, next.clone());
         }
         let cache = self.cache_dir.join("images");
-        let screen = super::hdr::screen_of(self);
+        let hdr = super::hdr::ahead_of(self);
         let player = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("lanterna-image-prefetch".into())
             .spawn(move || {
-                let done = catch_unwind(AssertUnwindSafe(|| convert_ahead(&next, &cache, screen)));
+                let done = catch_unwind(AssertUnwindSafe(|| convert_ahead(&next, &cache, hdr)));
                 match done {
                     Ok(Err(e)) => log::warn!("cannot convert {} ahead: {e}", next.display()),
                     Err(_) => log::error!("panic converting {} ahead", next.display()),
@@ -377,16 +381,16 @@ impl Shared {
 
 /// Converts `path` into the cache when it opens as a picture mpv cannot read, and makes the HDR
 /// rendering of a photo with a gain map when there is a screen for it.
-fn convert_ahead(path: &Path, cache: &Path, screen: Option<HdrScreen>) -> Result<()> {
+fn convert_ahead(path: &Path, cache: &Path, hdr: Option<Ahead>) -> Result<()> {
     let Some(sniffed) = sniff_image(path) else {
         return Ok(());
     };
     if sniffed.format.needs_conversion() {
         prepare(path, sniffed, cache)?;
-    } else if let Some(screen) = screen
+    } else if let Some(hdr) = hdr
         && let Some(gain_map) = find_gain_map(path, &crate::image::meta::read(path))
     {
-        prepare_hdr(&gain_map, sniffed, cache, screen)?;
+        prepare_hdr(&gain_map, sniffed, cache, hdr.screen, &hdr.lib, &hdr.cancel)?;
     }
     Ok(())
 }

@@ -16,7 +16,8 @@ pub(super) struct LoadPlan {
     sensor: Option<(u32, u32)>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
-    /// The file of a JPEG picture as it was before it was read: what a save of its turn checks.
+    /// The file of a picture whose turn may be saved, as it was before it was read: what a save of
+    /// its turn checks.
     rotation_identity: Option<FileIdentity>,
     /// The file is a 3D model, already parsed: mpv never loads it.
     pub(super) model: Option<LoadedModel>,
@@ -73,6 +74,8 @@ pub(super) fn sniff_image(path: &Path) -> Option<crate::image::Sniffed> {
 
 struct Joined {
     first: PathBuf,
+    /// Every part, in order.
+    parts: Vec<PathBuf>,
     edl: String,
     start: Option<f64>,
 }
@@ -249,10 +252,9 @@ impl Shared {
     fn load_plan_for_mpv(&self, path: &Path, split: Option<(split::Recording, f64)>) -> LoadPlan {
         // A turn of this file that is not written yet is, so that what is read is what the user sees.
         self.rotation_settle(path);
-        let rotation_identity = (crate::image::format_of_path(path)
-            == Some(crate::image::ImageFormat::Jpeg))
-        .then(|| FileIdentity::of(path).ok())
-        .flatten();
+        let rotation_identity = Self::savable_name(path)
+            .then(|| FileIdentity::of(path).ok())
+            .flatten();
         if let Some(sniffed) = sniff_image(path) {
             let (sniffed, converted, sensor) = if sniffed.format.needs_conversion() {
                 let cache = self.cache_dir.join("images");
@@ -293,6 +295,7 @@ impl Shared {
                     insta,
                     joined: Some(Joined {
                         first: first.to_path_buf(),
+                        parts: recording.paths().map(Path::to_path_buf).collect(),
                         edl,
                         start: (start > 0.0).then_some(start),
                     }),
@@ -447,6 +450,7 @@ impl Shared {
         f.address = source_address.map(str::to_owned);
         f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
         f.joined_start = joined.and_then(|j| j.start);
+        f.joined_parts = joined.map_or_else(Vec::new, |j| j.parts.clone());
         f.carry_speed = same_recording || (playlist.is_none() && source_address.is_none());
         if let Some(url) = source_address {
             log::debug!("opening address {}", address::log_label(url));
@@ -475,6 +479,7 @@ impl Shared {
         self.rotation_begin(savable);
         f.motion = None;
         f.gain_map = None;
+        self.cancel_hdr_rendering();
         f.motion_tracks = None;
         f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
         f.sensor = sensor;
@@ -771,8 +776,10 @@ impl Shared {
             .motion
             .filter(|_| f.image.is_some_and(|s| !s.animated));
         f.gain_map = detection.gain_map.filter(|_| {
-            f.image
-                .is_some_and(|s| !s.animated && s.format == crate::image::ImageFormat::Jpeg)
+            use crate::image::ImageFormat;
+            f.image.is_some_and(|s| {
+                !s.animated && matches!(s.format, ImageFormat::Jpeg | ImageFormat::Heif)
+            })
         });
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
         let is_image = MediaProfile::for_kind(kind).image_pipeline;
@@ -811,11 +818,8 @@ impl Shared {
         } else {
             let key = source_key(Path::new(&path)).ok();
             let prefs = self.file_preferences(key.as_deref());
-            {
-                let _options = self.lock_to_set("sub-visibility");
-                if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
-                    log::warn!("cannot restore subtitle visibility: {e}");
-                }
+            if let Err(e) = self.show_subtitles_as(Shows::Both, |show| show.primary = true) {
+                log::warn!("cannot restore subtitle visibility: {e}");
             }
             self.apply_file_preferences(prefs);
             if !f.carry_speed {

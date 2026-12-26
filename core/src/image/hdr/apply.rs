@@ -4,16 +4,23 @@
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use rayon::prelude::*;
 
 use super::params::{GainForm, GainMapParams};
-use super::{GainMapSource, HdrScreen};
+use super::{GainMapSource, HdrScreen, MapPlace};
+use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
+use crate::image::Sniffed;
 use crate::image::convert::png_out::{ColorProfile, PngSpec, PngWriter};
-use crate::image::convert::{MAX_SOURCE_BYTES, check_dimensions};
+use crate::image::convert::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
+use crate::image::decoder::{self, Which};
+use crate::image::edit::Samples;
 use crate::image::orientation::exif_tiff;
 use crate::image::pq::{CICP_BT2020_PQ, pq_signal};
+use crate::image::save::png_in;
 
 /// Entries in the table that turns a map value into a gain (it is smooth, so it is interpolated).
 const GAIN_STEPS: usize = 1024;
@@ -32,7 +39,7 @@ fn io_error(e: impl std::fmt::Display) -> CoreError {
     CoreError::Io(format!("HDR rendering: {e}"))
 }
 
-/// A decoded JPEG: 8 bit, one channel (a gray gain map) or three.
+/// A decoded picture: 8 bit, one channel (a gray gain map) or three.
 struct Decoded {
     width: usize,
     height: usize,
@@ -71,6 +78,97 @@ fn read_range(file: &mut File, at: u64, len: u64, limit: u64) -> Result<Vec<u8>>
     let mut bytes = vec![0u8; usize::try_from(len).map_err(io_error)?];
     file.read_exact(&mut bytes)?;
     Ok(bytes)
+}
+
+/// What decodes the pictures of a HEIC: libmpv, which the pictures of a JPEG do not need.
+pub(crate) struct Decoder<'a> {
+    pub(crate) lib: Option<&'a Arc<MpvLib>>,
+    /// Set when the rendering is not wanted any more.
+    pub(crate) cancel: &'a AtomicBool,
+}
+
+/// The pixels libmpv gave as the 8 bit ones the gain is applied to: alpha goes, and with `gray` a
+/// picture whose three channels are equal keeps one of them.
+fn from_png(png: png_in::Decoded, gray: bool) -> Result<Decoded> {
+    let pixels = png.pixels;
+    let (width, height) = (pixels.width() as usize, pixels.height() as usize);
+    let step = pixels.channels();
+    let mut data = match pixels.into_samples() {
+        Samples::Eight(data) => data,
+        // Rounded, not cut: 65535 is 255.
+        Samples::Sixteen(wide) => wide
+            .into_iter()
+            .map(|v| ((u32::from(v) + 128) / 257) as u8)
+            .collect(),
+    };
+    let gray = gray
+        && data
+            .chunks_exact(step)
+            .all(|p| p[0] == p[1] && p[0] == p[2]);
+    let channels = if gray { 1 } else { 3 };
+    // In place: a pixel never moves past one that is still to be read.
+    if channels != step {
+        for i in 0..width * height {
+            data.copy_within(i * step..i * step + channels, i * channels);
+        }
+        data.truncate(width * height * channels);
+        data.shrink_to_fit();
+    }
+    Ok(Decoded {
+        width,
+        height,
+        channels,
+        data,
+    })
+}
+
+/// The picture and its gain map, both with their pixels as stored.
+fn pictures(
+    source: &GainMapSource,
+    sniffed: &Sniffed,
+    decoder: &Decoder,
+    work: &Path,
+) -> Result<(Decoded, Decoded)> {
+    match source.place {
+        MapPlace::Jpeg { offset, len } => {
+            let mut file = File::open(&source.path)?;
+            let base = decode(&read_range(&mut file, 0, offset, MAX_SOURCE_BYTES)?)?;
+            let map = decode(&read_range(&mut file, offset, len, MAX_MAP_BYTES)?)?;
+            Ok((base, map))
+        }
+        MapPlace::Heif { item, size, coded } => {
+            let lib = decoder
+                .lib
+                .ok_or_else(|| io_error("libmpv is not available"))?;
+            check_file_size(&source.path, MAX_SOURCE_BYTES)?;
+            let read = |which, gray| {
+                let png = decoder::decode(
+                    lib,
+                    &source.path,
+                    sniffed,
+                    which,
+                    false,
+                    work,
+                    decoder.cancel,
+                )?;
+                from_png(png, gray)
+            };
+            let map = if coded {
+                Which::Item(item)
+            } else {
+                Which::Joined(size)
+            };
+            // Both take a while, mostly in libmpv: at the same time.
+            std::thread::scope(|scope| {
+                let map = scope.spawn(|| read(map, true));
+                let base = read(Which::Main, false);
+                let map = map
+                    .join()
+                    .unwrap_or_else(|_| Err(io_error("the decoder panicked")));
+                Ok((base?, map?))
+            })
+        }
+    }
 }
 
 /// The sRGB transfer curve, signal to linear light.
@@ -307,22 +405,21 @@ impl<'a> Plan<'a> {
 
 /// Writes into `out` the HDR rendering of the photo whose gain map is `source`, for `screen`: a 16
 /// bit BT.2020 PQ PNG whose white is `screen.white_nits`, with the light levels it really has. The
-/// base picture is not turned upright, so the PNG carries `orientation` (EXIF, `1..=8`) as the
-/// photo does and the rendering comes out turned like it.
+/// base picture is not turned upright, so the PNG carries the orientation of `sniffed` (EXIF) as the
+/// photo does and the rendering comes out turned like it. The frames libmpv decodes go through the
+/// folder of `out`.
 pub(crate) fn render(
     source: &GainMapSource,
     screen: HdrScreen,
-    orientation: u8,
+    sniffed: &Sniffed,
+    decoder: &Decoder,
     out: &Path,
 ) -> Result<()> {
-    let mut file = File::open(&source.path)?;
-    let base = decode(&read_range(&mut file, 0, source.offset, MAX_SOURCE_BYTES)?)?;
-    let map = decode(&read_range(
-        &mut file,
-        source.offset,
-        source.len,
-        MAX_MAP_BYTES,
-    )?)?;
+    let work = out
+        .parent()
+        .ok_or_else(|| io_error("there is no folder to work in"))?;
+    let (base, map) = pictures(source, sniffed, decoder, work)?;
+    let orientation = sniffed.orientation;
     let plan = Plan::new(&base, &map, source, screen);
     let (max_cll, max_fall) = plan.light_levels();
     let exif = exif_tiff(orientation);
@@ -362,8 +459,7 @@ mod tests {
         let (base, map) = (flat(3), flat(1));
         let source = GainMapSource {
             path: Default::default(),
-            offset: 0,
-            len: 0,
+            place: MapPlace::Jpeg { offset: 0, len: 0 },
             params: GainMapParams {
                 min: [0.0; 3],
                 max: [2.0; 3],

@@ -4,6 +4,9 @@
 
 use crate::video360::view360::{FOV_MAX, FOV_MIN, ViewState};
 
+mod motion;
+pub use motion::{Change, LookMotion};
+
 /// Time constant of the inertia: the speed falls to 1/e of its value every 0.35 s.
 pub const INERTIA_TAU: f64 = 0.35;
 /// The inertia stops below this angular speed (degrees per second).

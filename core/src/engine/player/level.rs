@@ -237,6 +237,10 @@ impl Shared {
     /// made just before is not lost), else it restarts from the projection's initial direction.
     pub(super) fn apply_projection(&self, keep_view: bool) -> Projection {
         let _serial = lock(&self.v360_apply);
+        if !keep_view {
+            // The drag is the host's to end; what moves the view by itself stops.
+            lock(&self.look).stop();
+        }
         let (projection, opts, was_active) = {
             let mut v = lock(&self.v360);
             let projection = v.effective();

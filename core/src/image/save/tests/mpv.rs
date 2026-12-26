@@ -1,7 +1,7 @@
 //! The formats only libmpv decodes, through the real libmpv. Skipped without one (`LANTERNA_MPV_DLL`,
 //! or the one in `vendor/libmpv`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::common::*;
@@ -21,29 +21,14 @@ const VP8L: [u8; 34] = [
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-fn libmpv() -> Option<Arc<MpvLib>> {
-    let candidates = [
-        std::env::var_os("LANTERNA_MPV_DLL").map(PathBuf::from),
-        Some(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()?
-                .join("vendor")
-                .join("libmpv")
-                .join(if cfg!(windows) {
-                    "libmpv-2.dll"
-                } else {
-                    "libmpv.so.2"
-                }),
-        ),
-    ];
-    let Some(path) = candidates.into_iter().flatten().find(|p| p.is_file()) else {
-        eprintln!("SKIPPED: no libmpv (LANTERNA_MPV_DLL)");
-        return None;
-    };
-    MpvLib::load(&path).ok()
+pub(super) fn libmpv() -> Option<Arc<MpvLib>> {
+    crate::convert::libmpv::dll().map(|path| MpvLib::load(&path).unwrap())
 }
 
-fn through_mpv(path: &Path, adjustments: &Adjustments) -> Option<Result<Saved, EditError>> {
+pub(super) fn through_mpv(
+    path: &Path,
+    adjustments: &Adjustments,
+) -> Option<Result<Saved, EditError>> {
     let lib = libmpv()?;
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let cache = path.parent().unwrap().join("cache-for-tests");

@@ -78,6 +78,12 @@ impl Player {
         Ok(self.inner.set_volume(volume)?)
     }
 
+    /// Writes the position of the open file to the resume store now and keeps playing: the computer may go
+    /// down soon after.
+    pub fn save_resume_now(&self) {
+        self.inner.save_resume_now();
+    }
+
     /// The sleep timer's fade: the output plays at `gain` times the user's volume, which is kept.
     pub fn set_fade_gain(&self, gain: f64) -> Res<()> {
         Ok(self.inner.set_fade_gain(gain)?)
@@ -164,17 +170,7 @@ impl Player {
 
     /// Repeat mode: `File` loops the current file in mpv, `Folder` makes the folder playlist wrap.
     pub fn set_repeat(&self, repeat: Repeat) -> Res<()> {
-        let mode: lc::Repeat = repeat.into();
-        self.inner.mpv_command(&[
-            "set",
-            "loop-file",
-            if mode == lc::Repeat::File {
-                "inf"
-            } else {
-                "no"
-            },
-        ])?;
-        Ok(self.inner.set_repeat(mode)?)
+        Ok(self.inner.set_repeat(repeat.into())?)
     }
 
     /// Shuffle for the current and future playlists: random order without repeats, the current file first.
@@ -270,6 +266,21 @@ impl Player {
             audio_delay: prefs.audio_delay,
             rotation: prefs.rotation,
         }
+    }
+
+    /// The window draws the subtitles (a 360 video), or mpv does; it holds for the files opened later too.
+    pub fn set_subtitles_on_host(&self, on: bool) -> Res<()> {
+        Ok(self.inner.set_subtitles_on_host(on)?)
+    }
+
+    /// What the window has to draw now. A round trip to mpv: call it off the main thread.
+    pub fn host_subtitles(&self) -> Res<HostSubtitles> {
+        let text = self.inner.host_subtitles()?;
+        Ok(HostSubtitles {
+            primary: text.primary,
+            secondary: text.secondary,
+            secondary_position: text.secondary_position,
+        })
     }
 
     /// Subtitle delay of the current file in seconds (saved with the file's preferences).
@@ -405,8 +416,8 @@ impl Player {
 
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
-    pub fn statistics(&self) -> Res<Option<StatisticsReading>> {
-        Ok(self.inner.statistics()?.map(Into::into))
+    pub fn statistics(&self) -> Res<Option<Arc<StatisticsReading>>> {
+        Ok(self.inner.statistics()?.map(StatisticsReading::new))
     }
 
     /// The rows of the information panel for the loaded picture (name, format, size, date, camera...),

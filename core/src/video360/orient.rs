@@ -1,9 +1,12 @@
 //! The numbers behind the 360 orientation sphere, the round widget that shows the three world axes as
 //! the viewer sees them. The world is turned by the current view and seen from outside along the line of
 //! sight, like an object in front of the viewer: looking up shows it from below, looking down from above.
-//! Drawing is up to each app; this is the geometry.
+//! Painting is up to each app; this is the geometry and the plan of shapes to paint (`plan`).
 
 use std::f64::consts::TAU;
+
+mod plan;
+pub use plan::{Ink, Shape, plan};
 
 /// Steps round one great circle (and the rim) of the sphere.
 pub const RING_SEGMENTS: usize = 72;

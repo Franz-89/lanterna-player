@@ -44,6 +44,28 @@ fn events_keep_their_order_and_wake_once_per_burst() {
 }
 
 #[test]
+fn an_event_queued_while_the_waker_is_stored_is_announced() {
+    // Queued as the old waker goes, by a push that found no waker to call.
+    struct QueuesWhenDropped(Arc<EventQueue<Ev>>);
+    impl Drop for QueuesWhenDropped {
+        fn drop(&mut self) {
+            lock(&self.0.queue).push_back(Ev::Number(1));
+        }
+    }
+    let events = EventQueue::<Ev>::new();
+    let old = QueuesWhenDropped(Arc::clone(&events));
+    events.set_waker(move || {
+        let _ = &old;
+    });
+    let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let w = Arc::clone(&woken);
+    events.set_waker(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(woken.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn events_pushed_without_a_waker_are_not_lost() {
     let events = EventQueue::<Ev>::new();
     events.push(Ev::Number(1));

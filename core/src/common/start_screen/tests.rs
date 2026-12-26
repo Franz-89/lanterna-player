@@ -19,3 +19,11 @@ fn the_block_always_fits_the_window_it_was_limited_for() {
     }
     assert_eq!(block_height(3), lantern_slot() + 134.0 + 3.0 * 46.0 + 6.0);
 }
+
+#[test]
+fn the_buttons_share_one_line_in_the_middle() {
+    assert_eq!(buttons(448.0, 154.0, 1), [(147.0, 154.0)]);
+    assert_eq!(buttons(448.0, 154.0, 2), [(64.0, 154.0), (230.0, 154.0)]);
+    // A narrow block shrinks them.
+    assert_eq!(buttons(212.0, 154.0, 2), [(0.0, 100.0), (112.0, 100.0)]);
+}

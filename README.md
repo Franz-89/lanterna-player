@@ -23,14 +23,15 @@ Named after the *lanterna magica*, the projector that put moving pictures on the
 ## What it does
 
 - **Raw 360° camera files.** Open Insta360 `.insv`, DJI `.osv` and 5.6K GoPro MAX `.360` files straight from the camera: Lanterna stitches the lenses while they play, and you drag to look around. [Camera models](https://lanternaplayer.com/formats.html)
-- **Subtitles made on your computer.** Generate them from speech, translate them, sync them with the audio or show two at once. The video is never uploaded; the models download only when you ask. On a Mac this needs Apple Silicon, and the Linux Flatpak does not translate.
+- **Subtitles made on your computer.** Generate them from speech, translate them, sync them with the audio or show two at once. Write out the text of audio files too, with a translation into ten languages. The video is never uploaded; the models download only when you ask. On a Mac this needs Apple Silicon, and the Linux Flatpak does not translate.
+- **Conversion.** Turn video, music and photos into other formats, many files at once: you pick a format and a quality, and the originals are never changed.
 - **Fast start.** 30% faster than VLC 3.0.24 from launch to first frame with a 1080p video, in [our benchmark](https://lanternaplayer.com/#speed) on a single Windows PC.
 - **Series.** A folder is a playlist, in episode order, with intro skipping and a countdown to the next episode.
 - **Photos.** 72 file types including camera RAW, HEIC and AVIF, with an editor for crop, light, colour, curves and effects.
 - **3D models.** Turn glTF, OBJ, STL, FBX, 3MF, USD, Blender and other files around, with textures and wireframe.
 - **TV and phone.** Send a video to a DLNA TV and control playback from your phone's browser, with no app to install.
 
-Plays almost everything through [libmpv](https://mpv.io/). It leaves out what most people never open: no streaming server, transcoding wizard, skins or hundreds of advanced settings.
+Plays almost everything through [libmpv](https://mpv.io/). It leaves out what most people never open: no streaming server, skins or hundreds of advanced settings.
 
 | Photo editor | 3D models |
 |---|---|

@@ -1,7 +1,10 @@
 //! Handling the events that come from the playback core.
 
 use crate::app::App;
-use crate::app::{Drag, TIMER_MEASURE, TIMER_UPDATE, VideoFit, video_dimensions};
+use crate::app::{
+    Drag, FitAction, TIMER_MEASURE, TIMER_UPDATE, VideoFit, fit_action, forced_fit,
+    video_dimensions,
+};
 use crate::controls::osd::Osd;
 use crate::menus::menu::Aspect;
 use crate::panels::settings::preferences::AbLoop;
@@ -10,7 +13,7 @@ use crate::theme;
 use crate::video::engine::CoreEvent;
 use crate::window;
 use lanterna_core::media::profile::{Artwork, WindowLayout};
-use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection};
+use lanterna_core::{EndReason, MediaInfo, MediaProfile, OpenFailure, PlaybackState, Projection};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -41,7 +44,7 @@ impl App {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
                         info.tracks.clone_from(&tracks);
-                        self.intro_state_changed();
+                        self.series_intro_changed();
                         self.speech_tracks_changed(&tracks);
                         self.refresh_gear();
                         self.sync_bar();
@@ -57,9 +60,7 @@ impl App {
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
                 CoreEvent::OpenNotice(text) => self.osd(Osd::warning(Osd::Message(text))),
-                CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
-                CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
-                CoreEvent::ModelRefused(feature) => self.on_model_refused(feature.as_deref()),
+                CoreEvent::OpenRefused(failure, msg) => self.on_open_refused(&failure, &msg),
                 CoreEvent::Preparing(preparing) => self.on_file_preparing(preparing),
                 CoreEvent::FirstFrame => self.on_first_frame(),
                 CoreEvent::Ready => {
@@ -72,8 +73,9 @@ impl App {
                 }
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
-                    self.series_file_gone("the engine failed");
+                    self.series_closed();
                     self.loading = false;
+                    self.stepping = false;
                     self.speech_open_refused();
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
@@ -81,6 +83,7 @@ impl App {
                 CoreEvent::Insta360FullResolution { answer, stop } => {
                     crate::dialogs::ask_full_resolution(self.hwnd, answer, stop);
                 }
+                CoreEvent::NotOpened => self.stepping = false,
                 CoreEvent::Notice(key, severity) => {
                     self.osd(Osd::Flagged(severity, Box::new(key.into())))
                 }
@@ -133,6 +136,7 @@ impl App {
                 CoreEvent::PlaylistChanged { merged } => {
                     if merged && self.has_media {
                         self.loading = false;
+                        self.stepping = false;
                         self.speech_open_refused();
                     }
                     self.sync_playlist();
@@ -140,7 +144,6 @@ impl App {
                     self.sync_bar();
                     self.sync_integrations();
                 }
-                CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
                 CoreEvent::AudioDevices(list) => self.on_audio_devices(list),
                 CoreEvent::Recent {
                     generation,
@@ -168,6 +171,7 @@ impl App {
                 }
                 CoreEvent::RemoteCommands => self.on_phone_remote_commands(),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
+                CoreEvent::TranscriptSaved(saved) => self.on_transcript_saved(saved),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
                 CoreEvent::Edit(news) => self.on_edit_news(news),
@@ -194,6 +198,9 @@ impl App {
             // A new file is starting (playlist jump, auto-advance, open): the loop belongs to the old one.
             self.ab_loop = AbLoop::Off;
         }
+        if old.audio_track != self.st.audio_track || old.path != self.st.path {
+            self.convert_hear();
+        }
         if old.audio_track != self.st.audio_track || old.subtitle_track != self.st.subtitle_track {
             log::debug!(
                 "selected tracks: audio {:?}, subtitle {:?}",
@@ -204,9 +211,8 @@ impl App {
         if let Some(id) = self.st.subtitle_track {
             self.last_subtitle_track = Some(id);
         }
-        // The pause the timer asked for arrived, or the user resumed a file that was already paused.
-        if self.st.paused || old.paused {
-            self.series.sleep_stopped = false;
+        if self.st.paused != old.paused || self.st.eof_reached != old.eof_reached {
+            self.series_state_changed();
         }
         if self.has_media && old.slideshow != self.st.slideshow {
             self.osd(if self.st.slideshow {
@@ -225,17 +231,13 @@ impl App {
             } else {
                 self.last_activity = Instant::now();
             }
-            if self.series.next_shown && self.series_prompts_allowed() {
-                let now = self.series_now_ms();
-                self.tick_next(now);
-            }
             self.schedule_idle();
         }
         if self.st.eof_reached && !old.eof_reached {
             self.show_cursor();
             self.show_controls();
         }
-        self.intro_state_changed();
+        self.series_intro_changed();
         self.speech_state();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
@@ -255,10 +257,10 @@ impl App {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
             self.cast_file_loaded(&info.path);
+            let load = info.loaded_at;
             self.projection = info.projection;
             self.info = Some(info);
-            self.intro_closed();
-            self.series_rebuild_skip();
+            self.series_preview_loaded(load);
             self.osd(Osd::warning(Key::OsdInsta360Preview));
             return;
         }
@@ -272,12 +274,12 @@ impl App {
         self.cast_file_loaded(&info.path);
         self.speech_loaded(&info);
         self.has_media = true;
+        // The parts of a split recording are known only now.
+        self.convert_hear();
         self.loading = false;
-        self.title = info
-            .title
-            .clone()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| lanterna_core::media::address::display_name(Path::new(&info.path)));
+        self.stepping = false;
+        self.title =
+            lanterna_core::media::now_playing::title(info.title.as_deref(), Path::new(&info.path));
         self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;
@@ -324,6 +326,10 @@ impl App {
         self.read_subtitle_preferences();
         self.series_loaded();
         self.set_layout(profile.layout, audio_width);
+        // A picture closes the panel of the player; one audio file after another keeps it.
+        if !compact {
+            self.close_audio_panel();
+        }
         self.sync_bar_set();
         self.sync_model_mode(was_compact);
         self.sync_orient();
@@ -347,14 +353,13 @@ impl App {
                 self.check_remembered_device();
                 self.schedule_integrations(150);
             }
-        } else if self.win.is_pip() {
-            crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
         } else if vw > 0 && vh > 0 {
+            let from_compact = forced_fit(self.video_fit_pending.take(), was_compact);
             let fit = VideoFit {
                 size: (vw, vh),
                 center_on_monitor,
+                forced: from_compact,
             };
-            let from_compact = self.video_fit_pending.take().is_some() || was_compact;
             let should_fit = lanterna_core::common::window_fit::should_fit_window(
                 own_picture,
                 was_own_picture,
@@ -362,11 +367,14 @@ impl App {
                 self.settings.window_size,
                 self.win.user_shaped,
             );
-            if self.can_fit_video() && should_fit {
-                self.apply_video_fit(fit);
-            } else if from_compact {
-                self.video_fit_pending = Some(fit);
+            match fit_action(should_fit, self.can_fit_video()) {
+                FitAction::Apply => self.apply_video_fit(fit),
+                FitAction::Defer => self.video_fit_pending = Some(fit),
+                FitAction::Drop => {}
             }
+        }
+        if self.win.is_pip() {
+            crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
         }
         if let Some(pos) = resumed {
             self.osd(Osd::Resume(pos));
@@ -399,9 +407,18 @@ impl App {
 
     /// An open request was refused while a file plays: that file keeps its title, controls and state;
     /// only the request is over, and the error is shown. With nothing playing, the empty state returns.
-    fn on_open_refused(&mut self, msg: &str) {
-        log::warn!("open refused: {msg}");
-        self.refuse_open(Osd::error(Key::ErrorOpen));
+    fn on_open_refused(&mut self, failure: &OpenFailure, msg: &str) {
+        log::warn!("open refused: {failure:?}: {msg}");
+        let notice = match failure {
+            OpenFailure::UnsupportedRaw { maker } => Osd::UnsupportedRaw(maker.clone()),
+            OpenFailure::UnsupportedModel { feature } => Osd::Message(strings::text_with(
+                Key::ModelUnsupported,
+                &[("feature", feature)],
+            )),
+            OpenFailure::InvalidModel => Osd::Message(strings::text(Key::ModelDamaged).to_string()),
+            OpenFailure::Refused | OpenFailure::Failed => Osd::Text(Key::ErrorOpen),
+        };
+        self.refuse_open(Osd::error(notice));
     }
 
     /// The first picture of the session is on screen.
@@ -423,15 +440,6 @@ impl App {
         }
     }
 
-    fn on_model_refused(&mut self, feature: Option<&str>) {
-        log::warn!("3D model refused: {feature:?}");
-        let text = match feature {
-            Some(feature) => strings::text_with(Key::ModelUnsupported, &[("feature", feature)]),
-            None => strings::text(Key::ModelDamaged).to_string(),
-        };
-        self.refuse_open(Osd::error(Osd::Message(text)));
-    }
-
     /// A Blender file is made ready in the background: the notice stays until it is, however long Blender
     /// takes, and goes when the file opened, failed or was given up for another.
     fn on_file_preparing(&mut self, preparing: bool) {
@@ -448,14 +456,10 @@ impl App {
         }
     }
 
-    fn on_unsupported_raw(&mut self, maker: &str) {
-        log::warn!("unsupported RAW format ({maker})");
-        self.refuse_open(Osd::error(Osd::UnsupportedRaw(maker.to_string())));
-    }
-
     fn refuse_open(&mut self, notice: Osd) {
-        self.end_countdown_cancelled("a file failed to open");
+        self.series_file_requested();
         self.loading = false;
+        self.stepping = false;
         self.speech_open_refused();
         self.osd(notice);
         self.after_media_change();
@@ -470,11 +474,12 @@ impl App {
         self.subtitle_sync.prefs = Default::default();
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
-        self.series_file_gone("the file failed or was closed");
+        self.series_closed();
         self.speech_closed();
-        self.intro_closed();
+        self.video_fit_pending = None;
         self.has_media = false;
         self.loading = false;
+        self.stepping = false;
         self.info = None;
         self.last_subtitle_track = None;
         self.last_secondary_subtitle_track = None;

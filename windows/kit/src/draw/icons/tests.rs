@@ -51,6 +51,7 @@ fn every_expected_icon_exists_and_stays_within_the_24x24_box() {
         Icon::Redo,
         Icon::RestartAlt,
         Icon::Compare,
+        Icon::Transcript,
     ];
     assert_eq!(Icon::COUNT, required.len());
     for icon in Icon::ALL {

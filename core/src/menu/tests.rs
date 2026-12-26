@@ -1,11 +1,13 @@
 use super::*;
+use crate::common::messages::{self, Word};
 use crate::input::Platform;
 use crate::media::formats::MediaKind;
 use crate::media::log_video::{LogColors, LogProfile};
 use crate::media::profile::MediaProfile;
 use crate::media::sleep::{SleepAction, SleepSetting};
-use crate::media::tracks::PREFERRED_LANGUAGES;
-use crate::speech::source::TranslateAvail;
+use crate::media::tracks::{PREFERRED_LANGUAGES, canonical_language};
+use crate::speech::lang::{self, TRANSCRIPT_TARGETS};
+use crate::subtitles::source::TranslateAvail;
 use crate::{AbLoop, ImageViewState, ModelViewState};
 
 /// The names of the texts are the texts, with the placeholders where a test needs to see the value.
@@ -127,6 +129,7 @@ fn the_menu_keeps_its_order_on_every_platform() {
         "menu_cast",
         "-",
         "menu_open",
+        "convert",
         "menu_open_recent",
         "menu_settings",
         "menu_about",
@@ -142,6 +145,54 @@ fn the_menu_keeps_its_order_on_every_platform() {
     let mac = labels(&mac);
     assert_eq!(mac.len(), common.len());
     assert_eq!((mac[2], mac[3]), ("mac_playback_menu", "mac_video_menu"));
+}
+
+#[test]
+fn the_transcript_menu_offers_the_targets_and_checks_the_current_one() {
+    let texts = |id: &'static str| match id {
+        "transcript_same_language" => "Already in {language}",
+        other => other,
+    };
+    let codes: Vec<Action> = TRANSCRIPT_TARGETS
+        .iter()
+        .map(|code| Action::TranscriptLanguage((*code).to_string()))
+        .collect();
+    let menu = transcript_language_menu(&texts, "pt", None);
+    assert_eq!(menu.len(), codes.len());
+    for (i, code) in TRANSCRIPT_TARGETS.iter().enumerate() {
+        let (checked, enabled, _) = item(&menu, &codes[i]).expect(code);
+        assert_eq!(checked, *code == "pt-BR", "{code}");
+        assert!(enabled, "{code}");
+    }
+    for (target, audio, off, checked) in [
+        ("pt-BR", Some("zh"), "zh-Hans", "pt-BR"),
+        ("zh", Some("pt"), "pt-BR", "zh-Hans"),
+    ] {
+        let menu = transcript_language_menu(&texts, target, audio);
+        for code in TRANSCRIPT_TARGETS {
+            let entry = item(&menu, &Action::TranscriptLanguage(code.into())).unwrap();
+            assert_eq!((entry.0, entry.1), (code == checked, code != off), "{code}");
+        }
+        let at = TRANSCRIPT_TARGETS.iter().position(|c| *c == off).unwrap();
+        assert!(
+            labels(&menu)[at].starts_with("Already in "),
+            "{:?}",
+            labels(&menu)
+        );
+    }
+}
+
+#[test]
+fn every_transcript_target_has_its_names() {
+    for code in TRANSCRIPT_TARGETS {
+        assert!(lang::english_name(code).is_some(), "{code}");
+        for interface in lang::UI_LANGUAGES {
+            let catalog = crate::common::messages::tests::catalog(interface);
+            let text = |word: Word| catalog[word.id()].as_str();
+            let name = messages::language_name(&text, &canonical_language(code));
+            assert!(name.is_some(), "{code} in {interface}");
+        }
+    }
 }
 
 #[test]
@@ -660,6 +711,15 @@ fn the_spoken_language_is_found_out_or_chosen() {
 }
 
 #[test]
+fn the_choice_of_the_spoken_language_is_also_a_menu_of_its_own() {
+    let mut s = state(MediaKind::Video);
+    let code = PREFERRED_LANGUAGES[2];
+    s.speech.language = Some(code.into());
+    let alone = spoken_language_menu(Some(code), Platform::Windows, &names);
+    assert_eq!(alone, submenu(&menu(&s), "menu_speech_language"));
+}
+
+#[test]
 fn the_appearance_shows_size_background_and_the_kept_style() {
     let mut s = state(MediaKind::Video);
     let style = |s: &MenuState| item(&menu(s), &Action::ToggleKeepSubStyle);
@@ -883,6 +943,13 @@ fn the_cast_list_offers_the_tvs_or_the_way_to_stop() {
         labels(&list(&c)),
         ["menu_cast_none", "-", "menu_cast_search"]
     );
+    // Nothing looked for a TV yet: the list does not say that there is none.
+    c.never_searched = true;
+    assert_eq!(labels(&list(&c)), ["menu_cast_find"]);
+    assert!(item(&list(&c), &Action::CastSearch).unwrap().1);
+    c.searching = true;
+    assert_eq!(labels(&list(&c))[2], "menu_cast_searching");
+    c = CastMenu::default();
     c.devices = vec![CastDeviceItem {
         id: 7,
         name: "Sala".into(),
@@ -1188,4 +1255,101 @@ fn menu_of_bare_model() -> Vec<Entry> {
 
 fn facts_of_video() -> Availability {
     can(facts(MediaKind::Video))
+}
+
+#[test]
+fn convert_stands_after_open() {
+    let states = [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+        .map(state)
+        .into_iter()
+        .chain([MenuState::default()]);
+    for s in states {
+        for platform in Platform::ALL {
+            let entries = context_menu(&s, platform, &names);
+            let shown = labels(&entries);
+            let open = shown.iter().position(|l| *l == "menu_open").unwrap();
+            assert_eq!(shown[open + 1], "convert", "{platform:?}");
+            assert_eq!(
+                item(&entries, &Action::Convert),
+                Some((false, true, String::new()))
+            );
+        }
+    }
+}
+
+#[test]
+fn the_compact_window_greys_convert() {
+    let mut s = state(MediaKind::Video);
+    s.facts.pip = true;
+    let greyed = Some((false, false, String::new()));
+    assert_eq!(item(&menu(&s), &Action::Convert), greyed);
+}
+
+#[test]
+fn a_model_has_no_convert() {
+    let s = state(MediaKind::Model);
+    assert_eq!(item(&menu(&s), &Action::Convert), None);
+}
+
+fn transcript_entry(s: &MenuState) -> Option<Entry> {
+    menu(s).into_iter().find(|entry| {
+        matches!(
+            entry,
+            Entry::Item {
+                action: Action::ToggleTranscript,
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn the_menu_offers_the_transcript_for_audio_only() {
+    let mut audio = state(MediaKind::Audio);
+    assert_eq!(
+        transcript_entry(&audio),
+        Some(Entry::check(
+            Action::ToggleTranscript,
+            "transcript".to_owned(),
+            false,
+            true
+        ))
+    );
+    audio.facts.transcript_open = true;
+    assert!(matches!(
+        transcript_entry(&audio),
+        Some(Entry::Item { checked: true, .. })
+    ));
+    audio.facts.has_media = false;
+    assert_eq!(transcript_entry(&audio), None);
+    for kind in [MediaKind::Video, MediaKind::Image, MediaKind::Model] {
+        let other = state(kind);
+        assert_eq!(transcript_entry(&other), None, "{kind:?}");
+    }
+}
+
+#[test]
+fn gear_deps_differ_when_the_sleep_timer_changes() {
+    let deps = GearDeps {
+        speed: 1.0,
+        audio: Some(1),
+        subtitle: None,
+        secondary: None,
+        original: None,
+        chapter: None,
+        sleep: SleepMenu::default(),
+        casting: false,
+        rotation: 0,
+        projection: None,
+        is_360: false,
+        slideshow_interval_secs: 5,
+        model_layers: None,
+    };
+    assert_eq!(deps, deps.clone());
+    let mut timer = deps.clone();
+    timer.sleep.setting = SleepSetting::Minutes(30);
+    assert_ne!(deps, timer);
+    let mut original = deps.clone();
+    original.original = Some(3);
+    assert_ne!(deps, original);
 }

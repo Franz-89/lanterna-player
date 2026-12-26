@@ -16,7 +16,6 @@ impl Inner {
             Target::Osd => m.osd_alpha,
             Target::Glyph => m.glyph_progress,
             Target::Panel => m.panel_t,
-            Target::ViewReset => 0.0,
             Target::Hover(id) => m.bar.widget(id).map_or(0.0, |w| w.hover_t),
             Target::VolumeExpand => m.bar.volume_expand_t(),
         });
@@ -48,11 +47,9 @@ impl Inner {
         };
         let mut controls = false;
         let mut panel = false;
-        let mut reset = None;
         self.layer.with(|m| {
             for (target, v) in values {
                 match target {
-                    Target::ViewReset => reset = Some(v),
                     Target::Controls => {
                         m.controls_t = v;
                         controls = true;
@@ -74,9 +71,6 @@ impl Inner {
                 }
             }
         });
-        if let Some(t) = reset {
-            self.apply_view_reset(t);
-        }
         if controls {
             self.apply_controls();
             self.sync_subtitle_inset();

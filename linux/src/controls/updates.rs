@@ -10,6 +10,7 @@ use crate::platform::util;
 use crate::view360::insta360::insta360_notice;
 use crate::{i18n, theme};
 use gtk::glib;
+use lanterna_core::OpenFailure;
 use lanterna_core::model3d::NoticeReason;
 
 /// The words for why a `.cube` file cannot be used: the core's text, or ours when the file is not there.
@@ -27,6 +28,19 @@ impl Inner {
     // ------------------------------------------------------------------ controller updates
 
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
+        // What the inhibitor of the screen follows; the controller has the new state already.
+        if matches!(
+            update,
+            Update::Loaded(_)
+                | Update::State
+                | Update::Ended(_)
+                | Update::Failed(_)
+                | Update::Error(_)
+                | Update::PlayFailed { .. }
+                | Update::OpenFailed { .. }
+        ) {
+            self.convert_playing();
+        }
         match update {
             Update::Loaded(info) => {
                 // Its picture is no longer on screen.
@@ -101,7 +115,7 @@ impl Inner {
             Update::Opening => {
                 self.withdraw_full_question();
                 // Whoever opens a file is awake: no suspend or shut down after it.
-                self.end_countdown_cancelled("another file was requested");
+                self.series_file_requested();
                 self.cancel_subtitle_sync(false);
                 // A TV playing the old file keeps playing until the new file has loaded
                 // (`cast_file_loaded`), so a refused open does not drop the cast.
@@ -124,44 +138,22 @@ impl Inner {
                 // it, as after a file that failed to play.
                 self.reset_to_empty();
             }
-            // An address the player refused before starting: the same network notice as one that fails.
-            Update::Error(message) if error_class(message) == ErrorClass::OpenAddress => {
-                self.handle_open_refusal("an address failed to open", || {
-                    i18n::text(Key::AddressFailed).to_owned()
-                });
-            }
-            // Never started: what was playing, if anything, keeps playing.
-            Update::Error(message) if error_class(message) == ErrorClass::OpenFile => {
-                self.handle_open_refusal("a file failed to open", || i18n::error_open().to_owned());
-            }
-            Update::UnsupportedRaw(maker) => {
-                let maker = maker.clone();
-                self.handle_open_refusal("an unsupported RAW file was opened", move || {
-                    i18n::error_unsupported_raw(&maker)
-                });
-            }
-            // A 3D model that Lanterna cannot read: said the way any refused file is.
-            Update::UnsupportedModel(feature) => {
-                let feature = feature.clone();
-                self.handle_open_refusal("an unsupported 3D model was opened", move || {
-                    i18n::text_with(Key::ModelUnsupported, &[("feature", &feature)])
-                });
-            }
-            Update::InvalidModel => {
-                self.handle_open_refusal("a damaged 3D model was opened", || {
-                    i18n::text(Key::ModelDamaged).to_owned()
-                });
-            }
+            Update::OpenFailed {
+                failure,
+                address,
+                message,
+            } => self.on_open_failed(failure, *address, message),
             Update::Preparing(preparing) => self.osd_preparing(*preparing),
-            // A network source started and failed: nothing plays any more.
-            Update::Error(message) if error_class(message) == ErrorClass::PlayAddress => {
-                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
+            // Started and failed: nothing plays any more.
+            Update::PlayFailed { address, message } => {
+                log::info!("playback failed: {message}");
+                let address = *address;
+                self.osd_error(move || failure_notice(address));
                 self.reset_to_empty();
             }
-            // Started and failed: nothing plays any more.
-            Update::Error(message) if error_class(message) == ErrorClass::PlayFile => {
-                self.osd_error(|| i18n::error_open().to_owned());
-                self.reset_to_empty();
+            Update::OpenNotice(text) => {
+                let text = text.clone();
+                self.osd_warning(move || text.clone());
             }
             Update::Screenshot(true) => {
                 self.osd(|| i18n::screenshot_saved().to_owned(), theme::OSD_HOLD)
@@ -210,7 +202,10 @@ impl Inner {
                 self.osd_warning(move || text.clone());
             }
             Update::AbLoopRefused => self.ab_loop_refused(),
-            Update::Playlist => self.sync_playlist(),
+            Update::Playlist => {
+                self.sync_playlist();
+                self.series_playlist_changed();
+            }
             Update::Settings => self.series_settings_changed(),
             Update::Ready | Update::Error(_) => {}
         }
@@ -254,6 +249,7 @@ impl Inner {
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
+            s.media_title = crate::window::media_title(info);
             s.has_video = s.profile.seek_preview && info.video_width > 0;
             let (shown_w, shown_h) = util::rotated_size(s.video_size, s.rotation);
             if shown_w > 0 && shown_h > 0 {
@@ -270,6 +266,8 @@ impl Inner {
             s.last_activity = Instant::now();
             first
         };
+        // The parts of a split recording are known only now.
+        self.convert_hear();
         self.sync_playlist();
         if first || !self.s.borrow().controls_visible {
             // The video appears now: no fade, and no flash of a header that was fully visible.
@@ -388,10 +386,11 @@ impl Inner {
 
     fn on_state(self: &Rc<Self>) {
         let st = self.controller.state();
-        let (wanted, paused_changed, eof_started, slideshow_changed) = {
+        let (wanted, paused_changed, eof_started, eof_changed, slideshow_changed) = {
             let mut s = self.s.borrow_mut();
             let old = s.last_paused.replace(st.paused);
             let eof_started = st.eof_reached && !s.last_eof;
+            let eof_changed = st.eof_reached != s.last_eof;
             s.last_eof = st.eof_reached;
             let slideshow_changed =
                 std::mem::replace(&mut s.last_slideshow, st.slideshow) != st.slideshow;
@@ -399,9 +398,13 @@ impl Inner {
                 s.wanted,
                 old.is_some_and(|o| o != st.paused),
                 eof_started,
+                eof_changed,
                 slideshow_changed,
             )
         };
+        if paused_changed || eof_changed {
+            self.series_state_changed();
+        }
         if wanted && slideshow_changed {
             self.slideshow_changed(st.slideshow);
         }
@@ -423,16 +426,34 @@ impl Inner {
         }
         self.speech_state();
         self.intro_state_changed();
+        self.convert_sound_state(st.path.as_deref(), st.audio_track);
         self.sync_bar();
         self.sync_working();
     }
 
-    fn handle_open_refusal(
-        self: &Rc<Self>,
-        reason: &'static str,
-        render: impl Fn() -> String + 'static,
-    ) {
-        self.end_countdown_cancelled(reason);
+    /// An open request failed. A refusal leaves what plays in place; any other failure leaves
+    /// nothing playing, as after a file that failed to play.
+    fn on_open_failed(self: &Rc<Self>, failure: &OpenFailure, address: bool, message: &str) {
+        if !failure.keeps_file() {
+            log::info!("opening failed: {message}");
+            self.osd_error(move || failure_notice(address));
+            self.reset_to_empty();
+            return;
+        }
+        let failure = failure.clone();
+        self.handle_open_refusal(message, move || match &failure {
+            OpenFailure::UnsupportedRaw { maker } => i18n::error_unsupported_raw(maker),
+            OpenFailure::UnsupportedModel { feature } => {
+                i18n::text_with(Key::ModelUnsupported, &[("feature", feature)])
+            }
+            OpenFailure::InvalidModel => i18n::text(Key::ModelDamaged).to_owned(),
+            OpenFailure::Refused | OpenFailure::Failed => failure_notice(address),
+        });
+    }
+
+    fn handle_open_refusal(self: &Rc<Self>, reason: &str, render: impl Fn() -> String + 'static) {
+        log::info!("open refused: {reason}");
+        self.series_file_requested();
         self.end_loading_request();
         self.osd_error(render);
         if !self.s.borrow().wanted {
@@ -442,47 +463,11 @@ impl Inner {
     }
 }
 
-/// Which notice a controller error asks for. An address is told apart first: its message also
-/// starts with the file one.
-#[derive(Debug, PartialEq, Eq)]
-enum ErrorClass {
-    OpenAddress,
-    OpenFile,
-    PlayAddress,
-    PlayFile,
-    Other,
-}
-
-fn error_class(message: &str) -> ErrorClass {
-    if message.starts_with("cannot open address") {
-        ErrorClass::OpenAddress
-    } else if message.starts_with("cannot open") {
-        ErrorClass::OpenFile
-    } else if message.starts_with("cannot play network address") {
-        ErrorClass::PlayAddress
-    } else if message.starts_with("cannot play file") {
-        ErrorClass::PlayFile
+/// The notice of a request that failed: the network one for an address, else the file one.
+fn failure_notice(address: bool) -> String {
+    if address {
+        i18n::text(Key::AddressFailed).to_owned()
     } else {
-        ErrorClass::Other
-    }
-}
-
-#[cfg(test)]
-mod class_tests {
-    use super::*;
-
-    #[test]
-    fn an_address_that_cannot_open_gets_the_network_notice_not_the_file_one() {
-        assert_eq!(
-            error_class("cannot open address: x"),
-            ErrorClass::OpenAddress
-        );
-        assert_eq!(error_class("cannot open /a/b.mp4: x"), ErrorClass::OpenFile);
-        assert_eq!(
-            error_class("cannot play network address: x"),
-            ErrorClass::PlayAddress
-        );
-        assert_eq!(error_class("cannot play file: x"), ErrorClass::PlayFile);
-        assert_eq!(error_class("something else"), ErrorClass::Other);
+        i18n::error_open().to_owned()
     }
 }

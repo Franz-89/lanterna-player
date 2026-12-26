@@ -102,6 +102,7 @@ pub(crate) fn render_png(dir: &str) {
             text: "4:10".into(),
             chapter: chapter.map(str::to_owned),
             anchor_x: 520.0,
+            prompt: None,
             with_thumb: thumb,
             thumb: None,
             aspect: 16.0 / 9.0,
@@ -138,6 +139,7 @@ pub(crate) fn render_png(dir: &str) {
                 title: "A song title".into(),
                 details: "The Artist \u{b7} The Album".into(),
                 cover: None,
+                panel: false,
             }),
             ..Model::default()
         };
@@ -225,7 +227,7 @@ pub(crate) fn render_png(dir: &str) {
         ("turned", 60.0, 25.0, 10.0, false),
         ("back-hot", 180.0, -30.0, 0.0, true),
     ] {
-        let view = OrientView {
+        let view = ViewState {
             yaw,
             pitch,
             roll,
@@ -238,7 +240,7 @@ pub(crate) fn render_png(dir: &str) {
         });
     }
     let mut m = model(AbLoop::Off);
-    m.orient = Some(OrientView {
+    m.orient = Some(ViewState {
         yaw: 60.0,
         pitch: 25.0,
         roll: 10.0,
@@ -277,6 +279,13 @@ pub(crate) fn render_png(dir: &str) {
     m.panel_t = 1.0;
     m.sync_geometry(w, h);
     frame("playlist", &m);
+
+    let mut panel =
+        crate::panels::convert::tests::test_panel(lanterna_core::convert::Phase::Choosing, at.h);
+    panel.focus_part(crate::panels::convert::Part::Convert);
+    m.panel = Some(Panel::Convert(Box::new(panel)));
+    m.sync_geometry(w, h);
+    frame("convert", &m);
 
     // The gear panel above the bar: the root with the audio and chapter rows, a long page that
     // scrolls, and a page with the keyboard ring.
@@ -356,4 +365,74 @@ fn the_working_indicator_sits_above_the_subtitles_and_only_in_a_full_window() {
     m.pip = false;
     m.wanted = false;
     assert!(m.working_area(w, h).is_none());
+}
+
+#[test]
+fn a_tooltip_of_a_button_above_the_bar_sits_above_that_button() {
+    let (w, h) = (1280.0_f32, 720.0_f32);
+    let mut m = Model {
+        wanted: true,
+        controls_t: 1.0,
+        ..Model::default()
+    };
+    m.sync_geometry(w, h);
+    let prompt = crate::series::prompts::Prompt::skip(
+        lanterna_core::media::chapters::ChapterKind::Intro,
+        "Skip intro",
+        None,
+    );
+    m.bar.set_prompt(WidgetId::Skip, Some(prompt));
+    let bar = m.bar_rect(w, h).y;
+    assert_eq!(m.tooltip_above_y(w, h, None), bar);
+    let button = m.bar.widget(WidgetId::Skip).expect("skip").rect.y;
+    assert!(button < 0.0, "the button is above the bar");
+    assert_eq!(m.tooltip_above_y(w, h, Some(WidgetId::Skip)), bar + button);
+    // With the bar hidden the button has slid with it, and so does its tooltip.
+    m.controls_t = 0.0;
+    assert_eq!(
+        m.tooltip_above_y(w, h, Some(WidgetId::Skip)),
+        bar + theme::BAR_SLIDE + button
+    );
+}
+
+/// The window is still as tall as it was with the panel when the panel closes: the compact bar must
+/// keep the button that closed it, which has the keyboard.
+#[test]
+fn a_tall_window_leaves_the_compact_player_as_it_is() {
+    let (w, h) = (
+        theme::AUDIO_WINDOW_DEFAULT_W as f32,
+        theme::AUDIO_CLIENT_H as f32,
+    );
+    let mut m = Model {
+        wanted: true,
+        empty: false,
+        controls_t: 1.0,
+        audio: Some(AudioView {
+            compact: true,
+            top: 47.0,
+            title: "A song title".into(),
+            details: String::new(),
+            cover: None,
+            panel: false,
+        }),
+        ..Model::default()
+    };
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Compact);
+    m.bar.apply_view(&BarView {
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            profile: MediaProfile::for_kind(MediaKind::Audio),
+            ..BarFacts::default()
+        },
+        duration: 600.0,
+        ..BarView::default()
+    });
+    m.sync_geometry(w, 47.0 + h);
+    let bar = m.bar_rect(w, 47.0 + h);
+    assert!(m.bar.focus_order().contains(&WidgetId::Transcript));
+    m.sync_geometry(w, 47.0 + h + 320.0);
+    assert_eq!(m.bar_rect(w, 47.0 + h + 320.0), bar);
+    assert!(m.bar.focus_order().contains(&WidgetId::Transcript));
 }

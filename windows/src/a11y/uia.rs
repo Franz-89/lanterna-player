@@ -34,13 +34,14 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsOffscreenPropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
     UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID,
-    UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
-    UIA_RangeValueValuePropertyId, UIA_SelectionItemIsSelectedPropertyId,
-    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
-    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
-    UIA_ValuePatternId, UIA_ValueValuePropertyId, UiaDisconnectAllProviders,
-    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent,
-    UiaRaiseNotificationEvent, UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
+    UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_ProgressBarControlTypeId,
+    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
+    UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId,
+    UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
+    UiaDisconnectAllProviders, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent,
+    UiaRaiseAutomationPropertyChangedEvent, UiaRaiseNotificationEvent,
+    UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
 };
 use windows::core::{
     BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement,
@@ -49,7 +50,9 @@ use windows::core::{
 use crate::a11y::events::{Notification, Processing};
 use crate::app::{App, Unavailable, with_app};
 use crate::draw::widgets::WidgetId;
+use crate::panels::convert::{BlockId as ConvertBlockId, Part as ConvertPart};
 use crate::panels::settings::settings_panel::RowId;
+use lanterna_core::panels::transcript::Part;
 
 /// An element of the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,6 +65,14 @@ pub enum ElemId {
     Orient,
     AudioTitle,
     AudioDetails,
+    /// The transcript panel under the compact player.
+    TranscriptPane,
+    TranscriptList,
+    TranscriptMessage,
+    /// A button of the panel.
+    TranscriptButton(Part),
+    /// Line `.0` of the transcript.
+    TranscriptLine(usize),
     SettingsPane,
     SettingsClose,
     /// The control of settings row `.0`, resolved by stable [`RowId`].
@@ -86,12 +97,27 @@ pub enum ElemId {
     GearPane,
     GearBack(i32),
     GearRow(i32),
+    ConvertPane,
+    /// A part of the conversion panel.
+    ConvertPart(ConvertPart),
+    /// Something the conversion panel only shows.
+    ConvertBlock(ConvertBlockId),
+    /// The files that were not converted.
+    ConvertList,
     EditPane,
     /// A part of the photo editor, or its crop frame over the picture.
     EditPart(PartId),
 }
 
 impl ElemId {
+    /// The element of a part of the transcript panel.
+    pub(crate) fn of_part(part: Part) -> ElemId {
+        match part {
+            Part::Line(index) => ElemId::TranscriptLine(index),
+            part => ElemId::TranscriptButton(part),
+        }
+    }
+
     /// Unique number inside the window, for the runtime id.
     pub(crate) fn code(self) -> i32 {
         match self {
@@ -109,6 +135,7 @@ impl ElemId {
                 WidgetId::Cast => 109,
                 WidgetId::Fullscreen => 110,
                 WidgetId::OpenFile => 111,
+                WidgetId::Convert => 129,
                 WidgetId::Restore => 112,
                 WidgetId::Close => 113,
                 WidgetId::Skip => 114,
@@ -124,11 +151,29 @@ impl ElemId {
                 WidgetId::Turntable => 125,
                 WidgetId::Wireframe => 126,
                 WidgetId::Edit => 127,
+                WidgetId::Transcript => 128,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,
             ElemId::AudioTitle => 151,
             ElemId::AudioDetails => 152,
+            ElemId::TranscriptPane => 160,
+            ElemId::TranscriptList => 161,
+            ElemId::TranscriptMessage => 162,
+            ElemId::TranscriptButton(part) => {
+                170 + match part {
+                    Part::Language => 0,
+                    Part::Start => 1,
+                    Part::Stop => 2,
+                    Part::Translate => 3,
+                    Part::StopTranslation => 4,
+                    Part::ShowTranslations => 5,
+                    Part::Copy => 6,
+                    Part::Save => 7,
+                    Part::Line(_) => 8,
+                }
+            }
+            ElemId::TranscriptLine(i) => i32::MIN / 2 + i as i32,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
             ElemId::SettingRow(row) => 300 + row as i32,
@@ -147,6 +192,10 @@ impl ElemId {
             ElemId::PlaylistList => 232,
             ElemId::PlaylistItem(i) => i32::MIN + i as i32,
             ElemId::GearPane => 240,
+            ElemId::ConvertPane => 260,
+            ElemId::ConvertList => 261,
+            ElemId::ConvertPart(part) => 20_000 + crate::a11y::bridge::convert_code(part),
+            ElemId::ConvertBlock(id) => 30_000 + crate::a11y::bridge::convert_block_code(id),
             ElemId::EditPane => 250,
             ElemId::EditPart(part) => 10_000 + part.code(),
             ElemId::GearBack(id) | ElemId::GearRow(id) => id,
@@ -168,6 +217,7 @@ pub enum Role {
     ListItem,
     Menu,
     MenuItem,
+    ProgressBar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -452,6 +502,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
                     Role::ListItem => UIA_ListItemControlTypeId,
                     Role::Menu => UIA_MenuControlTypeId,
                     Role::MenuItem => UIA_MenuItemControlTypeId,
+                    Role::ProgressBar => UIA_ProgressBarControlTypeId,
                 }
                 .0,
             )
@@ -511,6 +562,20 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
 
     fn SetFocus(&self) -> Result<()> {
         match self.id {
+            ElemId::ConvertPart(_) => {
+                if !query(|a| a.uia_focus_convert(self.id))? {
+                    return Err(unavailable());
+                }
+                Ok(())
+            }
+            ElemId::TranscriptButton(part) => {
+                query(|a| a.transcript_focus(part))?;
+                Ok(())
+            }
+            ElemId::TranscriptLine(index) => {
+                query(|a| a.transcript_focus(Part::Line(index)))?;
+                Ok(())
+            }
             ElemId::PlaylistClose | ElemId::PlaylistItem(_) => {
                 if !query(|a| a.uia_focus_playlist(self.id))? {
                     return Err(unavailable());
@@ -572,7 +637,7 @@ impl IRangeValueProvider_Impl for ElementProvider_Impl {
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        Ok(false.into())
+        Ok(matches!(self.id, ElemId::ConvertBlock(_)).into())
     }
 
     fn Maximum(&self) -> Result<f64> {
@@ -642,7 +707,10 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        if matches!(self.id, ElemId::PlaylistItem(_)) {
+        if matches!(self.id, ElemId::TranscriptLine(_)) {
+            info_of(self.id)?;
+            Ok(element(self.hwnd, ElemId::TranscriptList))
+        } else if matches!(self.id, ElemId::PlaylistItem(_)) {
             info_of(self.id)?;
             Ok(element(self.hwnd, ElemId::PlaylistList))
         } else if matches!(self.id, ElemId::GearRow(_) | ElemId::EditPart(_)) {
@@ -743,6 +811,27 @@ pub fn raise_root_structure_changed(hwnd: HWND) {
     }
 }
 
+/// The lines in sight, the buttons or the message of the transcript panel came or went.
+pub fn raise_transcript_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        for id in [ElemId::TranscriptPane, ElemId::TranscriptList] {
+            let provider = element(hwnd.0 as isize, id);
+            // SAFETY: the provider outlives the event; invalidating all children needs no child
+            // runtime id.
+            if let Err(e) = unsafe {
+                UiaRaiseStructureChangedEvent(
+                    &provider,
+                    StructureChangeType_ChildrenInvalidated,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } {
+                log::debug!("cannot raise the transcript change event: {e}");
+            }
+        }
+    }
+}
+
 pub fn raise_playlist_changed(hwnd: HWND) {
     if clients_are_listening() {
         let provider = element(hwnd.0 as isize, ElemId::PlaylistList);
@@ -756,6 +845,23 @@ pub fn raise_playlist_changed(hwnd: HWND) {
             )
         } {
             log::debug!("cannot raise the playlist change event: {e}");
+        }
+    }
+}
+
+pub fn raise_convert_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        let provider = element(hwnd.0 as isize, ElemId::ConvertPane);
+        // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
+        if let Err(e) = unsafe {
+            UiaRaiseStructureChangedEvent(
+                &provider,
+                StructureChangeType_ChildrenInvalidated,
+                std::ptr::null_mut(),
+                0,
+            )
+        } {
+            log::debug!("cannot raise the conversion change event: {e}");
         }
     }
 }

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::speech::http::HttpResponse;
+use crate::speech::request::OnComplete;
 use crate::speech::translate::HttpTransport;
 
 /// What the fake service answers to one request: the translated lines, nothing usable, or an error.
@@ -40,7 +41,12 @@ impl FakeService {
     }
 
     fn client(&self) -> ChatClient {
-        ChatClient::new(Arc::new(self.clone()), "http://127.0.0.1:1", "model")
+        ChatClient::new(
+            Arc::new(self.clone()),
+            "http://127.0.0.1:1",
+            "model",
+            "subtitle lines",
+        )
     }
 
     fn requests(&self) -> usize {
@@ -185,6 +191,8 @@ struct Setup {
     position: AtomicU64,
     stop: Arc<AtomicBool>,
     feed: Feed,
+    /// Saves the finished text next to the video, as the film subtitles do.
+    save: OnComplete,
 }
 
 impl Setup {
@@ -202,6 +210,7 @@ impl Setup {
             position: AtomicU64::new(0f64.to_bits()),
             stop: Arc::new(AtomicBool::new(false)),
             feed: Feed::default(),
+            save: crate::subtitles::caller(true).on_complete.unwrap(),
         }
     }
 
@@ -236,7 +245,7 @@ impl Setup {
             feed: &self.feed,
             stamp_model: Some("llama-model"),
             covered_after_progress: false,
-            save_next_to_video: true,
+            on_complete: Some(&self.save),
         }
     }
 
@@ -935,4 +944,42 @@ fn text_the_generation_redid_is_translated_again() {
         !texts.contains(&"T:gen 0".to_string()),
         "the stale line of the wrong recognition is gone"
     );
+}
+
+#[test]
+fn a_line_a_rounded_time_puts_on_a_stretch_border_is_translated_once() {
+    let setup = Setup::new();
+    // The playback was mid-millisecond when the run began; the SRT keeps the time of a line to the
+    // millisecond, so the line at the next border reads as starting just before it.
+    let border = 62.250_4;
+    std::fs::create_dir_all(&setup.subtitles).unwrap();
+    let mut source = SubtitleCache::open(&setup.subtitles, "gen-key", &setup.media);
+    let cues = vec![
+        Cue::new(61.0, border, "before"),
+        Cue::new(border, 65.0, "after"),
+    ];
+    source.add_chunk((0.0, 92.0), cues).unwrap();
+    source.mark_complete().unwrap();
+    // The first stretch of the translation ends at that border.
+    setup
+        .position
+        .store((border - 30.0 + 2.0).to_bits(), Ordering::SeqCst);
+    let config = setup.config(TranslationSource::Generated { key: "gen-key" }, 92.0);
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    assert_eq!(
+        setup.run(&config, &mut runtime).0,
+        TranslationOutcome::Complete
+    );
+    assert_eq!(
+        service.all_lines(),
+        vec!["before".to_string(), "after".to_string()]
+    );
+    let texts: Vec<String> = setup
+        .cache()
+        .cues()
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    assert_eq!(texts, vec!["T:before".to_string(), "T:after".to_string()]);
 }

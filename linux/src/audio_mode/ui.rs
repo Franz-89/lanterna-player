@@ -19,6 +19,7 @@ use crate::audio_mode;
 use crate::controls::layer::AudioView;
 use crate::controls::thumb::{ThumbImage, ThumbRequest, ThumbWorker};
 use crate::draw::anim::Target;
+use crate::transcript::ui::TranscriptView;
 use crate::{i18n, window};
 
 impl Inner {
@@ -38,7 +39,11 @@ impl Inner {
         self.s.borrow_mut().profile = profile;
         match profile.layout {
             WindowLayout::Compact => self.enter_audio(info),
-            WindowLayout::Full => self.leave_audio(),
+            WindowLayout::Full => {
+                // A file of another kind ends the panel; a file that failed does not come here.
+                audio_mode::set_audio_panel(false);
+                self.leave_audio();
+            }
         }
         self.sync_bar_set();
     }
@@ -71,6 +76,7 @@ impl Inner {
                 title,
                 details,
                 cover: None,
+                panel: false,
             });
         });
         self.sync_audio_view();
@@ -85,7 +91,12 @@ impl Inner {
             if let Some(worker) = &self.s.borrow().thumbs {
                 worker.cancel_cover();
             }
-            self.layer.with(|m| m.audio = None);
+            // The panel goes with the file: no tooltip of it, nor the wait for one, outlives it.
+            self.transcript_tip_clear();
+            self.layer.with(|m| {
+                m.audio = None;
+                m.transcript = None;
+            });
         }
         audio_mode::leave_audio(&self.window, &self.header);
         if was_compact {
@@ -106,15 +117,32 @@ impl Inner {
         };
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let set = self.bar_set();
-        self.layer.with(|m| {
+        let open = audio_mode::audio_panel_open();
+        let made = self.layer.with(|m| {
             let compact = m.audio.is_some() && compact;
+            let open = open && m.audio.is_some();
             if let Some(a) = m.audio.as_mut() {
                 a.compact = compact;
                 a.top = top;
+                a.panel = open && compact;
             }
             m.bar.set_bar(set);
             m.sync_geometry(w, h);
+            if !open {
+                m.transcript = None;
+            }
+            open && m.transcript.is_none() && {
+                m.transcript = Some(TranscriptView::default());
+                true
+            }
         });
+        let resized = self.size_transcript();
+        if made {
+            // A panel made now has nothing to show yet.
+            self.transcript_refresh();
+        } else if resized {
+            self.transcript_changed();
+        }
         self.sync_bar();
         self.layer.queue_draw();
     }

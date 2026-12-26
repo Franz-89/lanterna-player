@@ -2,6 +2,60 @@
 
 Things Claude cannot do alone: listen, use physical devices, or test the screen reader's voice. Check them off here when done; successful tests should then be recorded in the plan.
 
+## Transcript of an audio file
+
+Open an audio file with speech and press **Transcript** in the bar. Windows was tried on one PC with models already there and a stand-in model for the translation. On 2026-12-26 the Linux app was tried in a virtual machine with GNOME on Wayland, and the macOS app in the background on an isolated copy, both with the real models.
+
+### Not tried by anyone yet
+
+- [x] First use on a clean computer: the question names the engine, the model, their sizes and the folder; No downloads nothing; Yes shows the percentage, then the transcript starts. A film afterwards asks nothing. Cut the network during a download: the message is understandable and trying again works. (tried on Linux on 2026-12-26, with the network cut during a download; on macOS the downloads)
+- [ ] Translation with the real model (Hy-MT3): read the download question, then check that the text is good, and that every translation sits under its own line (for example an interview from 0:25 to 1:05, and a Korean or Japanese recording). No stray " /" at the end of lines. (done: Italian to English on Linux with the light model, English to Italian on macOS with the accurate one, every translation under its line; open: a long interview, Korean and Japanese)
+- [ ] Listen to the text of a few recordings: no invented or repeated words, times that match. A song or an instrumental says no speech was found, or nearly so. (done: made-up voices in English and Italian; pure tones gave only "(Bell)" and "(soft music)"; open: real recordings)
+- [ ] After a transcript translation, open a film with automatic translation on: it starts as usual. Stop a film translation from the menu.
+- [ ] Narrator, VoiceOver and Orca read the lines, the message and the buttons, and say when a text or a translation is ready.
+- [ ] Cast with the panel open: the current line follows the TV, Translate and the spoken language are off, and a run at work stops with its text kept.
+- [ ] A real 200 % screen, and a move to a screen with another scale: the panel is sharp and nothing is cut.
+
+### Windows
+
+- [ ] With a recording of an hour or more, drag the window's width and the panel's lower edge by hand: smooth, and the list does not jump.
+- [ ] Save over a read-only file, and copy while another program holds the clipboard: an error shows and the old file stays.
+- [ ] Picture-in-picture and back with the panel open.
+
+### macOS
+
+- [ ] The Transcript button and menu entry show for audio files, not for video or pictures.
+- [ ] Open the panel near the lower edge of the screen, and on a second screen left of or below the main one: the window stays on screen and on that screen. (not tried)
+- [ ] Drag the lower edge: it stops at the minimum and at the screen; quit and reopen, the height comes back. Drag only the width: the height does not change.
+- [ ] Full screen and back with the panel open; the next audio file keeps it; a video closes it. (done: the next file keeps it, a video closes it; open: full screen)
+- [ ] On a long file, lines appear while it works, the current one is marked and followed, and scrolling by trackpad and wheel is smooth, without jumps while text arrives.
+- [ ] A file with no speech says so. Press Transcribe with no model and open another file while the question is on screen: the question closes, the file loads and nothing starts. (open: a file with no speech)
+- [ ] Translate, show and hide the translation, Stop, choose the spoken language; the translation language comes back after a restart. (done: Translate and what it shows; open: the rest)
+- [ ] Film subtitles still generate and translate, also after a transcript and while one is at work.
+- [ ] Copy; Save as plain text and SRT (the extension follows the pop-up, the folder is the audio's); saving where writing is not allowed shows an error and leaves the old file. (done: Copy, plain text in the folder of the audio; open: SRT and a folder that cannot be written)
+- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Space, Return, Esc; after a mouse click Space is pause again. (done: Tab, Shift+Tab, Esc back to the button, a click on a line; open: the other keys)
+- [ ] Clicks and double clicks on the panel neither move the window nor go full screen; the wheel does not change the volume; a right click does nothing unexpected.
+- [ ] Tooltips on buttons and on a cut message; change the interface language with the panel open.
+- [ ] On an Intel Mac, the panel says that the speech components are not available, not that the file cannot be transcribed.
+
+### Linux
+
+Try X11 and Wayland, and the Flatpak besides a build outside it (only that build can translate).
+
+- [x] The compact bar has the Transcript button for audio only. Opening grows the window downwards; closing gives back the small height, which cannot be changed by hand.
+- [x] Resize the open window: the panel follows, and the height comes back after reopening and restarting.
+- [ ] Wayland: tile the window with the panel open, also on a small screen: the panel takes what is left, nothing keeps resizing, and the tiled height is not remembered. (done at 1600 x 1000; GNOME gives the window back the size it had before the last full screen; open: a small screen)
+- [x] Maximize and full screen with the panel open, then back: hidden in full screen, back afterwards.
+- [ ] Start, Stop, Continue: the percentage shows, lines appear, the playing one is followed; a click on a line jumps there, also while casting. (done, casting apart)
+- [ ] The spoken language and Translate menus open at their buttons; keys return to the window when they close; a new file closes them. (done, but for a new file closing them)
+- [ ] Tooltips sit above the buttons; the message has one only when it is cut. (done on the buttons; open: a cut message)
+- [ ] Wheel and touchpad over the panel scroll it, not the volume; a press or double click on it does not move the window, pause or go full screen. (done: the wheel; open: a touchpad)
+- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Enter, Space, Esc; Left and Right seek; Esc returns to the Transcript button. (done: Tab, End, Enter, Esc back to the button; open: the other keys)
+- [ ] Copy; save as `.txt` and `.srt`. In the Flatpak the file appears where chosen, also when it replaces a longer one. (done outside the Flatpak: both formats, over a longer file, and a folder that cannot be written keeps the old file. The file dialog of GNOME 51 crashes by itself when the name offered exists already)
+- [x] Flatpak: choosing a translation says why it cannot, and downloads nothing.
+- [x] Film subtitles as before; open an audio file after a video and a video after an audio file while a run is at work.
+- [ ] Change the interface language with the panel open; open Settings over it. (done: Settings)
+
 ## Start here: macOS and Linux level with Windows
 
 The checks for the features macOS and Linux got last, and for the fixes made on all three apps with them. The boxes to tick are in the linked sections.
@@ -13,11 +67,58 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 5. **Series** (skip, mark the intro on a real series, next episode, sleep timer): [macOS](#series-on-macos-skip-next-episode-sleep-timer), [Linux](#linux-series-next-episode-and-sleep-timer).
 6. **macOS**: keyboard context menu, long notices and the Insta360 question: [Addresses, passthrough, statistics and speed](#addresses-passthrough-statistics-and-speed).
 7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
+8. **macOS and Linux**: the last fixes that level them with Windows: [Level with Windows after 1.0.0](#level-with-windows-after-100).
+
+## File conversion (Windows)
+
+Tried in a release build driven by UI Automation and posted messages, without a real mouse or keyboard; the open lines are what is left. Also tried: the panel opened from the start screen and from the right-click menu over a video, in English and Italian, scrolled in a small window and closed with Esc; a batch cancelled; the question when closing during a batch; the notice at the end with the panel closed; new MP3, JPG and AVIF files reopened in Lanterna.
+
+- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected. (done: songs to MP3 into a chosen folder; open: WAV, "Show in folder", the system pickers by hand)
+- [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
+- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends. (done: a film kept playing during a batch of photos; open: stutter judged by eye, sleep)
+- [ ] While 500 photos are converted to JPG, and then 100 to AVIF, use a browser (scroll long pages, play a video in it): it answers as usual.
+- [x] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
+- [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
+- [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
+- [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
+- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player). (done: MP4 without loss, an AVI to MP4, WebM, GIF, an HDR clip to MP4 at Small and to GIF, reopened in Lanterna; open: a phone clip, MKV, HDR and brightness on an HDR screen)
+- [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
+- [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
+
+## File conversion (Linux)
+
+Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines are what is left.
+
+- [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
+- [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected. (done: folders of songs, pictures and episodes, a film to MP4 and WebM, "Show in folder"; open: "Add files", WAV)
+- [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the film (opened).
+- [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file. (done: the notice, "No", and GNOME is asked not to suspend; open: "Yes")
+- [x] A file that fails: add two songs, delete one in the file manager, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
+- [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
+- [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished. (done: SIGTERM leaves nothing behind; open: a real log out)
+- [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start. (done: "beside the originals" asks for a folder, a chosen one gets the files, also after a restart; open: files by picker and by drag)
+
+## File conversion (macOS)
+
+Tried on 2026-12-26 in the background, on an isolated copy; the open lines are what is left.
+
+- [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once. (done: from the File menu, in a wide, a short and a narrow window, scrolling, Esc)
+- [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected. (done: a film to M4A and a HEIC photo to JPG beside them)
+- [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the picture (opened).
+- [ ] A file that fails: add two songs, delete one in the Finder, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
+- [ ] Convert beside files in Desktop, Documents, Downloads and on an external disk: macOS may ask for access; after "Don't Allow" the panel asks for a folder and no half-written file is left.
+- [ ] The same question left open for more than 5 s and then allowed: the batch goes on, or the panel asks for a folder and choosing to save beside the originals again then works. `tccutil reset All io.github.franz-89.lanterna` makes macOS ask again.
+- [ ] During a long batch: the Mac does not sleep by itself; with the panel closed a notice appears at the end; closing the window and ⌘Q ask, "No" keeps the batch and "Yes" leaves no half-written file, also from Picture-in-Picture and with the window minimised.
+- [ ] Log out during a batch, also with the question about quitting on screen or unsaved changes in the photo editor: the batch does not hold the log out, and no half-written file is left.
+- [ ] With "Keyboard navigation" on (System Settings → Keyboard): Tab still walks the panel's controls with one focus ring, and Return and Space press the focused one once.
+- [ ] Press "Add files", "Add a folder" or the folder button again while a picker is open: no second picker appears.
+- [ ] VoiceOver: every choice, the progress bar and the list of failed files are spoken, and the progress does not flood; after closing a panel opened from the start screen the cursor is back on "Convert…".
 
 ## Casting to TV (3.L)
 
 - [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.
 - [ ] Convert with an NVIDIA graphics card (NVENC) and send in 4K when the video needs conversion: the test PC has an AMD card.
+- [ ] Cast a WebM and an MKV with WebVTT subtitles to a real TV with the subtitles on: the lines show on the TV.
 - [ ] Google Cast (3.N): requires a Google device (Chromecast with Google TV or similar).
 
 ## Interface (3.O)
@@ -92,6 +193,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Generate a speech sample with `python tools/make-subtitle-sync-sample.py`, or use a local video with speech and a deliberately late SRT. Open `samples/subtitle-sync.mov`, load `samples/speech-late.srt`, then choose Subtitles ▸ "Sincronizza con l’audio". Check the shift notice and listen for each cue to appear as its speech clip starts. Reopen the video, check the synchronized track returns, then choose "Annulla la sincronizzazione" and check the late timing returns.
 - [ ] Start synchronization on a full-length film with embedded text subtitles. Check that the progress indicator appears immediately and updates during extraction and alignment. Reopen Subtitles and choose Cancel. Check the original is still selected. Try a mismatched subtitle and check that the refusal gives a reason and keeps the original selection.
 - [ ] Synchronize an ASS or VTT track and check the result notice mentions style and position loss. Select a generated or translated track, reopen the video, and check that it stays primary. Promote a secondary track to primary and check that reopening leaves the secondary slot empty.
+- [ ] Start a synchronization and press Cancel at the very end, when the percentage reaches 100: the original stays selected, or the synchronized track is selected and the Subtitles menu offers "Annulla la sincronizzazione" (Undo). Never a synchronized track with no Undo.
+- [ ] Start a synchronization, then at once choose another subtitle or audio track, and start it again on the same file: the pill of the first run does not jump back to its own percentage, only the new run shows.
 - [ ] Run the NAS regression with `LANTERNA_SYNC_MOVIES` pointing to the film folders and `LANTERNA_SYNC_SUBTITLES` pointing to the matching SRTs. Use `cargo test --release -p lanterna-core --test integration subtitle_sync_nas_films -- --ignored --nocapture`. Compare the printed offset, rate and run time for the original, shifted and drifted variants.
 
 ## Dual subtitles and audio synchronization on macOS
@@ -210,6 +313,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Keys: `C`, `0`–`9`, `,` and `.` (paused), `<` and `>`; the shortcuts panel lists them.
 - [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
 - [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
+- [ ] On Linux, cancel a synchronization at the last moment, when the percentage reaches 100: either nothing changes, or the synchronized track is selected and Undo is offered.
+- [ ] On the Mac, start a synchronization on the same file, cancel it, start it again at once: the pill shows only the second run's percentage.
 
 ## Pictures, log colours and screenshots on macOS and Linux
 
@@ -250,8 +355,10 @@ Work on copies of your photos.
 - [ ] On each system, open a phone photo and press E: the panel opens at once. Move the sliders of Light and Color, bend a curve, choose an effect: the picture follows without delay. Hold the compare button: the original shows.
 - [ ] Crop: drag corners, sides and the inside of the frame, choose a shape, straighten, turn and mirror. Zoom and pan the picture and resize the window: the frame stays on the picture.
 - [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
+- [ ] Edit a HEIC and an AVIF that have transparent parts: rotate and crop, save a copy and open it on a chequered background in another program. It is a PNG, transparent where the original was (the preview in the player is opaque). A HEIC without an alpha channel still gives a JPEG.
 - [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q and Log Out): each asks first, and "keep editing" changes nothing.
 - [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
+- [ ] On Linux with Orca, open the Crop tab of the editor, then zoom, turn and resize the window: the crop frame follows the picture at once, not a moment late. With Orca or Narrator, ask to close with unsaved changes: the question is read once, and again only if its words change.
 - [ ] On a Mac with an HDR screen and on a real Linux PC with an Intel, AMD or NVIDIA card: the colours do not jump when the editor opens or closes, and saved copies match the preview.
 
 ## Pictures: associations, HDR, motion, 360 and touch
@@ -260,12 +367,30 @@ Work on copies of your photos.
 - [ ] macOS: Get Info on a `.png`, a `.heic`, a `.nef` and an Insta360 `.insp` ▸ Open with: Lanterna is listed; the default stays the one it was.
 - [ ] Linux (Flatpak and a native desktop): right-click a `.jpg`, a `.webp`, a `.avif` and a `.dng` in the file manager: "Open With" lists Lanterna and the default application is unchanged.
 - [ ] On each system, open a folder with a video, a song and three pictures from one picture: Left and Right walk through the pictures and the video, not the song; Space starts a slideshow that plays the video to its end. Opened from the video, the list has only the video.
-- [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map: it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
+- [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map (a JPEG, and the HEIC of an iPhone): it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
 - [ ] Open a Google, Samsung and iPhone motion photo (with its `.mov` beside it): the Motion button appears, the clip plays once with sound, and the photo comes back as it was. L does the same. Next and Previous do not stop on the `.mov`.
 - [ ] Open a 360 photo and an `.insp`: the picture is a 360 view; drag, keys and wheel look around, and Zoom and Rotate of the bar are off.
-- [ ] On copies: turn a JPEG with R, wait a second and open it in another program: it is turned. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
+- [ ] On copies: turn a JPEG, an iPhone HEIC and a TIFF with R, wait a second and open each in another program: it is turned, and the HEIC's thumbnail too. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
 - [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
 - [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
+
+## Linux: 360 video and photo edit on the shared passes
+
+Only a real graphics card (not llvmpipe) shows what the software checks cannot: precision, speed and the window sharing the GL context with mpv. Try X11 and Wayland, and the offload path (`LANTERNA_VIDEO=offload`) besides the default one.
+
+- [ ] A 360 video in the window and in full screen: the picture is right side up, not mirrored, with the same colours as before; dragging with the mouse and the keys stays smooth, and so does the zoom.
+- [ ] Play a 360 video whose size differs from the window for a few seconds, then resize the window: the view always fills it. Open a flat video after a 360 one and back: no stripe or stale picture, and the 360 view still works.
+- [ ] A 360 screenshot (view and full frame) is upright and has the picture of the window.
+- [ ] Photo editor preview: crop, curves and colour changes show at once while dragging a slider, without stutter, in the window and in full screen; leaving the editor shows the plain picture.
+
+## macOS: 360 video and photo edit on the shared passes
+
+The software checks of CI cannot show the HDR layer, the speed or the layer sharing the GL context with mpv. Use a Mac with an HDR (EDR) display and an HDR 360 file, besides an ordinary one.
+
+- [ ] A 360 video in the window and in full screen, SDR and then HDR on the EDR display: the picture is right side up, not mirrored, with the same colours and brightness as before; dragging with the mouse and the keys stays smooth, and so does the zoom. A 360 video wider than 8192 pixels is as sharp when zoomed in fully as before.
+- [ ] Play a 360 video for a few seconds, then resize the window, pause and drag: the view always fills it and redraws while paused. Open a flat video after a 360 one and back: no stripe or stale picture, and the 360 view still works.
+- [ ] A 360 screenshot (view and full frame) is upright and has the picture of the window, also while the video is paused and also on the EDR display.
+- [ ] Photo editor preview: crop, curves and colour changes show at once while dragging a slider, without stutter, in the window and in full screen, also on the EDR display; leaving the editor shows the plain picture.
 
 ## Items still open in the plan that depend on you
 
@@ -303,32 +428,120 @@ Work on copies of your photos.
 - [ ] Cast the first of three files chosen together to a real TV: at its end the TV plays the second, then the third, nothing is heard from the computer in between, and after the last one the cast ends with its notice. Stop the cast during the second file: it goes on in the window from there.
 - [ ] Cast one file to a real TV, let it end there, then open another file by hand: it plays at once in the window. Pause a file, cast it, pause it on the TV, stop the cast and open another file: that one opens paused.
 
+## Conversion of sound (all platforms)
+
+- [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
+- [ ] Convert an audiobook with chapters to M4A (WAV and FLAC hold no chapters): the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
+- [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A at Medium (at High an AAC sound is copied, without the silence): the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
+- [ ] With a split camera recording open from its first part and a sound track that is not the default playing, add only a later part to the list and convert it: it has the track you were hearing.
+- [ ] Convert the sound of a film with several sound tracks to M4A while one that is not the default plays: the new file has the track you were hearing, and a chapter falls where it does in the film.
+- [ ] With the conversion panel open on that film, change its sound track, then press "Convert": the new file has the track chosen last.
+- [ ] Open some of the new files (MP3, M4A, Opus, FLAC) in Windows Media Player or Music: they play, seek, and show title and cover.
+- [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
+- [ ] Convert a file whose sound is HE-AAC v2 (stereo made from one channel, as some web radio recordings are) to WAV and to MP3: the new file is stereo, at the right speed and pitch, and as long as the original.
+- [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
+
+## Conversion of pictures (all platforms)
+
+- [ ] Convert a folder of iPhone photos (HEIC, portrait and landscape) to JPG: every one is upright, has the colours, date and place of the original, and opens in the system's viewer.
+- [ ] Convert a folder of screenshots to WebP and a camera RAW file to TIFF: the new files open in the system's viewer and look like the originals.
+- [ ] Convert a transparent PNG to JPG: the panel says before the start that it gets a white background, and it has one.
+- [ ] Convert an animated GIF to WebP, and that WebP to GIF: both move as fast as the original and repeat as often, in Lanterna and in a browser.
+- [ ] Convert photos to AVIF and open them in a browser, in the system's viewer and on a phone.
+- [ ] Add a CMYK JPEG, an EXR and a cut picture with good ones: each is listed as failed with its reason and the others are converted.
+
 ## After the code audit: rules moved into core (all platforms)
 
 Short checks on real devices. Everything below should look and behave as before.
 
 ### Windows
 
+- [ ] Open a folder of videos, connect the phone and press Next on the phone twice quickly: only one file is skipped, and the phone shows nothing to press between the two files. Press Next twice quickly on the keyboard: it still steps twice. Click a row of the playlist panel: the phone waits for the new file too. Step through photos with the arrows: the bar, gear and menus do not dim between photos.
+- [ ] Open a damaged `.glb`, an unsupported camera RAW file and a missing path while a video plays: each shows its own notice and the video goes on.
 - [ ] Open a 360° video and drag the view: the picture follows the pointer; the shared shader gives the same picture as before.
 - [ ] With Narrator on, move over the control bar, the menus and the setup window: every control is read with its name, role and value.
 - [ ] Start an update download, disconnect the network for a minute (or stop the app), then start again: the download resumes and does not start from zero.
 - [ ] Start casting for the first time: the firewall question appears once and the cast works after answering it.
 - [ ] Sign out of Windows during a cast and sign in again: the TV does not keep playing from a dead session.
 - [ ] With generated subtitles on, switch the audio track twice quickly: the subtitles end up matching the final track.
+- [ ] Open a video, then press Win+K or open the volume flyout: the media panel shows its title, a picture of the video and the position. Open a picture: Play and Pause are greyed out. Set the speed to 2x: the position in the panel moves twice as fast. Open a 3D model: its still picture shows; open a song, then a video: the cover gives way to the frame, never the other way round.
 
 ### macOS
 
+- [ ] Press Next on the phone twice quickly (and click a playlist row): only one file is skipped, and the phone shows nothing to press until the new file has loaded, and the bar does not dim. Press Next on the last file without repeat: the phone is not left waiting.
 - [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
 - [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
+- [ ] Open a network stream whose length is unknown at first, with Control Center open: once the length is known the bar in Now Playing shows it without waiting for a pause or a seek.
 - [ ] Turn on automatic translation for the first time: the model download asks first and, once done, the translated subtitles appear.
 - [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist and the second one starts at the end of the first.
 
 ### Linux
 
+- [x] Play a video with a media panel open (a phone, or the desktop's), then open a missing file: the error shows, the video goes on and the panel keeps its title and cover. Open a file named `address.mp4` that does not exist: the notice is the file one, not the network one. (with a song)
 - [ ] With Orca on, move through the menus: each entry is read with its name and state.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
-- [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
+- [x] Play audio with a cover: the media panel of the desktop shows the cover picture. (read from the MPRIS data)
+- [ ] Open a folder of three files and switch the repeat mode to the folder: on the last file the Next button of the desktop media panel (and the keyboard key) is available and plays the first; switch repeat off and it goes grey again. Do the same toggling shuffle. (done from the MPRIS data; open: shuffle)
+- [ ] Open a stream whose length is unknown at first: when the length is known the media panel shows it without seeking.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
+
+### Level with Windows after 1.0.0
+
+macOS (tried in the running app on 2026-12-25, in the background on an isolated copy; the open lines are what could not be tried that way):
+
+- [x] With the window in the Dock, open a video from outside the app (tried with the `open` command, which sends the same request as Finder): the window comes back with it.
+- [x] Sleep timer "Sleep the Mac", window in the Dock: at the end the window comes back with the question, and Cancel sends no sleep request (the request itself was replaced by a log line for the try).
+- [ ] The same timer left to run out: the Mac really goes to sleep.
+- [x] Press Tab during playback until a control has the focus ring (with the bar hidden the first Tab only shows it): the bar stays. Press Esc: it hides again after a moment.
+- [ ] The same in full screen, and with a click on the video instead of Esc.
+- [x] Window size Custom, first run: videos of different shape one after the other all fit the window. Then snap it to half of the screen: the next video leaves it alone.
+- [ ] Window size Custom: drag the window by its title bar: the next video leaves it alone. The green button and a display unplugged do not count as a choice.
+- [x] Mute, then press the down arrow on the speaker button reached with Tab: it stays muted. The up arrow brings the sound back.
+- [ ] Mute, then press the down arrow on the volume slider reached with Tab, or lower it with VoiceOver: it stays muted.
+- [x] Open Settings and press D (clearer dialogue): the row changes.
+- [ ] Right-click with Settings, Playlist or Statistics open: the panel closes and the menu opens. A Control-click on a bar button only closes the panel.
+- [x] Let the countdown of Next episode end, also in Picture-in-Picture (files longer than 30 seconds): the next episode starts.
+- [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button.
+- [ ] In Settings turn off "Look for TVs automatically", restart Lanterna and open a video: no cast button appears, and Cast to TV in the menu offers only "Look for TVs". Choose it (on a Mac, opening the submenu searches): the TV is found and casting works. Turn the setting on again: the TV appears by itself.
+- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear. No question may come from a ⌘ shortcut or from opening a file: until 2026-12-26 AppKit's look through the menus for a shortcut started a search.
+
+Linux (tried on a virtual screen, not on a real desktop):
+
+- [ ] On GNOME, window size Custom: snap the window to half of the screen and open another video: the window stays there.
+- [ ] While a video plays on the TV, press X: "Nothing to skip here". The same on Windows.
+
+### Same behaviour on the three apps
+
+- [ ] macOS and Windows: with a video in full screen, go to one of another shape, then leave full screen: the window takes the new shape once, without a second jump. The same with a maximised (zoomed) window and with Picture in Picture.
+- [ ] macOS: change "Window size" in the settings with a video open: the window follows at once; in full screen it follows on return; Custom leaves it alone.
+- [ ] macOS: force an aspect ratio, then open Picture in Picture: the small window has that shape, and follows when the ratio changes.
+- [x] macOS: one 360 video with two subtitles: both show flat, the second smaller and above the first, and stay flat while the view turns (tried on 2026-12-25).
+- [ ] macOS: open a 360 video with subtitles, then another one: the text is flat at the bottom, never bent with the picture, and rises with the bar. A flat video after it has its normal subtitles. Linux: the same with two 360 videos in a row. On both, choose a second subtitle: it shows flat and smaller above the first one, and Position moves it.
+- [ ] macOS: the long hints in the settings are read whole, and nothing overlaps while the panel scrolls.
+- [ ] macOS: while casting to a TV, press the right arrow three times quickly: the TV jumps three steps.
+- [ ] macOS: start the app from the terminal with `LANTERNA_LOG=debug`: the lines of the core are printed.
+- [ ] Start screen on the three apps: the pictures of recent files fill their frame and are not stretched, music covers included.
+- [ ] Windows, Narrator or NVDA: the seek bar says "time of duration", and does not speak every second while the video plays.
+- [ ] Linux, Orca: a choice that is off in the settings is said to be unavailable.
+- [ ] macOS: mute, then press volume up or scroll up: the sound comes back. Volume down leaves it muted.
+- [ ] Windows, with a receiver that gets the sound undecoded: mute before opening the film, then turn the mute off with the key and with the speaker button: both work, and mute cannot be turned on again.
+- [ ] Linux: open the shortcuts panel with the mouse and press Space or Enter: it stays open. After Tab shows the focus ring, they close it.
+- [ ] Linux and macOS: with the gear panel open, change the sleep timer from the phone or a key: the row in the panel follows.
+- [ ] Repeat one file on the three apps: it starts again at the end; turned off, the next file plays.
+- [ ] Unplug the chosen audio output while playing, then plug it back: the sound moves to the default output with a message, then returns.
+
+### Series and sleep timer: the same on the three apps
+
+Run these on Windows, macOS and Linux with `samples/series/` (the checks above give the details of each button).
+
+- [ ] Skip with Undo: set the skip mode to Automatic and let the recap of E01 be skipped; press Undo (or X): playback goes back to the start of the chapter, and the button does not come back for it.
+- [ ] Let the credits of E01 run: the "Next episode" button fills and E02 starts; repeat and press Esc: playback stops at the end of E01 and the skip button for the credits returns.
+- [ ] Sleep timer of 1 minute with "Then pause": it pauses, the countdown and skip buttons stay hidden; resume playback with the key: they work again. Set "End of this file" at the end of E01 with "Then pause": it pauses and E02 does not start, whatever you do for the next seconds. Resume: the next episode does not start by itself either.
+- [ ] Sleep timer with "Then suspend" (or shut down): the question counts 30 s and the notice shows the seconds. Cancel keeps the computer on; run it again and press Esc: the same; then let it run out, or press "Do it now". Windows leaves the text of the dialog unchanged, the other two update it.
+- [ ] Start a long conversion, then a 15 minute sleep timer with "Then shut down" (save your work first): at its end playback pauses and one notice says the computer will shut down when the conversion ends; cancel the batch: the 30 s question appears, press Cancel. Repeat and resume playback while it waits: "Sleep timer cancelled", and the end of the batch shuts nothing down. Repeat and choose "Then pause" while it waits: the same. With a short idle sleep time set in the system, let a conversion end and leave the question alone: the computer does not sleep before it shuts down (save your work first). On Windows, put the PC to sleep by hand with the question open and wake it a minute later: it does not shut down.
+- [ ] Play a video for a minute, set the timer to suspend (or shut down) and let it go (shutdown: save your work first). After waking or starting again, open the same file: it resumes where it was, the volume is the one before the fade, and "Recent files" shows the same position.
+- [ ] Mark the intro in E01 (Shift+X twice), then open E02: its intro button appears within a second; after "Forget the intro" it is gone in both. Do it with the intro-by-sound sample on each system.
+- [ ] Cast the first of two files chosen together to a TV: at its end the second starts on the TV; with a speech question open at that moment it waits for the answer.
 
 ### Casting to a real TV (any platform)
 
@@ -336,3 +549,28 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] Open another file during a cast: the TV changes to the new file.
 - [ ] Close the app during a cast: the TV stops.
 - [ ] Use the TV remote (play, pause, volume, seek): the app shows the same state.
+
+## macOS: settings, statistics, picture information and phone remote paint the core's panel
+
+These four panels now take their rows, sizes, hit tests and VoiceOver items from the core, as on Windows and Linux. Look at them on a Mac, with the settings open in a window that is short enough to scroll and in one that is tall.
+
+- [ ] Statistics, picture information and the graphics card row show their value as dim wrapped text with no box; a long value shows whole and the row grows with it.
+- [ ] A switch with a hint (automatic translation, save subtitles next to the video): the hint sits 4 points under the label and wraps at the full width; the row is about 5 points taller than before; the switch and its click area are where the label is.
+- [ ] The footnote at the bottom of the settings is never cut off, also in the longest language.
+- [ ] A dimmed choice (translation model without an Apple chip, speech Accurate without a graphics card) and the disabled copy button of the statistics do not light up under the pointer, do not press and are skipped by the keyboard.
+- [ ] Page Up, Page Down, Home and End scroll the four panels. While one is open they no longer go to the previous or next chapter.
+- [ ] The phone remote panel: its link, code and phone rows are 2 to 4 points taller than before; the QR code is sharp (whole pixels) and the panel opens on the copy button.
+- [ ] VoiceOver: the order is close button, then the rows from top to bottom (a stepper reads its previous arrow, its value, then its next arrow; the picture and phone facts come last), with the same names and values as before; pressing a switch, an arrow or a choice through VoiceOver changes it.
+- [ ] Changing the interface language with the panel open relabels it and keeps the scroll and the keyboard focus.
+- [ ] Hover, press and the keyboard ring still look as before; Esc closes the panel; the statistics copy button still puts the report on the clipboard.
+
+## 360 look and orientation sphere in core
+
+Everything below should look and behave as before; only the code moved.
+
+- [ ] On Windows, Linux and macOS open a 360 video and drag the view with the mouse: the picture follows the pointer, and a fast flick coasts and slows to a stop. Press the mouse, hold still for a moment and release: no coast.
+- [ ] On the same three, drag, release with a coast and press R (or click the orientation sphere) while it coasts: the coast stops and the view eases back to the first view in about a quarter of a second, ending exactly on it. Press a Ctrl+arrow (Option+arrow on macOS) or zoom during the return: it stops where it is.
+- [ ] On Windows, after a coast or a reset ends, the app is idle again (no animation timer running): check CPU use in Task Manager with the 360 video paused.
+- [ ] On the three apps open another 360 file while a coast or a reset runs: the view stops at once and the new file starts from its first view.
+- [ ] On the orientation sphere of a 360 video: the red, green and blue axes, the front letter, the dashed far half of the circles and the soft light look as before at several views (looking up, down, turned, tilted), and the hover shade appears under the pointer. On macOS the content stays inside the round glass.
+- [ ] On the three apps, with the controls hidden, turn the view with a coast: the sphere shows the new direction as soon as the controls come back.

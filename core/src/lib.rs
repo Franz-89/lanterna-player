@@ -8,8 +8,10 @@
 pub mod cast;
 pub mod common;
 pub mod controls;
+pub mod convert;
 pub mod engine;
 pub mod error;
+pub mod gl_pass;
 pub mod image;
 pub mod input;
 pub mod library;
@@ -19,7 +21,9 @@ pub mod model3d;
 pub mod panels;
 pub mod settings;
 pub mod speech;
+pub mod subtitles;
 pub mod theme;
+pub mod transcript;
 pub mod video360;
 
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
@@ -30,12 +34,13 @@ pub use cast::{
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use engine::player::{
-    Chapter, EditEnd, EditSave, EditStart, EditState, EndReason, ImageDetails, MediaInfo,
-    ModelDetails, ModelView, ModelViewState, PlaybackState, Player, PlayerConfig, PlayerListener,
-    RenderHost, SeekPrecision, Still, VOLUME_MAX, VOLUME_NORMAL, step_volume,
-    subtitle_pos_for_inset, volume_limit,
+    Chapter, DeviceStep, DeviceWatch, EditEnd, EditSave, EditStart, EditState, EndReason,
+    HostSubtitleLine, HostSubtitles, ImageDetails, MediaInfo, ModelDetails, ModelView,
+    ModelViewState, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision,
+    Still, VOLUME_MAX, VOLUME_NORMAL, VolumeChange, mute_locked, step_volume,
+    subtitle_pos_for_inset, volume_change, volume_limit, volume_locked, volume_unmutes,
 };
-pub use error::{CoreError, Result};
+pub use error::{CoreError, OpenFailure, Result};
 pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};
 pub use library::playlist::{AbLoop, FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};

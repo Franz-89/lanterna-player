@@ -1,7 +1,9 @@
 //! The context menu and its parts.
 
 use super::text::{Ctx, ab_menu_id, sleep_action_id};
-use super::{Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, tracks};
+use super::{
+    Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, speech, tracks,
+};
 use crate::common::messages;
 use crate::image::{ActualSizeStep, actual_size_step};
 use crate::input::{Command, Platform, Texts};
@@ -64,6 +66,12 @@ pub fn cast_menu(cast_state: &CastMenu, platform: Platform, text: Texts) -> Vec<
     cast(&Ctx::new(&s, platform, text), cast_state)
 }
 
+/// The languages the speech can be in, for a button that only chooses that.
+pub fn spoken_language_menu(chosen: Option<&str>, platform: Platform, text: Texts) -> Vec<Entry> {
+    let s = MenuState::default();
+    speech::language_choices(&Ctx::new(&s, platform, text), chosen)
+}
+
 /// The context menu, in display order.
 pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry> {
     let c = &Ctx::new(s, platform, text);
@@ -81,6 +89,9 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
             can.sound_menus,
             tracks::subtitles_menu(c),
         ),
+    ];
+    menu.extend(transcript(c));
+    menu.extend([
         Entry::submenu(
             c.text_on("menu_playback", Some("mac_playback_menu"), None),
             can.playback_menu,
@@ -92,7 +103,7 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
             video(c),
         ),
         Entry::Separator,
-    ];
+    ]);
     menu.extend(topmost(c));
     menu.extend([
         Entry::check(
@@ -107,6 +118,18 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
     ]);
     menu.extend(app_entries(c));
     menu
+}
+
+/// The transcript panel, for the files that have a text of their speech.
+fn transcript(c: &Ctx) -> Option<Entry> {
+    c.can.transcript.then(|| {
+        Entry::check(
+            Action::ToggleTranscript,
+            c.text("transcript"),
+            c.s.facts.transcript_open,
+            true,
+        )
+    })
 }
 
 /// The window above the others. Nothing on Linux lets an app keep it there.
@@ -124,17 +147,20 @@ fn topmost(c: &Ctx) -> Option<Entry> {
 /// What closes every menu: opening something, the settings and About.
 fn app_entries(c: &Ctx) -> Vec<Entry> {
     let (s, can) = (c.s, c.can);
-    vec![
-        Entry::submenu(
-            c.text("menu_open"),
-            true,
-            vec![
-                Entry::plain(Action::OpenFile, c.text("menu_open_file"), true)
-                    .with_keys(c.keys(&[Command::OpenFile])),
-                Entry::plain(Action::OpenAddress, c.text("menu_address"), true)
-                    .with_keys(c.keys(&[Command::OpenAddress])),
-            ],
-        ),
+    let model = s.facts.has_media && s.facts.profile.renderer == Renderer::Model;
+    let convert = (!model).then(|| Entry::plain(Action::Convert, c.text("convert"), can.panels));
+    let mut entries = vec![Entry::submenu(
+        c.text("menu_open"),
+        true,
+        vec![
+            Entry::plain(Action::OpenFile, c.text("menu_open_file"), true)
+                .with_keys(c.keys(&[Command::OpenFile])),
+            Entry::plain(Action::OpenAddress, c.text("menu_address"), true)
+                .with_keys(c.keys(&[Command::OpenAddress])),
+        ],
+    )];
+    entries.extend(convert);
+    entries.extend([
         Entry::submenu(
             c.text_on("menu_open_recent", Some("mac_open_recent"), None),
             s.remember_recent && !s.recent.is_empty(),
@@ -143,7 +169,8 @@ fn app_entries(c: &Ctx) -> Vec<Entry> {
         Entry::plain(Action::OpenSettings, c.text("menu_settings"), can.panels)
             .with_keys(c.keys(&[Command::OpenSettings])),
         Entry::plain(Action::OpenAbout, c.text("menu_about"), can.panels),
-    ]
+    ]);
+    entries
 }
 
 /// The menu of a 3D model: its files and its view. It has no sound, subtitles, speed or picture settings, and no TV
@@ -630,8 +657,16 @@ fn recent(c: &Ctx) -> Vec<Entry> {
     items
 }
 
-/// The TVs (or the way to stop while one plays), then the search.
+/// The TVs (or the way to stop while one plays), then the search. Before the first search only the search: an empty
+/// list would say that there is no TV when nothing looked for one.
 fn cast(c: &Ctx, state: &CastMenu) -> Vec<Entry> {
+    if state.never_searched && !state.searching && !state.casting && state.devices.is_empty() {
+        return vec![Entry::plain(
+            Action::CastSearch,
+            c.text("menu_cast_find"),
+            true,
+        )];
+    }
     let mut items: Vec<Entry> = if state.casting {
         vec![Entry::plain(
             Action::CastStop,

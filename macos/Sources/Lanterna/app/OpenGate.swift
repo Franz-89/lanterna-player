@@ -9,8 +9,21 @@ struct OpenGate: Equatable {
 
     var isLoading: Bool { pending > 0 }
 
-    /// An open was handed to the player.
-    mutating func began() { pending += 1 }
+    /// The requests that have not reached the player yet.
+    private(set) var unsent = 0
+
+    /// A file was asked for.
+    mutating func began() {
+        pending += 1
+        unsent += 1
+    }
+
+    /// A request reached the player, or was refused without reaching it.
+    mutating func sent() { unsent = max(unsent - 1, 0) }
+
+    /// The player could not open what reached it. Trying made it give up on what it was preparing (a Blender file),
+    /// which then never reports: only the requests still on their way are waited for.
+    mutating func refusedByPlayer() { pending = min(pending, unsent) }
 
     /// An open was refused or failed, or playback failed.
     mutating func settled() { pending = max(pending - 1, 0) }

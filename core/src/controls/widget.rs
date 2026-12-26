@@ -14,6 +14,8 @@ pub enum WidgetId {
     Elapsed,
     Seek,
     Total,
+    /// The compact window: opens or closes the text of the speech.
+    Transcript,
     Subtitles,
     /// Pictures: switches between the whole picture and its actual size.
     Zoom,
@@ -49,13 +51,15 @@ pub enum WidgetId {
     NextPlay,
     /// The empty window: opens a file.
     OpenFile,
+    /// The empty window: opens the panel that converts files.
+    Convert,
     /// The empty window: a recent file, by its row.
     Recent(u8),
 }
 
 impl WidgetId {
     /// The controls of the bar, in the order that decides which one takes the focus of a control that goes away.
-    pub const BAR: [WidgetId; 24] = [
+    pub const BAR: [WidgetId; 25] = [
         WidgetId::Previous,
         WidgetId::PlayPause,
         WidgetId::Next,
@@ -64,6 +68,7 @@ impl WidgetId {
         WidgetId::Elapsed,
         WidgetId::Seek,
         WidgetId::Total,
+        WidgetId::Transcript,
         WidgetId::Subtitles,
         WidgetId::Zoom,
         WidgetId::Rotate,
@@ -83,7 +88,7 @@ impl WidgetId {
     ];
 
     pub const fn is_empty_state(self) -> bool {
-        matches!(self, Self::OpenFile | Self::Recent(_))
+        matches!(self, Self::OpenFile | Self::Convert | Self::Recent(_))
     }
 
     /// The buttons above the bar.
@@ -105,6 +110,7 @@ impl WidgetId {
         matches!(
             self,
             Self::Subtitles
+                | Self::Transcript
                 | Self::Motion
                 | Self::Slideshow
                 | Self::Info

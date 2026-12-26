@@ -2,6 +2,7 @@
 //! missing. The folders of the feature are the test's own.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -58,9 +59,12 @@ impl PlayerListener for Window {
     fn on_model_refused(&self, _: Option<String>) {}
 }
 
-struct Host {
+pub(crate) struct Host {
     settings: Mutex<Settings>,
-    said: Mutex<Vec<SpeechMessage>>,
+    pub(crate) said: Mutex<Vec<SpeechMessage>>,
+    pub(crate) changed: Mutex<Vec<bool>>,
+    asked: Mutex<Vec<u64>>,
+    withdrawn: Mutex<Vec<u64>>,
 }
 
 impl SpeechHost for Host {
@@ -79,7 +83,12 @@ impl SpeechHost for Host {
     fn message(&self, message: SpeechMessage, _: SpeechSeverity) {
         lock(&self.said).push(message);
     }
-    fn ask(&self, _: u64, _: SpeechAnswers, _: String, _: Option<String>) {}
+    fn ask(&self, id: u64, _: SpeechAnswers, _: String, _: Option<String>) {
+        lock(&self.asked).push(id);
+    }
+    fn ask_withdraw(&self, id: u64) {
+        lock(&self.withdrawn).push(id);
+    }
     fn confirm_delete(&self, _: u64) {}
     fn settings_changed(&self) {}
     fn track_title(&self, translated: bool, language: Option<String>) -> String {
@@ -88,16 +97,20 @@ impl SpeechHost for Host {
     fn auto_ask(&self, _: u64, _: String, _: String) {}
     fn auto_withdraw(&self, _: u64) {}
     fn working_changed(&self, _: bool) {}
+    fn transcript_changed(&self, another_file: bool) {
+        lock(&self.changed).push(another_file);
+    }
+    fn transcript_announce(&self, _: String) {}
 }
 
 /// The number of the file load is one for the whole application: one player at a time.
 static ONE: Mutex<()> = Mutex::new(());
 
-struct Bench {
-    dir: tempfile::TempDir,
+pub(crate) struct Bench {
+    pub(crate) dir: tempfile::TempDir,
     player: Arc<Player>,
-    host: Arc<Host>,
-    controller: Arc<SpeechController>,
+    pub(crate) host: Arc<Host>,
+    pub(crate) controller: Arc<SpeechController>,
     window: Arc<Mutex<Option<Arc<SpeechController>>>>,
     loaded: mpsc::Receiver<MediaInfo>,
     tracks: Arc<Mutex<Vec<Track>>>,
@@ -113,7 +126,7 @@ impl Drop for Bench {
 }
 
 /// Ten seconds of silence.
-fn write_sound(path: &Path) {
+pub(crate) fn write_sound(path: &Path) {
     let samples = vec![0u8; 8000 * 2 * 10];
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + samples.len() as u32).to_le_bytes());
@@ -134,7 +147,7 @@ fn write_sound(path: &Path) {
     std::fs::write(path, wav).unwrap();
 }
 
-fn bench() -> Option<Bench> {
+pub(crate) fn bench() -> Option<Bench> {
     let mpv = std::env::var("LANTERNA_MPV_DLL")
         .unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
     if !Path::new(&mpv).exists() {
@@ -171,6 +184,9 @@ fn bench() -> Option<Bench> {
     let host = Arc::new(Host {
         settings: Mutex::new(settings),
         said: Mutex::default(),
+        changed: Mutex::default(),
+        asked: Mutex::default(),
+        withdrawn: Mutex::default(),
     });
     let dirs = Dirs {
         models: dir.path().join("models"),
@@ -194,7 +210,7 @@ fn bench() -> Option<Bench> {
 
 impl Bench {
     /// Subtitles generated earlier for `media`, up to its first five seconds.
-    fn saved_for(&self, media: &Path) {
+    pub(crate) fn saved_for(&self, media: &Path) {
         let key = cache_key_for_file(media, 0, "auto").unwrap();
         let folder = self.dir.path().join("subtitles");
         let mut cache = SubtitleCache::open(&folder, &key, media);
@@ -206,7 +222,7 @@ impl Bench {
         cache.add_chunk((0.0, 5.0), vec![cue]).unwrap();
     }
 
-    fn open(&self, media: &Path) {
+    pub(crate) fn open(&self, media: &Path) {
         self.controller.opening();
         lock(&self.tracks).clear();
         self.player
@@ -217,12 +233,13 @@ impl Bench {
             path: info.path,
             duration: info.duration,
             speech: true,
+            transcript: true,
             tracks: info.tracks,
         });
         self.controller.state_changed();
     }
 
-    fn wait(&self, what: &str, done: impl Fn(&Bench) -> bool) {
+    pub(crate) fn wait(&self, what: &str, done: impl Fn(&Bench) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !done(self) {
             assert!(
@@ -328,4 +345,58 @@ fn a_subtitle_is_not_looked_for_in_the_file_the_player_went_to_by_itself() {
         })
         .collect();
     assert_eq!(answered, [2]);
+}
+
+/// A question of a run, and the thread that waits for its answer.
+fn asked_by_a_run(stop: &Arc<AtomicBool>) -> (Question, std::thread::JoinHandle<bool>) {
+    let events = Events::new();
+    let platform = MacPlatform::new(Arc::clone(&events), None);
+    let stop = Arc::clone(stop);
+    let asker = std::thread::spawn(move || {
+        use lanterna_core::speech::platform::{Ask, Platform};
+        let ask = Ask {
+            session: 1,
+            translation: false,
+            kind: AskKind::Download,
+            text: "Download?".into(),
+        };
+        platform.ask(ask, &stop)
+    });
+    let question = loop {
+        if let Some(SpeechEvent::Ask { question, .. }) = events.take().pop() {
+            break question;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    (question, asker)
+}
+
+/// Another file is opened while the question is on screen: it closes. One that was answered is
+/// left alone.
+#[test]
+fn a_question_closes_when_the_run_that_asks_is_stopped() {
+    let Some(bench) = bench() else { return };
+    let shared = &bench.controller.shared;
+    let stop = Arc::new(AtomicBool::new(false));
+    let (question, asker) = asked_by_a_run(&stop);
+    shared.ask(question);
+    let id = lock(&bench.host.asked)[0];
+    assert!(lock(&bench.host.withdrawn).is_empty());
+    stop.store(true, Ordering::SeqCst);
+    let end = Instant::now() + Duration::from_secs(10);
+    while lock(&bench.host.withdrawn).is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(*lock(&bench.host.withdrawn), [id]);
+    assert!(!asker.join().unwrap());
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (question, asker) = asked_by_a_run(&stop);
+    shared.ask(question);
+    let answered = lock(&bench.host.asked)[1];
+    bench.controller.answer(answered, true);
+    assert!(asker.join().unwrap());
+    stop.store(true, Ordering::SeqCst);
+    std::thread::sleep(WITHDRAW_POLL * 3);
+    assert_eq!(*lock(&bench.host.withdrawn), [id]);
 }

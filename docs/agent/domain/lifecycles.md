@@ -13,7 +13,7 @@ PURPOSE: the three flows whose order and states every app depends on. The code l
 ENTRY:
 - player: core/src/engine/player.rs (`Player`) with load.rs, events.rs, state.rs, types.rs in core/src/engine/player/.
 - cast: core/src/cast/machine.rs (`Machine`), driven by core/src/cast/session.rs (`Cast`, `State`), which each app feeds and whose `Here` actions it carries out.
-- speech: core/src/speech/worker.rs (the whole run), generation.rs (`run_generation`), helpers coord.rs (`Claim`, `Feed`), planner.rs, process.rs.
+- speech: core/src/speech/runner.rs (start and stop), core/src/speech/worker.rs (the whole run), generation.rs (`run_generation`), helpers coord.rs (`Claim`, `Feed`), planner.rs, process.rs.
 FLOW:
 - Player (one file at a time, two threads: API caller and the event thread):
 1. `Player::load` → `Shared::load_file`: Insta360 plan if any, mpv `loadfile … replace`, `FileCtx.generation += 1` (work of a superseded load is discarded), projection detection thread started.
@@ -35,7 +35,7 @@ FLOW:
 5. Poll errors: `POLL_ERRORS_TO_LOSE` (2) in a row → `Leave::Lost`; a load error → `Leave::LoadFailed`; play/pause/seek errors → `Effect::CommandFailed`; `NoConnection` → notice (and Phase::Error if it never played); subtitle unavailable → notice.
 6. `reload(now)` (another audio/subtitle track) resets to Waiting with `reloading = true`. After any `Leave` the machine is done and ignores events. `plan_notice(reasons)` adds `Notice::ColorsDiffer` for lossy HDR-to-SDR plans.
 - Speech generation run (one per file and spoken language, thread `lanterna-speech` of core `worker.rs`):
-1. The controller (features/speech-controller) decides when and for which audio a run starts, that it ends with its file load, and what follows from its events; the driver takes the run number from `Feed::started` and calls `worker::spawn`; the run picks the model, checks components and asks for the download (features/speech-generation). However it ends, a panic included: server killed, `Feed::ended`, `Finished` as the last event.
+1. The controller (features/speech-controller) decides when and for which audio a run starts, that it ends with its file load, and what follows from its events; the driver hands it to `speech::runner::Runner`, which takes the run number from `Feed::started` and calls `worker::spawn`; the run picks the model, checks components and asks for the download (features/speech-generation). However it ends, a panic included: server killed, `Feed::ended`, `Finished` as the last event.
 2. `run_generation`: cache key from file + audio index + spoken tag → `Claim::new(key)` (the run becomes the only writer of that entry) → `Feed::entry` → open `SubtitleCache`; emits `Phase(Generating)`, `Progress(%)`, and `Track` if cached lines exist.
 3. Loop: `planner::next_chunk` (ahead of the position first, then the rest) → `extract` WAV (120 s timeout, one retry) → `start_server` on demand (180 s to load the model) → `transcribe` (300 s) → write chunk through `Claim::write` (skipped when stopped or replaced) → `Feed::grew` → `Progress`, `Track`.
 4. Nothing left ahead: `Phase(Waiting)`; the server stops after `IDLE_STOP_SECS` (60 s) idle; position moving makes a new chunk appear (poll every 250 ms). All covered: `mark_complete`, progress 100, `Complete`.

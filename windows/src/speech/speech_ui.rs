@@ -1,5 +1,5 @@
 //! Generated and translated subtitles on the application side. What to do is decided by
-//! [`lanterna_core::speech::controller`]: this file tells it what happens, carries out what it asks
+//! [`lanterna_core::subtitles::controller`]: this file tells it what happens, carries out what it asks
 //! for, and owns the words (`words.rs`) and the dialogs. Everything here is quick; the work runs on the
 //! threads of the core and only sends events.
 
@@ -7,11 +7,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core::speech::catalog;
-use lanterna_core::speech::controller::{
+use lanterna_core::speech::model_policy;
+use lanterna_core::speech::runner::Runner;
+use lanterna_core::subtitles::controller::{
     Abilities, Action, Controller, Input, Media, Playback, PlayerWork, Surroundings,
 };
-use lanterna_core::speech::driver::Driver;
-use lanterna_core::speech::model_policy;
+use lanterna_core::subtitles::driver::Driver;
+use lanterna_core::transcript::controller::{Input as TranscriptInput, Owner, owner};
 use lanterna_core::{MediaInfo, MediaProfile, Track};
 use windows::Win32::Foundation::HWND;
 
@@ -24,7 +26,7 @@ use crate::speech::{self, Dirs, Phase, SpeechEvent, TPhase, TranslateEvent, gpu,
 use crate::strings::{self, Key};
 use crate::video::engine::{CoreEvent, Events};
 
-mod words;
+pub(crate) mod words;
 
 pub(crate) struct SpeechUi {
     controller: Controller,
@@ -50,6 +52,16 @@ impl SpeechUi {
         self.driver.dirs()
     }
 
+    /// The one runner of the window: the transcript of an audio file uses it too.
+    pub(crate) fn runner(&mut self) -> &mut Runner<WindowsPlatform> {
+        self.driver.runner()
+    }
+
+    /// The models are being deleted.
+    pub(crate) fn deleting(&self) -> bool {
+        self.controller.deleting()
+    }
+
     /// An automatic translation is on and what is being watched is not translated yet.
     pub(crate) fn working(&self) -> bool {
         self.controller.working()
@@ -68,11 +80,20 @@ impl App {
 
     /// The settings, the panels or the cast changed.
     pub(crate) fn speech_surroundings_changed(&mut self) {
+        self.subtitle_surroundings();
+        self.transcript_surroundings();
+    }
+
+    /// What surrounds the subtitles, the transcript's use of the models included.
+    pub(crate) fn subtitle_surroundings(&mut self) {
+        let busy = self.transcript.busy();
+        self.transcript.reported_busy = busy;
         let around = Surroundings {
             settings: &self.settings,
             interface: strings::language().code(),
             casting: self.cast_active(),
             panel_open: self.settings_open,
+            models_in_use: busy,
         };
         let actions = self.speech.controller.on(Input::Surroundings(around));
         self.speech_do(actions);
@@ -105,12 +126,14 @@ impl App {
     pub(crate) fn speech_opening(&mut self) {
         let file = speech::file_changed();
         self.speech_tell(Input::Opening { file });
+        self.transcript_tell(TranscriptInput::Opening { file });
     }
 
     /// The file asked for does not open: the one before plays on, if there was one.
     pub(crate) fn speech_open_refused(&mut self) {
         let loading = self.loading;
         self.speech_tell(Input::OpenRefused { loading });
+        self.transcript_tell(TranscriptInput::OpenRefused { loading });
     }
 
     pub(crate) fn speech_loaded(&mut self, info: &MediaInfo) {
@@ -122,17 +145,26 @@ impl App {
             tracks: info.tracks.clone(),
         };
         let file = speech::file_changed();
-        self.speech_tell(Input::Loaded {
+        let loaded = Input::Loaded {
             file,
             media,
             loading: false,
-        });
+        };
+        // The feature whose runs stop is told first: the other one may then start its own.
+        if MediaProfile::for_info(info).transcript {
+            self.speech_tell(loaded);
+            self.transcript_loaded(file, info);
+        } else {
+            self.transcript_loaded(file, info);
+            self.speech_tell(loaded);
+        }
     }
 
     /// Nothing is loaded any more.
     pub(crate) fn speech_closed(&mut self) {
         let file = speech::file_changed();
         self.speech_tell(Input::Closed { file });
+        self.transcript_closed(file);
     }
 
     pub(crate) fn speech_tracks_changed(&mut self, tracks: &[Track]) {
@@ -154,14 +186,23 @@ impl App {
         }
         let actions = self.speech.controller.on(Input::Playback(playback));
         self.speech_do(actions);
+        self.transcript_state();
     }
 
     pub(crate) fn on_speech_event(&mut self, event: SpeechEvent) {
-        self.speech_tell(Input::Event(event));
+        match owner(&event) {
+            Owner::Subtitles => self.speech_tell(Input::Event(event)),
+            Owner::Transcript => self.transcript_event(event),
+            Owner::Both => {
+                self.speech_tell(Input::Event(event.clone()));
+                self.transcript_event(event);
+            }
+        }
     }
 
     /// The window is closing: nothing may keep running.
     pub(crate) fn speech_shutdown(&mut self) {
+        self.transcript_tell(TranscriptInput::Shutdown);
         self.speech_tell(Input::Shutdown);
     }
 
@@ -191,6 +232,9 @@ impl App {
                 Action::ConfirmDelete => self.speech_confirm_delete(),
                 Action::Working(_) => self.sync_working(),
             }
+        }
+        if self.speech.deleting() != self.transcript.reported_deleting {
+            self.transcript_surroundings();
         }
     }
 
@@ -257,7 +301,7 @@ impl App {
 
     /// A question about the open file waits for its answer.
     pub(crate) fn speech_asks(&self) -> bool {
-        self.speech.controller.asks()
+        self.speech.controller.asks() || self.transcript.asks()
     }
 
     /// Bytes the speech models use on the disk.

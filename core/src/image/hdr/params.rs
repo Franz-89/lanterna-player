@@ -213,12 +213,17 @@ pub(super) fn is_apple_gain_map(xmp: &[String]) -> bool {
     xmp.iter().any(|p| p.contains(APPLE_AUX_TYPE))
 }
 
-/// The numbers of an Apple gain map: the headroom its own XMP gives, else `maker_headroom` (from
-/// the MakerNote of the photo).
+/// The numbers of the gain map whose XMP says it is Apple's: see [`apple_numbers`].
 pub(super) fn from_apple(xmp: &[String], maker_headroom: Option<f64>) -> Option<GainMapParams> {
     if !is_apple_gain_map(xmp) {
         return None;
     }
+    apple_numbers(xmp, maker_headroom)
+}
+
+/// The numbers of an Apple gain map: the headroom the XMP gives, else `maker_headroom` (from the
+/// MakerNote of the photo).
+pub(super) fn apple_numbers(xmp: &[String], maker_headroom: Option<f64>) -> Option<GainMapParams> {
     let own = xmp.iter().find_map(|p| {
         value(p, "HDRGainMap:HDRGainMapHeadroom")
             .or_else(|| value(p, "HDRGainMapHeadroom"))

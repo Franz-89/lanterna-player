@@ -40,15 +40,20 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use device_watch::{DeviceStep, DeviceWatch};
 pub use edit::{EditEnd, EditSave, EditStart, EditState};
+pub use host_subtitles::{HostSubtitleLine, HostSubtitles};
+use host_subtitles::{Shows, SubtitleShow};
 pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
 pub use subtitle_style::subtitle_pos_for_inset;
+use subtitles::SECONDARY_SCALE;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 pub use transport::{
-    VOLUME_MAX, VOLUME_NORMAL, check_open, check_open_files, step_volume, volume_limit,
+    VOLUME_MAX, VOLUME_NORMAL, VolumeChange, check_open, check_open_files, mute_locked,
+    step_volume, volume_change, volume_limit, volume_locked, volume_unmutes,
 };
 
 const HOOK_PRELOADED: &str = "on_preloaded";
@@ -64,17 +69,20 @@ const RESUME_GUARD: Duration = Duration::from_secs(3);
 mod bitstream;
 mod blend_open;
 mod clip_steps;
+mod device_watch;
 mod dialogue;
 mod edit;
 mod events;
 mod give_way;
 mod hand_over;
 mod hdr;
+mod host_subtitles;
 mod image_info;
 mod image_view;
 mod level;
 mod load;
 mod log_colors;
+mod look_motion;
 mod media_info;
 mod mirror;
 mod model_view;
@@ -258,6 +266,7 @@ impl Player {
             opt("gpu-shader-cache-dir", &shader_cache.to_string_lossy()),
             opt("volume", &config.settings.volume.to_string()),
             opt("terminal", "no"),
+            opt("screenshot-png-compression", still::PNG_COMPRESSION),
         ];
         match config.wid {
             _ if config.render_api => {
@@ -353,6 +362,7 @@ impl Player {
             volume: Mutex::new(VolumeFade::new(f64::from(volume))),
             state: Mutex::new(state),
             subtitle_bottom: AtomicI64::new(-1),
+            subtitle_show: Mutex::new(SubtitleShow::default()),
             bitstream_declined: AtomicBool::new(false),
             output_is_bitstream: AtomicBool::new(false),
             file: Mutex::new(FileCtx::default()),
@@ -381,6 +391,7 @@ impl Player {
                 track: None,
                 dynamic: None,
             }),
+            look: Mutex::default(),
             v360_apply: Mutex::new(()),
             still_options: Mutex::default(),
             still_drawn: AtomicBool::new(false),
@@ -452,6 +463,33 @@ impl Player {
     /// Latest state snapshot.
     pub fn state(&self) -> PlaybackState {
         lock(&self.shared.state).clone()
+    }
+
+    /// The files of what is open and the `ffmpeg` stream of the sound track being heard, as
+    /// [`crate::convert::Session::set_open_file`] takes them; `None` when nothing is open. A split
+    /// recording has every part, anything else one file. The stream is `None` when no track is
+    /// heard, or one that comes from another file.
+    pub fn heard_audio(&self) -> Option<(Vec<PathBuf>, Option<i64>)> {
+        let shared = self.alive().ok()?;
+        let path = PathBuf::from(lock(&shared.state).path.clone()?);
+        let mut paths = lock(&shared.file).joined_parts.clone();
+        // Else what was joined before is not what is open now.
+        if !paths.contains(&path) {
+            paths = vec![path];
+        }
+        let tracks = shared.mpv.get_property_node("track-list").ok()?;
+        let flag = |track: &MpvNode, key| track.get(key).and_then(MpvNode::as_bool) == Some(true);
+        let stream = tracks
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .find(|track| {
+                track.get("type").and_then(MpvNode::as_str) == Some("audio")
+                    && flag(track, "selected")
+            })
+            .filter(|track| !flag(track, "external"))
+            .and_then(|track| track.get("ff-index").and_then(MpvNode::as_i64));
+        Some((paths, stream))
     }
 
     /// Test hook: behaves as if the speed check had just found this PC too slow for the loaded

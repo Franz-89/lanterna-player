@@ -29,6 +29,18 @@ pub fn wanted_flags(keep: Option<KeepAwake>) -> Option<Flags> {
     }
 }
 
+/// Whether a picture moves in the window: a video, an animation, a slideshow.
+pub fn plays_picture(controller: &Controller) -> bool {
+    let st = controller.state();
+    // The controller keeps the last file that opened, also once it has ended or the next has failed.
+    st.path.is_some()
+        && controller.media().is_some_and(|info| {
+            let profile = MediaProfile::for_info(&info);
+            let motion = st.picture_in_motion();
+            keep_awake(true, profile, st.paused, st.eof_reached, motion) == Some(KeepAwake::Display)
+        })
+}
+
 struct Inner {
     app: gtk::Application,
     window: gtk::Window,
@@ -73,7 +85,16 @@ impl Inhibitor {
             match update {
                 Update::Opening => inner.has_media.set(false),
                 Update::Loaded(info) => inner.loaded(info),
-                Update::State | Update::Ended(_) | Update::Failed(_) | Update::Error(_) => {}
+                // A refusal leaves the file that plays in place: it holds the session as before.
+                Update::OpenFailed { failure, .. } if failure.keeps_file() => {
+                    inner.has_media.set(controller.media().is_some())
+                }
+                Update::State
+                | Update::Ended(_)
+                | Update::Failed(_)
+                | Update::Error(_)
+                | Update::PlayFailed { .. }
+                | Update::OpenFailed { .. } => {}
                 _ => return,
             }
             inner.update(controller);

@@ -2,40 +2,8 @@ import XCTest
 import LanternaCore
 @testable import Lanterna
 
-/// The look maths is the core's (tested there); these check what the bridge hands to Swift.
+/// The look motion and maths are the core's (tested there); these check what the bridge hands to Swift.
 final class LookBridgeTests: XCTestCase {
-    func testAMouseDragTurnsTheViewAndCoastsOnARelease() {
-        let drag = LookDrag.begin(x: 0, y: 0)
-        XCTAssertNil(drag.moved(x: 0, y: 0, now: 0, fov: 90, width: 1920, height: 1080), "no movement, no turn")
-        var total = 0.0
-        for i in 1...10 {
-            let angles = drag.moved(x: Double(i) * 20, y: 0, now: Double(i) * 0.01, fov: 90, width: 1920, height: 1080)
-            total += angles?.dyaw ?? 0
-        }
-        XCTAssertEqual(total, -10 * 20 * 90 / 1920, accuracy: 1e-9, "the scene follows the pointer")
-        XCTAssertNotNil(drag.release(now: 0.105))
-        XCTAssertNil(drag.release(now: 0.5), "a pause before the release leaves no inertia")
-    }
-
-    func testTheInertiaRunsOutAndEndsWithNoSpeed() {
-        var v: LookInertia? = LookInertia(vyaw: 300, vpitch: 0)
-        var steps = 0
-        while let current = v, steps < 1000 {
-            v = lookInertiaStep(inertia: current, dt: 1.0 / 60).next
-            steps += 1
-        }
-        XCTAssertNil(v)
-        XCTAssertGreaterThan(steps, 10)
-    }
-
-    func testTheViewReturnsTheShortWayRound() {
-        let from = ViewState(yaw: 170, pitch: 0, roll: 0, fov: 90), to = ViewState(yaw: -170, pitch: 10, roll: 0, fov: 60)
-        let mid = lookLerpView(from: from, to: to, t: 0.5)
-        XCTAssertEqual(abs(mid.yaw), 180, accuracy: 1e-9)
-        XCTAssertEqual(mid.pitch, 5, accuracy: 1e-9)
-        XCTAssertEqual(mid.fov, 75, accuracy: 1e-9)
-    }
-
     func testTheCompassNumbers() {
         XCTAssertEqual(lookHeadingDegrees(yaw: -90), 270)
         XCTAssertEqual(lookFovDegrees(fov: 500), 120)
@@ -45,21 +13,26 @@ final class LookBridgeTests: XCTestCase {
         let c = lookConstants()
         XCTAssertEqual(c.keyStepDeg, 15)
         XCTAssertEqual(c.zoomStep, 1.1)
-        XCTAssertEqual(c.resetSeconds, 0.25)
     }
 }
 
 final class OrientGeometryTests: XCTestCase {
-    func testTheSceneHasTwoClosedRingsAndSixArmsFarthestFirst() {
-        let scene = orientScene(yaw: 37, pitch: -23, roll: 11)
-        for ring in [scene.horizon, scene.meridian] {
-            XCTAssertEqual(ring.first!.x, ring.last!.x, accuracy: 1e-9)
-            XCTAssertEqual(ring.first!.y, ring.last!.y, accuracy: 1e-9)
-            XCTAssertEqual(ring.first!.z, ring.last!.z, accuracy: 1e-9)
-            XCTAssertEqual(ring.count, 73)
+    func testThePlanStartsWithTheGlowAndEndsWithTheCentreDot() {
+        let plan = orientPlan(yaw: 37, pitch: -23, roll: 11, diameter: 64, hot: false)
+        guard case .glow = plan.first else { return XCTFail("the first shape is the glow") }
+        guard case .disc(_, _, _, .text, _) = plan.last else { return XCTFail("the last shape is the centre dot") }
+        let letters = plan.filter { shape in
+            if case .letter = shape { return true }
+            return false
         }
-        XCTAssertEqual(scene.arms.count, 6)
-        XCTAssertEqual(scene.arms.map(\.end.z), scene.arms.map(\.end.z).sorted())
+        XCTAssertEqual(letters.count, 1, "one front letter")
+    }
+
+    func testTheHoverDiscComesFirstOnlyWhenHot() {
+        let cold = orientPlan(yaw: 0, pitch: 0, roll: 0, diameter: 64, hot: false)
+        let hot = orientPlan(yaw: 0, pitch: 0, roll: 0, diameter: 64, hot: true)
+        XCTAssertEqual(hot.count, cold.count + 1)
+        guard case .disc(_, _, _, .hoverBg, _) = hot.first else { return XCTFail("the hover disc comes first") }
     }
 
     func testPlacementAndHitShape() {

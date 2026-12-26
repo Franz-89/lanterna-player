@@ -55,7 +55,7 @@ pub struct ControllerConfig {
     /// There is an `ffmpeg`. Without one only a file the TV plays as it is can be cast: any other fails with
     /// [`CastError::NoFfmpeg`] before the TV is told anything. Default true.
     pub has_ffmpeg: bool,
-    /// Encoders available on this PC, from [`EncoderCaps::probe`] (probe once; the UI caches it).
+    /// Encoders available on this PC, from [`shared_caps`](crate::media::encoders::shared_caps), which keeps them.
     pub encoders: EncoderCaps,
     /// Called every time `ffmpeg` is started for a live stream, with the command line (for logs and tools).
     pub on_ffmpeg: Option<FfmpegObserver>,

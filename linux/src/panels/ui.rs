@@ -18,6 +18,7 @@ use crate::panels::about;
 use crate::panels::about::AboutPanel;
 use crate::panels::about::licences::discover_licences;
 use crate::panels::about::licences::licence_bases;
+use crate::panels::convert;
 use crate::panels::gear;
 use crate::panels::panel::Panel;
 use crate::panels::playlist;
@@ -44,6 +45,7 @@ pub(crate) enum PanelPart {
     Shortcuts(shortcuts::Part),
     Playlist(playlist::Part),
     Gear(gear::Part),
+    Convert(convert::Part),
 }
 
 fn open_path(path: &Path) {
@@ -224,6 +226,13 @@ impl Inner {
     /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
     pub(crate) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
         let was_open = std::mem::replace(&mut self.s.borrow_mut().panel_open, true);
+        if was_open
+            && self
+                .layer
+                .read(|m| matches!(m.panel, Some(Panel::Convert(_))))
+        {
+            self.convert_panel_left();
+        }
         // Another panel takes the slot: the statistics stop being read and the picture
         // information is no longer the open panel.
         self.stop_statistics_poll();
@@ -231,6 +240,8 @@ impl Inner {
         self.focus_clear();
         self.set_hot(None);
         self.hide_tooltip();
+        // The panel is open by now: nothing of the transcript stays hot, nor its tooltip.
+        self.transcript_hover(None);
         self.s.borrow_mut().panel_pressed = None;
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let top = self.panel_top();
@@ -243,6 +254,8 @@ impl Inner {
             m.panel = Some(panel);
             m.panel_open = true;
         });
+        // The buttons are under the panel: what they counted stands still.
+        self.series_prompts_covered();
         if !was_open {
             self.animate(Target::Panel, 1.0, theme::SETTINGS_FADE);
         }
@@ -266,7 +279,13 @@ impl Inner {
             && !crate::pip::is_pip()
             && self.profile().gear;
         self.s.borrow_mut().gear_status = None;
+        let convert = self
+            .layer
+            .read(|m| matches!(m.panel, Some(Panel::Convert(_))));
         self.layer.with(|m| m.panel_open = false);
+        if convert && self.convert_panel_left() && self.empty.is_shown() {
+            self.empty.focus_convert();
+        }
         if gear_ring {
             self.focus_gear_button();
         }

@@ -5,6 +5,7 @@ use lanterna_core::panels::gear::gear_width;
 use lanterna_core::panels::{close_rect, scroll_thumb, viewport_height};
 
 use super::about::AboutPanel;
+use super::convert::ConvertPanel;
 use super::gear::GearPanel;
 use super::photo_edit::EditUi;
 use super::playlist::PlaylistPanel;
@@ -25,6 +26,8 @@ pub enum Panel {
     Gear(GearPanel),
     /// The photo editor.
     Edit(Box<EditUi>),
+    /// The panel that converts files.
+    Convert(Box<ConvertPanel>),
 }
 
 impl Panel {
@@ -43,6 +46,7 @@ impl Panel {
                 p.panel.set_height(height);
                 p.height = height;
             }
+            Panel::Convert(p) => p.set_size(theme::SETTINGS_W, height),
         }
     }
 
@@ -65,6 +69,7 @@ impl Panel {
             Panel::Playlist(p) => p.height,
             Panel::Gear(p) => p.height(),
             Panel::Edit(p) => p.height,
+            Panel::Convert(p) => p.height,
         }
     }
 
@@ -76,6 +81,7 @@ impl Panel {
             Panel::Playlist(l) => crate::panels::playlist::draw(l, p),
             Panel::Gear(g) => crate::panels::gear::draw::draw(g, p),
             Panel::Edit(e) => crate::panels::photo_edit::draw::draw_edit(p, e),
+            Panel::Convert(c) => crate::panels::convert::draw(c, p),
         }
     }
 }

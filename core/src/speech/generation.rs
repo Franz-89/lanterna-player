@@ -17,7 +17,7 @@ use super::catalog::WhisperModel;
 use super::coord::{Claim, Feed};
 use super::planner::{self, PlanRequest};
 use super::process::{ExtractError, IDLE_STOP_SECS};
-use super::sidecar;
+use super::request::{Completed, OnComplete, Phrases};
 use super::source::spoken_tag;
 use super::whisper::{self, Transcript};
 
@@ -43,6 +43,10 @@ pub struct GenerationConfig<'a> {
     pub audio_index: u32,
     /// ISO 639-1 code the user fixed, or `None` to detect.
     pub language: Option<&'a str>,
+    /// The longest line wanted, in characters; `None` leaves it to the recognizer.
+    pub max_line: Option<u32>,
+    /// Shapes the lines of a text read on its own; `None` keeps those of a subtitle.
+    pub phrases: Option<Phrases>,
     pub model: WhisperModel,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: &'a AtomicU64,
@@ -50,9 +54,8 @@ pub struct GenerationConfig<'a> {
     /// Tells the translations that follow the text when it grows; `feed_run` is this run's number in it.
     pub feed: &'a Feed,
     pub feed_run: u64,
-    /// Copy the finished subtitles next to the video (`Settings::save_subtitles_next_to_video`; a change
-    /// applies to the next run).
-    pub save_next_to_video: bool,
+    /// Told when the run completes with lines.
+    pub on_complete: Option<&'a OnComplete>,
 }
 
 /// The two phases the loop itself reports (the app reports the ones before it).
@@ -132,9 +135,11 @@ pub trait GenerationRuntime {
         port: u16,
         wav: &[u8],
         language: Option<&str>,
+        max_line: Option<u32>,
+        phrases: Option<(Phrases, f64)>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
-        whisper::transcribe(port, wav, language, timeout)
+        whisper::transcribe(port, wav, language, max_line, phrases, timeout)
     }
 
     /// The clock the loop measures idle time and recognition speed with.
@@ -269,13 +274,14 @@ pub fn run_generation(
                     Some(Ok(())) => config.feed.grew(),
                 }
                 emit(GenerationEvent::Progress(100));
-                if !cache.cues().is_empty() {
-                    sidecar::save_complete(
-                        config.save_next_to_video,
-                        cache.srt_path(),
-                        config.media,
-                        cache.language().or(config.language),
-                    );
+                if !cache.cues().is_empty()
+                    && let Some(told) = config.on_complete
+                {
+                    told(Completed {
+                        srt: cache.srt_path(),
+                        media: config.media,
+                        language: cache.language().or(config.language),
+                    });
                 }
                 return GenerationOutcome::Complete;
             }
@@ -354,23 +360,29 @@ pub fn run_generation(
             .or(cache.locked_language())
             .map(str::to_string);
         let began = runtime.now();
-        let transcript =
-            match runtime.transcribe(server_port, &wav, language.as_deref(), TRANSCRIBE_TIMEOUT) {
-                Ok(t) => t,
-                Err(_) if stopped() => return GenerationOutcome::Cancelled,
-                Err(e) => {
-                    failures += 1;
-                    log::warn!("speech: recognition failed ({failures}): {e}");
-                    if failures >= 2 {
-                        return GenerationOutcome::Failed(GenerationFailure::Engine);
-                    }
-                    // Start the server again for the second try, on the processor.
-                    runtime.stop_server();
-                    runtime.fallback_to_cpu();
-                    port = None;
-                    continue;
+        let transcript = match runtime.transcribe(
+            server_port,
+            &wav,
+            language.as_deref(),
+            config.max_line,
+            config.phrases.map(|limits| (limits, end - start)),
+            TRANSCRIBE_TIMEOUT,
+        ) {
+            Ok(t) => t,
+            Err(_) if stopped() => return GenerationOutcome::Cancelled,
+            Err(e) => {
+                failures += 1;
+                log::warn!("speech: recognition failed ({failures}): {e}");
+                if failures >= 2 {
+                    return GenerationOutcome::Failed(GenerationFailure::Engine);
                 }
-            };
+                // Start the server again for the second try, on the processor.
+                runtime.stop_server();
+                runtime.fallback_to_cpu();
+                port = None;
+                continue;
+            }
+        };
         failures = 0;
         chunks += 1;
         let took = runtime.now().saturating_duration_since(began).as_secs_f64();
@@ -443,28 +455,43 @@ pub fn run_generation(
 /// A generated subtitle of a file, found in the cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedGeneration {
-    pub srt: std::path::PathBuf,
+    /// `None` when the entry has no lines: nothing was said in what it covers.
+    pub srt: Option<std::path::PathBuf>,
     pub language: Option<String>,
+    /// See [`SubtitleCache::percent`] and [`SubtitleCache::is_complete`].
+    pub percent: u8,
+    pub complete: bool,
 }
 
 /// Looks in the cache for the subtitles generated before for the audio stream `audio_index` of `media`
 /// in the spoken `language` (`None` is detection). `None` when the folder does not exist yet (the
-/// feature was never used), when the file has no cache key, or when the entry has no lines.
+/// feature was never used), when the file has no cache key, or when the entry covers nothing. An
+/// entry without lines has no SRT and, until it is complete, no language.
 pub fn lookup_generation_cache(
     subtitles_dir: &Path,
     media: &Path,
     audio_index: u32,
     language: Option<&str>,
+    duration: f64,
 ) -> Option<CachedGeneration> {
     subtitles_dir
         .is_dir()
         .then(|| cache_key_for_file(media, i64::from(audio_index), &spoken_tag(language)))
         .and_then(Result::ok)
         .map(|key| SubtitleCache::open(subtitles_dir, &key, media))
-        .filter(|cache| !cache.cues().is_empty())
-        .map(|cache| CachedGeneration {
-            srt: cache.srt_path().to_path_buf(),
-            language: cache.language().map(str::to_string),
+        .and_then(|cache| {
+            let complete = cache.is_complete(duration);
+            let percent = cache.percent(duration);
+            let lines = !cache.cues().is_empty();
+            (lines || complete || percent > 0).then(|| CachedGeneration {
+                srt: lines.then(|| cache.srt_path().to_path_buf()),
+                language: cache
+                    .language()
+                    .filter(|_| lines || complete)
+                    .map(str::to_string),
+                percent,
+                complete,
+            })
         })
 }
 

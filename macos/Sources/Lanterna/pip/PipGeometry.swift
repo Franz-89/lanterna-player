@@ -10,6 +10,15 @@ enum PipGeometry {
         CGSize(pipWindowSize(width: Double(width), aspect: Double(aspect), minWidth: Double(Theme.pipMinW), maxHeight: maxHeight.map { Double($0) }))
     }
 
+    /// The shape of the window: the forced aspect, else the video's; 16:9 when the picture fills any shape (360) or
+    /// nothing is known.
+    static func aspect(forced: CGFloat?, locked: Bool, video: CGSize?) -> CGFloat {
+        guard locked else { return 16.0 / 9.0 }
+        if let forced, forced > 0 { return forced }
+        guard let video, video.height > 0 else { return 16.0 / 9.0 }
+        return video.width / video.height
+    }
+
     /// The narrowest the window can get, still with the video's shape.
     static func minimumSize(aspect: CGFloat) -> CGSize {
         size(width: Theme.pipMinW, aspect: aspect)

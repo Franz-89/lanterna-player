@@ -77,6 +77,8 @@ fn the_shared_values_are_the_pinned_ones() {
     assert_eq!(BAR_FULL_MIN_W, 424.0);
     assert_eq!(AUDIO_WINDOW_DEFAULT_W, 660);
     assert_eq!(AUDIO_WINDOW_MIN_W, 432);
+    assert_eq!(AUDIO_PANEL_DEFAULT_H, 320);
+    assert_eq!(AUDIO_PANEL_MIN_H, 160);
     assert_eq!(OSD_W, 760.0);
     assert_eq!(OSD_PILL_SLACK, 4.0);
     assert_eq!(ORIENT_SIZE, 64.0);

@@ -141,19 +141,22 @@ final class PhoneRemoteIntegrationTests: XCTestCase {
         try await switchOn()
         let remote = controls.phoneRemote
         XCTAssertTrue(controls.settingsPanel?.remoteOpen ?? false)
-        let rows = remote.rows()
-        XCTAssertEqual(rows.map(\.id), [.remoteQr, .remoteAddress, .remoteCode, .remoteStop])
+        let scene = try XCTUnwrap(controls.settingsPanel?.panel?.content.scene)
+        func named(_ key: Key) -> PanelItem? { scene.items.first { $0.name == Strings.text(key) } }
         let address = remote.session!.address
-        XCTAssertEqual(rows[1].detail, address)
+        XCTAssertEqual(named(.remoteCopy)?.value, address)
         XCTAssertFalse(address.contains("?") || address.contains("@"))
         XCTAssertTrue(address.hasPrefix("http://127.0.0.1:"))
-        XCTAssertEqual(rows[3].detail, Strings.text(.remoteNoPhones))
+        XCTAssertEqual(named(.remoteStop)?.value, Strings.text(.remoteNoPhones))
+        XCTAssertEqual(named(.remoteCode)?.value, remote.session!.code)
         // The picture is the one of the address shown.
-        let qr = rows[0].qr!
-        XCTAssertEqual(qr.size, 33)
-        XCTAssertEqual(remote.session!.qr!.modules, qr.modules)
+        let picture = scene.items.compactMap { item -> (UInt32, [Bool])? in
+            if case .qr(let size, let modules) = item.kind { (size, modules) } else { nil }
+        }.first
+        XCTAssertEqual(picture?.0, 33)
+        XCTAssertEqual(remote.session!.qr!.modules, picture?.1)
         XCTAssertEqual(address, "http://127.0.0.1:\(base.port!)/r/\(remote.session!.code)/")
-        XCTAssertEqual(controls.settingsPanel?.panel?.content.model.focus, .row(1), "opens on copy, not on turn off")
+        XCTAssertEqual(scene.items.first { $0.focused }?.name, Strings.text(.remoteCopy), "opens on copy, not on turn off")
     }
 
     func testThePageIsServedAndAWrongCodeIsRefused() async throws {

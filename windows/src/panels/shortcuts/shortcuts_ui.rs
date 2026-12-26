@@ -2,9 +2,7 @@
 //! settings and the About panel, so opening one closes the others. The panel is built when it is
 //! first asked for, never at startup.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_ESCAPE, VK_F1, VK_OEM_COMMA, VK_RETURN, VK_SPACE,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F1, VK_OEM_COMMA};
 
 use crate::app::App;
 use crate::draw::Ui;
@@ -114,12 +112,6 @@ impl App {
 
     pub(crate) fn shortcuts_key(&mut self, vk: u16, mods: Mods) -> bool {
         let key = match vk {
-            v if (v == VK_SPACE.0 || v == VK_RETURN.0)
-                && !self.shortcuts_ref().is_some_and(|m| m.focus_visible) =>
-            {
-                // Only the focused Close button may be activated; without the ring the key does nothing.
-                return true;
-            }
             v if v == VK_ESCAPE.0 || (v == VK_F1.0 && !mods.primary && !mods.alt) => {
                 self.close_settings();
                 return true;

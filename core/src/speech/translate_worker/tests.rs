@@ -14,6 +14,7 @@ use crate::speech::runtime::Resolution;
 use crate::speech::source::TrackSource;
 use crate::speech::translate::TranslateFail;
 use crate::speech::{Cue, SubtitleCache, cache_key_for_file};
+use crate::subtitles::caller;
 
 const TWO_LINES: &str =
     "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:40,000 --> 00:00:41,000\nBye\n\n";
@@ -65,7 +66,7 @@ fn config(fake: &Fake, source: Source, duration: f64) -> Config<Fake> {
         position: Arc::default(),
         handle: Handle::new(),
         feed: Arc::default(),
-        save_next_to_video: false,
+        caller: caller(false),
     }
 }
 
@@ -215,7 +216,7 @@ fn a_complete_saved_translation_is_copied_next_to_the_video_when_the_setting_ask
     assert_eq!(end_of(&fake, &cfg), TOutcome::Complete);
     assert!(copies().is_empty(), "the setting was off");
     // Served from the saved entry, more than once: one copy.
-    cfg.save_next_to_video = true;
+    cfg.caller = caller(true);
     for _ in 0..2 {
         assert_eq!(end_of(&fake, &cfg), TOutcome::Complete);
         assert_eq!(copies(), ["film.it.srt"]);

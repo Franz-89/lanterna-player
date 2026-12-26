@@ -78,16 +78,21 @@ impl App {
                 }
             }
             Command::VolumeStep(d) => {
-                let v = lanterna_core::step_volume(
+                let change = lanterna_core::volume_change(
                     self.st.volume,
                     d,
                     self.settings.volume_step,
-                    lanterna_core::volume_limit(self.cast_active()),
+                    self.cast_active(),
                 );
-                self.set_volume(v, d > 0);
+                self.set_volume(change.volume, change.unmute);
             }
             Command::ToggleMute => {
-                if self.passthrough_volume_notice() {
+                if lanterna_core::mute_locked(
+                    self.st.audio_passthrough,
+                    self.cast_active(),
+                    self.st.muted,
+                ) && self.passthrough_volume_notice()
+                {
                     return;
                 }
                 let muted = !self.st.muted;

@@ -9,6 +9,8 @@ pub struct SpeechMedia {
     pub duration: f64,
     /// Whether subtitles can be generated from the speech of this file.
     pub speech: bool,
+    /// Whether this file is offered a transcript (an audio file).
+    pub transcript: bool,
     pub tracks: Vec<Track>,
 }
 
@@ -115,6 +117,8 @@ pub trait SpeechHost: Send + Sync {
     fn message(&self, message: SpeechMessage, severity: SpeechSeverity);
     /// A question of a run: show it and call `SpeechController::answer(id, yes)`.
     fn ask(&self, id: u64, answers: SpeechAnswers, text: String, link: Option<String>);
+    /// The run that asked the question `id` was stopped: close it. An answer counts for nothing.
+    fn ask_withdraw(&self, id: u64);
     /// The user asked to delete the models (`megabytes` of them): ask, then call `answer_delete`.
     fn confirm_delete(&self, megabytes: u64);
     /// The rows of the settings (space used) changed.
@@ -130,6 +134,11 @@ pub trait SpeechHost: Send + Sync {
     /// Whether the position being watched has no translation yet while an automatic translation runs:
     /// the indicator "Translating subtitles..." shows exactly then.
     fn working_changed(&self, visible: bool);
+    /// The transcript has something new (`transcript_refresh`). `another_file`: it is about to show another
+    /// file, and what is open to choose something for the one before must close.
+    fn transcript_changed(&self, another_file: bool);
+    /// A run of the transcript is done: say it to a screen reader.
+    fn transcript_announce(&self, text: String);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

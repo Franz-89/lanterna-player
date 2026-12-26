@@ -12,12 +12,12 @@ pub mod translate;
 #[cfg(test)]
 mod translate_e2e;
 
-pub use lanterna_core::speech::controller::Input;
 pub use lanterna_core::speech::events::file_changed;
 pub use lanterna_core::speech::install::Part;
 pub use lanterna_core::speech::run::{
     AskKind, Dirs, Fail, Phase, Question, SpeechEvent, SpeechEvents as Events, TFail, TPhase,
     TranslateEvent,
 };
+pub use lanterna_core::subtitles::controller::Input;
 
 pub(crate) mod speech_ui;

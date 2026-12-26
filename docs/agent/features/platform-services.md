@@ -5,34 +5,37 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:06:34+01:00
-covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: 06db77c59a88
+timestamp: 2026-12-25T23:47:46+01:00
+covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/show_in_folder.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/ffi/src/logging.rs, macos/ffi/src/logging/**, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
+src_hash: ee465219b8c0
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: suspend or shut down the PC for the sleep timer (`platform::power::Power`, Windows only; `SetSuspendState` and `shutdown.exe /s /t 0`; tests use a recording fake), keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
 - Sleep: Windows `SleepGuard` (created in `sync_integrations`, windows/src/app/integrations.rs); Linux `Inhibitor::start` (platform/inhibit.rs); macOS `SleepInhibitor.update` (called from `AppDelegate.updateSleepInhibitor`).
 - Clipboard (Windows): `clipboard::{read,write}` handles UTF-16 text, used by Paste Address and Copy Statistics.
 - Taskbar (Windows only): `Taskbar::new` + `Taskbar::update(ThumbState)` from `sync_integrations`; button clicks → `App::on_thumb_button`.
-- Logging: Windows `logging::init(data_dir, verbose)`, Linux `logging::init()`, macOS `Log.error` (stderr).
+- Logging: Windows `logging::init(data_dir, verbose)`, Linux `logging::init()`, macOS `initLogging()` (UniFFI,macos/ffi/src/logging.rs, first line of main.swift; stderr like Linux) for the `log` lines of core and the bridge, and `Log.error` for the app's own messages (stderr).
 - Timing: `timing::init` first in main; marks `mark_window`, loaded, first frame; `emit` prints the report. macOS `Timing.initOrigin` in main.swift.
 - Portal: Linux `portal::host_paths(Vec<PathBuf>)` on every path list from file chooser, drop, open-with (one `GetHostPaths` call for all documents).
+- Portal: `portal::is_lent_file_folder` names the folder the portal makes to lend one file, where a new file would not reach the host (the conversion asks for another folder then). The conversion calls `host_paths` off the main thread.
 FLOW:
+0. Windows `show_in_folder(file)` opens the folder with the file selected (`SHOpenFolderAndSelectItems`) on a thread with COM, separators made `\`. When the shell cannot (a path of 260 UTF-16 units or more, a file that is gone, an error) it opens the nearest ancestor folder it can (`ShellExecuteW` with `explore`); the name is never part of a command line.
 1. Playback tick → app computes playing / has_video → hold decision → guard created or dropped.
 2. Playback tick → `progress_for` → `ProgressGate::next` → taskbar button progress.
 3. `--measure` run → marks → one `LANTERNA_TIMING {...}` stdout line + `timings.log`.
 DATA:
-- Hold rule: core `keep_awake` decides for all three (Windows `hold_for_profile`, Linux `wanted_flags`, macOS `SleepInhibitor.hold`), photos and slideshows included (features/image-mode): video playing → screen + system; audio playing → system only; paused/stopped/ended → nothing. Linux adds suspend-only hold for the whole cast.
+- Hold rule: core `keep_awake` decides for all three (Windows `hold_for_profile`, Linux `wanted_flags`, macOS `SleepInhibitor.hold`), photos and slideshows included (features/image-mode): video playing → screen + system; audio playing → system only; paused/stopped/ended → nothing. The same answer (screen + system, or a cast) tells the file conversion that a video plays (features/file-conversion). Linux adds suspend-only hold for the whole cast.
 - Windows `Progress`: None (no media, ended, unknown/zero duration, non-finite), `Normal(‰)` green while playing, `Paused(‰)` yellow.
 - Files: Windows `<data dir>/lanterna.log` (opened on first message, trimmed at `MAX_BYTES` 512 KiB; warn/error, everything with `--verbose`); `timings.log` next to the exe on Windows and macOS (macOS `LANTERNA_TIMINGS_LOG` overrides), `~/.local/share/Lanterna/timings.log` on Linux.
 CONTRACT:
 - `LANTERNA_TIMING` line format, values not reached = -1, same origin meaning on all three (process creation, kernel start time).
-- Linux `LANTERNA_LOG=error|warn|info|debug|trace`; default warn.
+- Linux and macOS `LANTERNA_LOG=error|warn|info|debug|trace`; default warn (macOS has no `--verbose`). Both stderr loggers drop HTTP/TLS crate lines (`is_wire_log`).
 - Windows taskbar button ids `BUTTON_PREVIOUS/PLAY_PAUSE/NEXT`; `APP_USER_MODEL_ID = "Lanterna.Player"` (windows/src/platform/util.rs).
 - windows/kit/src/platform/system.rs: `system_tool`/`system32` (system programs by full path, never by bare name; the folder comes from `GetSystemDirectoryW`, not from the environment) and `FIREWALL_RULE_NAME`, shared by the app and Setup.
 - windows/kit/src/platform: `Apartment` (COM init guard), `encode_hex` (hex.rs is `#[path]`-included by windows/setup/build.rs, so it stays dependency-free), `utf16`/`wide`, `Rect` (core's, re-exported), language getters re-exported from kit i18n. Used by app and installer.
 RULES:
 - Windows `SetThreadExecutionState` is per thread: guards counted in thread-local `HELD`, applied state is the sum; create and drop on the UI thread.
+- Linux inhibit holds again after a refused open (the file that plays stays; `Update::OpenFailed` with `keeps_file`).
 - Linux inhibit through `GtkApplication::inhibit` (session manager, desktop portal in sandbox: no extra Flatpak permission); flags the session refuses are not asked again until what is wanted changes; closing the window releases and blocks new holds. Audio keeps only suspend, like mpv's `stop-screensaver`.
 - macOS: libmpv's render API leaves sleep to the embedder → app holds `ProcessInfo.beginActivity`: playing video = `.idleDisplaySleepDisabled` + `.idleSystemSleepDisabled`, playing audio-only = `.idleSystemSleepDisabled` (display may sleep), paused/ended/closed nothing (`SleepInhibitor.hold(for:)`, tested).
 - Taskbar: state change sent at once; value-only change at most every 500 ms (`PROGRESS_INTERVAL`); `ProgressGate::reset` when the shell recreates the button (`register_messages`, `is_button_created`); button `HICON`s render from the shared `Icon` vector paths (`SkipPrevious`, `PlayArrow`/`Pause`, `SkipNext`) via Direct2D `ID2D1DCRenderTarget` + `GdiFlush`, keeping premultiplied BGRA pixels in a 32-bpp DIB and an alpha-derived WORD-aligned 1-bpp mask.

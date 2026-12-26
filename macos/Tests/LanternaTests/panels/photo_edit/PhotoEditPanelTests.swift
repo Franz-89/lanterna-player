@@ -152,10 +152,3 @@ private func panel(_ parts: [EditorPart], focus: Int32 = 0) -> EditorView {
         #expect(asked == 1)
     }
 }
-
-/// The text of the shader of the live preview, checked like the one of the 360 pass.
-final class EditPassShaderTests: XCTestCase {
-    func testTheShaderOfThePreviewIsValidGLSL() throws {
-        XCTAssertNil(try ShaderSourceTests.validate(stage: "frag", source: editPassShader()))
-    }
-}

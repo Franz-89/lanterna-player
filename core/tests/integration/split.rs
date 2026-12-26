@@ -59,6 +59,10 @@ fn gopro_open_part_two_seek_across_boundary_and_resume_from_first_part() {
             f.player.playlist().unwrap().items(),
             std::slice::from_ref(&first)
         );
+        // Every part is the open file, so that a conversion of any of them takes the track heard.
+        let parts = GOPRO.map(|name| sample(name, true));
+        let heard = f.player.heard_audio().unwrap();
+        assert_eq!(heard.0, parts);
         for position in [0.8, 3.0] {
             f.player
                 .seek_absolute_with(position, SeekPrecision::Exact)

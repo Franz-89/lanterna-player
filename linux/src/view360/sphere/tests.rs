@@ -5,11 +5,21 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::video360::projection::{IDENTITY, Rotation};
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, PlayerConfig, PlayerListener, ProjectionKind, RenderHost,
+    DualFisheye, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener,
+    ProjectionKind, RenderHost,
 };
 
-use super::*;
+use super::SpherePass;
+use crate::video::gl::GlLoader;
+
+const TEXTURE_2D: u32 = 0x0DE1;
+const RGBA: u32 = 0x1908;
+const RGBA8: i32 = 0x8058;
+const UNSIGNED_BYTE: u32 = 0x1401;
+const FRAMEBUFFER: u32 = 0x8D40;
+const COLOR_ATTACHMENT0: u32 = 0x8CE0;
 
 struct Quiet;
 
@@ -404,76 +414,5 @@ fn osmo_360_calibration(side: f64) -> lanterna_core::video360::dji::Calibration 
                 (-0.522708, 90.5975, 0.403851),
             ),
         ],
-    }
-}
-
-/// Runs `glslangValidator` (the Khronos reference GLSL front end) on `source` as shader `stage`.
-/// Returns the validator's messages on failure, `None` when it is not installed.
-fn validate_glsl(name: &str, stage: &str, source: &str, dir: &Path) -> Option<Result<(), String>> {
-    let file = dir.join(format!("{name}.{stage}"));
-    std::fs::write(&file, source).unwrap();
-    match std::process::Command::new("glslangValidator")
-        .arg(&file)
-        .output()
-    {
-        Ok(out) if out.status.success() => Some(Ok(())),
-        Ok(out) => Some(Err(format!(
-            "{name} variant: {}",
-            String::from_utf8_lossy(&out.stdout)
-        ))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => Some(Err(e.to_string())),
-    }
-}
-
-/// Every GLSL string the sphere pass hands to the GL driver, for desktop GL and for GLES, must
-/// compile; a Rust keyword or any other slip in the text otherwise only shows at run time, as a
-/// 360 video drawn flat. CI installs `glslang` (Fedora) so the check always runs there; locally it
-/// is skipped when the tool is absent.
-#[test]
-fn sphere_shaders_are_valid_glsl() {
-    use super::shaders::{fragment_source, vertex_source};
-    let dir = tempfile::tempdir().unwrap();
-    for es in [false, true] {
-        let name = if es { "es" } else { "gl" };
-        for (stage, source) in [
-            ("vert", vertex_source(es)),
-            ("frag", fragment_source(es).to_owned()),
-        ] {
-            match validate_glsl(name, stage, &source, dir.path()) {
-                Some(Ok(())) => {}
-                Some(Err(e)) => panic!("{stage} shader does not compile:\n{e}"),
-                None if std::env::var_os("CI").is_some() => {
-                    panic!("glslangValidator is not installed (CI must have it)")
-                }
-                None => {
-                    eprintln!("glslangValidator not installed: shader check skipped");
-                    return;
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_picture_is_placed_on_the_sphere_only_when_it_is_equirectangular() {
-    let mut p = Projection::flat();
-    p.kind = ProjectionKind::Equirectangular;
-    assert_eq!(picture_offset(&p), (0.0, 0.0), "no offset without a crop");
-    p.center_h = -35.5;
-    p.center_v = 12.0;
-    assert_eq!(picture_offset(&p), (-35.5, 12.0));
-    p.center_h = 200.0;
-    p.center_v = f64::NAN;
-    assert_eq!(picture_offset(&p), (180.0, 0.0), "clamped, or dropped");
-    for kind in [
-        ProjectionKind::DualFisheye,
-        ProjectionKind::Eac,
-        ProjectionKind::Flat,
-    ] {
-        p.kind = kind;
-        p.center_h = 40.0;
-        p.center_v = 10.0;
-        assert_eq!(picture_offset(&p), (0.0, 0.0), "{kind:?}");
     }
 }

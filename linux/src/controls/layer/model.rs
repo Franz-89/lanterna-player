@@ -1,8 +1,12 @@
 //! What the layer shows: the tooltip, the audio view and the model the controller fills in.
 
 use super::*;
+use crate::transcript::ui::TranscriptView;
+use lanterna_core::HostSubtitles;
+use lanterna_core::common::audio_window::{self, AudioLayout};
 
-/// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
+/// The tooltip: the time (and chapter) under the pointer with a picture of that moment, or what a
+/// button says about itself.
 #[derive(Clone)]
 pub struct Tooltip {
     /// The hovered time.
@@ -11,6 +15,8 @@ pub struct Tooltip {
     pub chapter: Option<String>,
     /// Pointer x in layer coordinates.
     pub anchor_x: f32,
+    /// The button above the bar that the text is for: the tooltip goes above it, not above the bar.
+    pub prompt: Option<WidgetId>,
     /// Room for a picture is reserved.
     pub with_thumb: bool,
     /// The picture, or None while it is still being made (a placeholder is drawn).
@@ -32,21 +38,30 @@ pub struct AudioView {
     pub details: String,
     /// The cover, or None for the lantern.
     pub cover: Option<gdk::Texture>,
+    /// The transcript panel is under the player.
+    pub panel: bool,
 }
 
 impl AudioView {
     /// The geometry of the cover and texts within a layer `w` x `h`.
-    pub fn geometry(&self, w: f32, h: f32) -> layout::AudioGeometry {
-        layout::audio_geometry(
+    pub fn geometry(&self, w: f32, h: f32) -> AudioLayout {
+        audio_window::layout(
             w,
-            (h - self.top).max(0.0),
+            self.player_height(h),
             self.compact,
             !self.details.is_empty(),
         )
     }
 
+    /// The height of the player in a layer `h` tall. The compact one keeps its own height, with the
+    /// panel or without: when the panel closes the window is still tall for a moment, and a cover
+    /// grown to fill it would leave the bar no room for its last buttons, which lose the keyboard.
+    fn player_height(&self, h: f32) -> f32 {
+        audio_window::player_height((h - self.top).max(0.0), self.compact)
+    }
+
     /// Where the block of the cover and texts is, in layer coordinates.
-    pub fn origin(&self, g: &layout::AudioGeometry) -> (f32, f32) {
+    pub fn origin(&self, g: &AudioLayout) -> (f32, f32) {
         (g.bounds.x, g.bounds.y + self.top)
     }
 }
@@ -86,16 +101,18 @@ pub struct Model {
     /// Picture-in-Picture: the bar is the compact one.
     pub pip: bool,
     /// The 360 orientation sphere while the video is a sphere; `None` for a flat video.
-    pub orient: Option<OrientView>,
+    pub orient: Option<ViewState>,
     /// The pointer is over the orientation sphere.
     pub orient_hot: bool,
-    /// The subtitle text drawn by the layer while a 360 video plays (mpv's own would be projected
+    /// The subtitles drawn by the layer while a 360 video plays (mpv's own would be projected
     /// onto the sphere); empty otherwise.
-    pub subtitle: String,
+    pub subtitle: HostSubtitles,
     /// An audio file is open: its cover and texts are drawn, and the compact window has its own bar.
     pub audio: Option<AudioView>,
     /// The "translating subtitles" indicator, while an automatic translation is awaited.
     pub working: Option<Working>,
+    /// The transcript panel while it is open (also in full screen, where it is not shown).
+    pub transcript: Option<TranscriptView>,
 }
 
 impl Model {
@@ -150,12 +167,24 @@ impl Model {
             BarMode::Compact => BarMode::Timeline,
             mode => mode,
         };
+        let window_h = compact.map_or(h, |a| a.player_height(h));
         let space = BarSpace {
             window_w: w,
-            window_h: (h - compact.map_or(0.0, |a| a.top)).max(0.0),
+            window_h,
             free_w: self.content_width(w),
         };
         (mode, space)
+    }
+
+    /// The line the tooltip sits above: the top of the bar, or of the button above it that it
+    /// describes (which follows the slide of the bar).
+    pub fn tooltip_above_y(&self, w: f32, h: f32, prompt: Option<WidgetId>) -> f32 {
+        let bar = self.bar_rect(w, h);
+        let button = prompt.and_then(|id| self.bar.widget(id));
+        button.map_or(bar.y, |button| {
+            let slide = (1.0 - layout::settle(self.controls_t)) * theme::BAR_SLIDE;
+            bar.y + slide + button.rect.y
+        })
     }
 
     /// The bar in layer coordinates, without the slide of its fade.
@@ -170,9 +199,22 @@ impl Model {
         };
         let bar = space.place(width, mode, 1.0);
         Rect {
-            y: bar.y + (h - space.window_h),
+            y: bar.y
+                + self
+                    .audio
+                    .as_ref()
+                    .filter(|a| a.compact)
+                    .map_or(0.0, |a| a.top),
             ..bar
         }
+    }
+
+    /// Where the transcript panel is in a layer `w` x `h`; `None` when it is not on screen.
+    pub fn transcript_area(&self, w: f32, h: f32) -> Option<Rect> {
+        let audio = self.audio.as_ref().filter(|a| a.compact && a.panel)?;
+        self.transcript.as_ref()?;
+        let r = audio_window::panel_rect(w, (h - audio.top).max(0.0));
+        Some(Rect::new(r.x, r.y + audio.top, r.w, r.h))
     }
 
     /// Width of the room the bar, tooltip and feedback keep to: the side panel overlays the
@@ -262,9 +304,10 @@ impl Default for Model {
             pip: false,
             orient: None,
             orient_hot: false,
-            subtitle: String::new(),
+            subtitle: HostSubtitles::default(),
             audio: None,
             working: None,
+            transcript: None,
         }
     }
 }

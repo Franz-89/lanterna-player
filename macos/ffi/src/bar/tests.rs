@@ -27,6 +27,7 @@ fn video() -> BarFacts {
         gear_open: true,
         cast_available: false,
         casting: false,
+        transcript_open: false,
         fullscreen: false,
         show_remaining: true,
     }
@@ -67,6 +68,7 @@ fn a_layout_crosses_whole() {
         mode: BarMode::Timeline,
         pip_allowed: true,
         cast: true,
+        transcript: false,
         motion: false,
         play_pause: true,
         timeline: true,

@@ -276,3 +276,29 @@ impl From<lc::ViewState> for ViewState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lens(k: Vec<f64>) -> FisheyeLens {
+        FisheyeLens {
+            u: 0.25,
+            v: 0.5,
+            radius: 0.5,
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            half_fov: 100.0,
+            k,
+        }
+    }
+
+    #[test]
+    fn a_lens_with_fewer_than_five_coefficients_is_padded_with_zeros() {
+        let of = |k: Vec<f64>| lc::FisheyeLens::from(lens(k)).k;
+        assert_eq!(of(vec![]), [0.0; 5]);
+        assert_eq!(of(vec![0.1, 0.2]), [0.1, 0.2, 0.0, 0.0, 0.0]);
+        assert_eq!(of(vec![1.0; 7]), [1.0; 5]);
+    }
+}

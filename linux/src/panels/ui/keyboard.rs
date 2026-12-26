@@ -35,6 +35,9 @@ impl Inner {
         if ctrl || alt {
             return false;
         }
+        if self.convert_showing() {
+            return self.convert_key(key, shift, repeat);
+        }
         if self
             .layer
             .read(|m| matches!(m.panel, Some(Panel::Playlist(_))))
@@ -52,7 +55,7 @@ impl Inner {
             self.layer.with(|m| match &mut m.panel {
                 Some(Panel::About(a)) => a.scroll_key(scroll),
                 Some(Panel::Shortcuts(s)) => s.scroll_key(scroll),
-                Some(Panel::Playlist(_) | Panel::Gear(_) | Panel::Edit(_)) => {}
+                Some(Panel::Playlist(_) | Panel::Gear(_) | Panel::Edit(_) | Panel::Convert(_)) => {}
                 Some(Panel::Settings(s)) => s.scroll_key(scroll),
                 None => {}
             });
@@ -82,7 +85,8 @@ impl Inner {
             Some(Panel::Settings(s)) => Some(Reported::Settings(s.key(key))),
             Some(Panel::About(a)) => Some(Reported::About(a.key(key))),
             Some(Panel::Shortcuts(s)) => Some(Reported::Shortcuts(s.key(key))),
-            Some(Panel::Playlist(_) | Panel::Gear(_) | Panel::Edit(_)) | None => None,
+            Some(Panel::Playlist(_) | Panel::Gear(_) | Panel::Edit(_) | Panel::Convert(_))
+            | None => None,
         });
         match reported {
             Some(Reported::Settings(outcome)) => self.settings_outcome(outcome),

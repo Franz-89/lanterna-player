@@ -280,6 +280,14 @@ pub fn accessibility_time(label: &str, time: &str) -> String {
     messages::accessibility_time(&word, label, time)
 }
 
+/// Accessibility value of the seek bar: "01:23 of 10:00".
+pub fn seek_position_value(position: &str, duration: &str) -> String {
+    format_text(
+        Key::SeekPositionValue,
+        &[("position", position), ("duration", duration)],
+    )
+}
+
 pub fn about_version_label(version: &str) -> String {
     format_text(
         Key::AboutVersionLabel,

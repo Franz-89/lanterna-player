@@ -1,6 +1,8 @@
 import AppKit
+import LanternaCore
 
 Timing.initOrigin()
+initLogging()
 
 let arguments = Geometry.parseArguments(CommandLine.arguments)
 Timing.detailed = arguments.measure

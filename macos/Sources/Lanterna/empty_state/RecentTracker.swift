@@ -134,11 +134,22 @@ final class RecentTracker: @unchecked Sendable {
         if let state { stateChanged(state) }
         firstTouch = nil
         guard let finished = tracking.finish(), isEnabled() else { return }
-        // The app is quitting: this one is written before the process ends, behind what is already queued. The
-        // wait is bounded: the queue may be stuck on a network volume that is gone, and quitting must not hang.
+        writeAndWait(finished)
+    }
+
+    /// The tracked file's position, for a computer about to go down: saved now, and the file stays tracked.
+    func saveNow(with state: PlaybackState?) {
+        if let state { stateChanged(state) }
+        guard let current = tracking.current(), isEnabled() else { return }
+        writeAndWait(current)
+    }
+
+    /// Written before the process ends, behind what is already queued. The wait is bounded: the queue may be
+    /// stuck on a network volume that is gone, and quitting must not hang.
+    private func writeAndWait(_ progress: RecentProgress) {
         let done = DispatchSemaphore(value: 0)
         queue.async { [self] in
-            try? list().touch(path: finished.path, position: finished.position, duration: finished.duration)
+            try? list().touch(path: progress.path, position: progress.position, duration: progress.duration)
             done.signal()
         }
         _ = done.wait(timeout: .now() + Self.quitWait)

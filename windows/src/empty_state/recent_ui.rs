@@ -164,6 +164,18 @@ impl App {
         self.recent.tracker.user_seeked();
     }
 
+    /// Saves where the open file is now, and goes on tracking it.
+    pub(crate) fn save_recent_progress_now(&mut self) {
+        if let Some(player) = self.engine.player() {
+            self.track_recent_progress(&player.state());
+        }
+        if self.settings.remember_recent
+            && let Some(progress) = self.recent.tracker.current()
+        {
+            self.send_recent(Request::Touch(progress, self.recent.generation));
+        }
+    }
+
     pub(crate) fn record_recent_progress(&mut self) {
         self.recent.pending_first_touch = false;
         if let Some(progress) = self.recent.tracker.finish()

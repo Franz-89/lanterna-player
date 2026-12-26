@@ -2,6 +2,7 @@
 
 use crate::cast::EncoderCaps;
 use crate::common::process::run_capture;
+use crate::media::encoders::shared_caps;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -29,7 +30,7 @@ impl CastTools {
             return *abilities;
         }
         let abilities = ffmpeg.map_or_else(Abilities::default, |path| Abilities {
-            encoders: EncoderCaps::probe(path),
+            encoders: *shared_caps(path),
             burns_subtitles: has_subtitles_filter(path),
         });
         log::info!("cast: ffmpeg {ffmpeg:?}: {abilities:?}");

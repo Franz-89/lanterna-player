@@ -43,7 +43,7 @@ impl Inner {
                 let v = value.clamp(0.0, lanterna_core::volume_limit(false)).round();
                 self.controller.set_volume(v);
                 // Like the keys and the wheel: a volume above zero unmutes.
-                if v > 0.0 && self.controller.state().muted {
+                if lanterna_core::volume_unmutes(v, true) && self.controller.state().muted {
                     self.controller.set_muted(false);
                 }
                 self.osd(move || i18n::volume(v), theme::OSD_HOLD);

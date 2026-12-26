@@ -74,6 +74,10 @@ impl Tvs {
         self.last_search.is_none_or(|t| t.elapsed() >= age)
     }
 
+    pub fn never_searched(&self) -> bool {
+        self.last_search.is_none()
+    }
+
     /// Takes in the result of a search ([`CastEvent::Devices`]).
     pub fn found(&mut self, found: Vec<CastDevice>) {
         let before = self.devices.len();

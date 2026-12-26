@@ -17,6 +17,41 @@ use gtk::{gio, glib};
 use crate::i18n;
 use crate::i18n::Key;
 
+/// Closes `dialog`, with its refusal, once `withdraw` is set. The caller clears what this gives when
+/// the dialog is answered.
+fn close_when(dialog: &adw::AlertDialog, withdraw: Arc<AtomicBool>) -> Rc<Cell<bool>> {
+    let open = Rc::new(Cell::new(true));
+    let (dialog, still_open) = (dialog.clone(), Rc::clone(&open));
+    glib::timeout_add_local(WITHDRAW_POLL, move || {
+        if !still_open.get() {
+            return glib::ControlFlow::Break;
+        }
+        if withdraw.load(Ordering::SeqCst) {
+            dialog.force_close();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    open
+}
+
+/// [`ask`] for a question that may stop applying while it is on screen: it closes with "no" once
+/// `withdraw` is set.
+pub fn ask_unless_withdrawn(
+    parent: &impl IsA<gtk::Widget>,
+    text: &str,
+    buttons: Buttons,
+    withdraw: Arc<AtomicBool>,
+    answer: impl FnOnce(bool) + 'static,
+) {
+    let dialog = adw::AlertDialog::new(None, Some(text));
+    let open = close_when(&dialog, withdraw);
+    present(parent, dialog, buttons, move |yes| {
+        open.set(false);
+        answer(yes);
+    });
+}
+
 /// The answers a question offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Buttons {
@@ -144,20 +179,7 @@ pub fn ask_with_check(
     dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("accept"));
     dialog.set_close_response("refuse");
-    let open = Rc::new(Cell::new(true));
-    {
-        let (dialog, open) = (dialog.clone(), Rc::clone(&open));
-        glib::timeout_add_local(WITHDRAW_POLL, move || {
-            if !open.get() {
-                return glib::ControlFlow::Break;
-            }
-            if withdraw.load(Ordering::SeqCst) {
-                dialog.force_close();
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
-    }
+    let open = close_when(&dialog, withdraw);
     dialog.choose(Some(parent), gio::Cancellable::NONE, move |response| {
         open.set(false);
         answer(response == "accept", tick.is_active());

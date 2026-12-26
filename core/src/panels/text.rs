@@ -2,6 +2,7 @@
 
 use crate::common::messages::{self, Lookup, Word};
 use crate::common::text::{TemplateMode, format_template};
+use crate::convert::{Failure, Loss, Refusal};
 use crate::input::Texts;
 
 /// The text of the row that saves subtitles beside the video where the app may not write there. Only the Linux app
@@ -15,6 +16,65 @@ pub(super) fn fill(text: Texts, id: &'static str, values: &[(&str, &str)]) -> St
 /// Calls a function of the shared messages.
 pub(super) fn say<R>(text: Texts, message: impl FnOnce(Lookup) -> R) -> R {
     message(&|word: Word| text(word.id()))
+}
+
+/// Why a file was not converted. A reason with no words of its own is only said not to have
+/// succeeded.
+pub(super) fn failure_id(failure: &Failure) -> &'static str {
+    match failure {
+        Failure::Refused(refusal) => match refusal {
+            Refusal::NotMedia | Refusal::Unreadable(_) => "convert_unreadable",
+            Refusal::Unsupported(_) => "convert_cannot_photo",
+            Refusal::NoSound => "convert_no_sound",
+            Refusal::NoVideo => "convert_no_video",
+            Refusal::Protected => "convert_protected",
+            Refusal::Network => "convert_local_only",
+            Refusal::TooLarge => "convert_too_large",
+            Refusal::NeedsHardware => "convert_no_hardware",
+            Refusal::NoMemory => "convert_no_memory",
+            Refusal::Hdr => "convert_hdr_refused",
+            Refusal::DolbyVisionOnly => "convert_dolby_refused",
+            Refusal::Camera360 => "convert_camera_360",
+            Refusal::TooLongForGif => "convert_gif_too_long",
+            Refusal::Colours => "convert_colours_refused",
+            // Only where the build lacks the encoder or the muxer, and then the format is not
+            // offered.
+            Refusal::NotOffered(_) => "convert_error",
+            Refusal::TooLong => "convert_too_long",
+        },
+        Failure::Missing => "convert_file_missing",
+        Failure::DiskFull => "convert_disk_full",
+        Failure::CannotWrite => "convert_cannot_write",
+        Failure::Stalled | Failure::Tool(_) | Failure::Cancelled => "convert_error",
+    }
+}
+
+/// The text that counts the new files that will not have something of their originals.
+pub(super) fn loss_id(loss: Loss) -> &'static str {
+    match loss {
+        Loss::Cover => "convert_lost_cover",
+        Loss::Chapters => "convert_lost_chapters",
+        Loss::Channels => "convert_lost_channels",
+        Loss::Tags => "convert_lost_tags",
+        Loss::Hdr => "convert_lost_hdr",
+        Loss::Transparency => "convert_lost_transparency",
+        Loss::Clip => "convert_lost_clip",
+        Loss::Animation => "convert_lost_animation",
+        Loss::Metadata => "convert_lost_metadata",
+        Loss::Depth => "convert_lost_depth",
+        Loss::Colours => "convert_gif_colours",
+        Loss::OtherVideos => "convert_lost_other_videos",
+        Loss::DolbyVision => "convert_lost_dolby_vision",
+        Loss::SubtitleStyle => "convert_lost_subtitle_style",
+        Loss::PictureSubtitles => "convert_lost_picture_subtitles",
+        Loss::Subtitles => "convert_lost_subtitles",
+        Loss::Spherical => "convert_lost_360",
+        Loss::Forced => "convert_lost_forced",
+        Loss::Data => "convert_lost_camera_data",
+        Loss::SoundTracks => "convert_lost_sound_tracks",
+        Loss::Alpha => "convert_lost_alpha",
+        Loss::Damaged => "convert_lost_damaged",
+    }
 }
 
 pub(super) fn yes_no(text: Texts, value: bool) -> &'static str {
@@ -41,6 +101,76 @@ pub fn text_ids() -> &'static [&'static str] {
         "cast_quality_720",
         "cast_quality_auto",
         "clearer_dialogue",
+        "convert_add_files",
+        "convert_add_folder",
+        "convert_again",
+        "convert_audio",
+        "convert_beside",
+        "convert_camera_360",
+        "convert_cannot_photo",
+        "convert_cannot_write",
+        "convert_choose_folder",
+        "convert_colours_refused",
+        "convert_copied",
+        "convert_disk_full",
+        "convert_dolby_refused",
+        "convert_done",
+        "convert_empty",
+        "convert_error",
+        "convert_failed",
+        "convert_file_missing",
+        "convert_gif_colours",
+        "convert_gif_too_long",
+        "convert_hdr_refused",
+        "convert_high",
+        "convert_left",
+        "convert_local_only",
+        "convert_lost_360",
+        "convert_lost_alpha",
+        "convert_lost_animation",
+        "convert_lost_camera_data",
+        "convert_lost_channels",
+        "convert_lost_chapters",
+        "convert_lost_clip",
+        "convert_lost_cover",
+        "convert_lost_damaged",
+        "convert_lost_depth",
+        "convert_lost_dolby_vision",
+        "convert_lost_forced",
+        "convert_lost_hdr",
+        "convert_lost_metadata",
+        "convert_lost_other_videos",
+        "convert_lost_picture_subtitles",
+        "convert_lost_sound_tracks",
+        "convert_lost_subtitle_style",
+        "convert_lost_subtitles",
+        "convert_lost_tags",
+        "convert_lost_transparency",
+        "convert_medium",
+        "convert_more",
+        "convert_no_hardware",
+        "convert_no_memory",
+        "convert_no_sound",
+        "convert_no_video",
+        "convert_not_smaller",
+        "convert_nothing_to_write",
+        "convert_pictures",
+        "convert_preparing",
+        "convert_progress",
+        "convert_protected",
+        "convert_quality",
+        "convert_save_in",
+        "convert_show_folder",
+        "convert_skipped",
+        "convert_small",
+        "convert_sound_only",
+        "convert_start",
+        "convert_title",
+        "convert_too_large",
+        "convert_too_long",
+        "convert_unreadable",
+        "convert_videos",
+        "convert_without_card",
         "edit_auto_white",
         "edit_black",
         "edit_channel_all",
@@ -87,6 +217,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "edit_loss_motion_clip",
         "edit_loss_other_pictures",
         "edit_loss_regions",
+        "edit_loss_transparency",
         "edit_loss_xmp",
         "edit_losses",
         "edit_midtones",
@@ -122,6 +253,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "edit_save_copy",
         "edit_save_copy_instead",
         "edit_saved",
+        "edit_saved_without_transparency",
         "edit_saving",
         "edit_shadows",
         "edit_shape",
@@ -194,6 +326,8 @@ pub fn text_ids() -> &'static [&'static str] {
         "setting_auto_next_hint",
         "setting_auto_update",
         "setting_auto_update_hint",
+        "setting_cast_auto_search",
+        "setting_cast_auto_search_hint",
         "setting_cast_quality",
         "setting_cast_quality_hint",
         "setting_graphics_card",

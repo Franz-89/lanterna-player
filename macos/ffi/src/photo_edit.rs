@@ -7,7 +7,6 @@
 //! [`PhotoEditor::take_news`] back on the main thread. [`PhotoEditorHost`] says when. The histogram is worked out on
 //! a thread of its own.
 
-mod pass;
 mod view;
 
 use std::path::Path;
@@ -17,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
 use lc::controls::Rect;
-use lc::image::save::{EditError, Saved};
+use lc::image::save::{Dropped, EditError, Saved};
 use lc::input::Platform;
 use lc::panels::photo_edit::{
     EditAnswer, EditFlow, EditKeyDown, EditPanel, EditRequest, EditTodo, HistogramThread, KEY_RUN,
@@ -36,7 +35,6 @@ use crate::player::Player;
 use crate::strings::by_id;
 use crate::sync::lock_unpoisoned;
 
-pub use pass::*;
 pub use view::*;
 
 /// Why the editor did not open, or a picture was not saved.
@@ -65,8 +63,14 @@ impl EditFailure {
 /// How a save ended.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum EditSaveEnd {
-    Saved { path: String },
-    Failed { failure: Arc<EditFailure> },
+    Saved {
+        path: String,
+        /// The picture had transparency, which the file lacks.
+        without_transparency: bool,
+    },
+    Failed {
+        failure: Arc<EditFailure>,
+    },
 }
 
 impl From<Result<Saved, EditError>> for EditSaveEnd {
@@ -74,6 +78,7 @@ impl From<Result<Saved, EditError>> for EditSaveEnd {
         match result {
             Ok(saved) => Self::Saved {
                 path: saved.path.to_string_lossy().into_owned(),
+                without_transparency: saved.dropped.contains(&Dropped::Transparency),
             },
             Err(error) => Self::Failed {
                 failure: EditFailure::new(error),
@@ -82,10 +87,16 @@ impl From<Result<Saved, EditError>> for EditSaveEnd {
     }
 }
 
-/// What a message says when the picture was saved at `path`.
+/// What a message says when the picture was saved at `path`; `without_transparency` as
+/// [`EditSaveEnd::Saved`] says it.
 #[uniffi::export]
-pub fn edit_saved_text(path: String) -> String {
-    saved_text(&by_id, Path::new(&path))
+pub fn edit_saved_text(path: String, without_transparency: bool) -> String {
+    let dropped: &[Dropped] = if without_transparency {
+        &[Dropped::Transparency]
+    } else {
+        &[]
+    };
+    saved_text(&by_id, Path::new(&path), dropped)
 }
 
 /// Why a session ended by itself.
@@ -433,10 +444,11 @@ impl PhotoEditor {
 
     /// Reads again where the picture lies, while the editor has something on it. `scale` is the one of the screen.
     pub fn follow_picture(&self, scale: f64) {
-        if self.with(|e| !e.flow.closed() && e.panel.needs_picture()) {
-            let place = self.link.player.edit_picture_rect();
-            self.with(|e| e.panel.set_picture(place, scale));
-        }
+        let player = &self.link.player;
+        self.with(|e| {
+            e.flow
+                .follow_picture(&mut e.panel, scale, || player.edit_picture_rect())
+        });
     }
 
     /// The button went down on the picture. Whether the editor takes it.

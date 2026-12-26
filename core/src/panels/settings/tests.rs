@@ -670,13 +670,16 @@ fn new_global_options_round_trip_in_titled_groups() {
         (RowId::SubtitleSize, 3),
         (RowId::SubtitleBackground, 1),
         (RowId::RememberRecent, 0),
+        (RowId::CastAutoSearch, 0),
         (RowId::ClearerDialogue, 1),
     ] {
         assert!(apply_change(&mut s, Change { row, index }));
         assert_eq!(row_for(&rows_for(&s, true), row).selected(), index);
     }
     assert_eq!(s.subtitle_scale, crate::SubtitleSize::ExtraLarge);
-    assert!(s.subtitle_background && s.clearer_dialogue && !s.remember_recent);
+    assert!(
+        s.subtitle_background && s.clearer_dialogue && !s.remember_recent && !s.cast_auto_search
+    );
     let rows = rows_for(&s, true);
     assert_eq!(
         rows.iter()
@@ -1166,6 +1169,7 @@ fn removed_row_ids_are_not_reused() {
         RowId::AutoUpdate,
         RowId::UiLanguage,
         RowId::CastQuality,
+        RowId::CastAutoSearch,
         RowId::SubtitleSize,
         RowId::SubtitleBackground,
         RowId::RememberRecent,

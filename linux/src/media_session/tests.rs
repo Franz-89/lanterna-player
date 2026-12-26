@@ -31,26 +31,27 @@ fn track_ids_are_valid_object_paths_and_differ() {
 
 #[test]
 fn next_and_previous_follow_the_folder_playlist() {
-    assert_eq!(can_go(None), (false, false));
-    assert_eq!(can_go(Some((0, 1))), (false, false));
-    assert_eq!(can_go(Some((0, 3))), (false, true));
-    assert_eq!(can_go(Some((1, 3))), (true, true));
-    assert_eq!(can_go(Some((2, 3))), (true, false));
+    use lanterna_core::Repeat;
+    assert_eq!(can_go(None, Repeat::Off), (false, false));
+    assert_eq!(can_go(Some((0, 1)), Repeat::Off), (false, false));
+    assert_eq!(can_go(Some((0, 3)), Repeat::Off), (false, true));
+    assert_eq!(can_go(Some((1, 3)), Repeat::Off), (true, true));
+    assert_eq!(can_go(Some((2, 3)), Repeat::Off), (true, false));
 }
 
 #[test]
-fn picture_is_taken_at_ten_percent() {
-    assert_eq!(art_seconds(200.0), Some(20.0));
-    assert_eq!(art_seconds(0.0), None);
-    assert_eq!(art_seconds(f64::NAN), None);
+fn repeating_the_folder_keeps_both_neighbours_at_its_ends() {
+    use lanterna_core::Repeat;
+    assert_eq!(can_go(Some((0, 3)), Repeat::Folder), (true, true));
+    assert_eq!(can_go(Some((2, 3)), Repeat::Folder), (true, true));
+    assert_eq!(can_go(None, Repeat::Folder), (false, false));
 }
 
 #[test]
-fn status_follows_windows() {
-    assert_eq!(Status::of(false, false, false), Status::Stopped);
-    assert_eq!(Status::of(true, false, false), Status::Playing);
-    assert_eq!(Status::of(true, true, false), Status::Paused);
-    assert_eq!(Status::of(true, false, true), Status::Paused);
+fn statuses_have_the_mpris_words() {
+    assert_eq!(status_name(Status::Stopped), "Stopped");
+    assert_eq!(status_name(Status::Playing), "Playing");
+    assert_eq!(status_name(Status::Paused), "Paused");
 }
 
 #[test]

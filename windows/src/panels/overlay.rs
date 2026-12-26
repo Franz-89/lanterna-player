@@ -19,6 +19,7 @@ pub(crate) enum OverlayKind {
     ImageInfo,
     PhoneRemote,
     PhotoEdit,
+    Convert,
 }
 
 impl SettingsUi {
@@ -31,6 +32,7 @@ impl SettingsUi {
             playlist: None,
             gear: None,
             edit: None,
+            convert: None,
             t,
         }
     }
@@ -82,11 +84,14 @@ impl App {
             self.release_playlist_capture();
             self.playlist_open = false;
         }
+        if kind == OverlayKind::Convert {
+            self.release_panel_capture();
+            self.convert_open = true;
+        } else {
+            self.convert_panel_closed();
+        }
         self.focus_clear();
-        let now = self.series_now_ms();
-        self.series.skip.hold(now);
-        self.series.next.hold(now);
-        self.series_hide_prompts();
+        self.series_prompts_covered();
         open(self);
         self.set_hover(None);
         self.update_tooltip();

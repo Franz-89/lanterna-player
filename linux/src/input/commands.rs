@@ -112,7 +112,22 @@ impl Inner {
             return glib::Propagation::Stop;
         }
         self.activity();
-        if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
+        let system_key =
+            state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK);
+        let playing = self.s.borrow().wanted;
+        // The countdown of the next episode takes Esc and Enter before anything else.
+        if !system_key
+            && playing
+            && let Some(k) = to_key(key, keycode)
+            && self.next_prompt_key(k, mods_of(state), repeat)
+        {
+            return glib::Propagation::Stop;
+        }
+        // The transcript panel takes the keys that move in it while its ring shows.
+        if self.transcript_key(key, state, repeat) {
+            return glib::Propagation::Stop;
+        }
+        if system_key {
             return glib::Propagation::Proceed;
         }
         let Some(k) = to_key(key, keycode) else {
@@ -154,18 +169,15 @@ impl Inner {
                 return glib::Propagation::Stop;
             }
         }
-        // The countdown of the next episode takes Esc and Enter before anything else.
-        if wanted && self.next_prompt_key(k, mods_of(state), repeat) {
-            return glib::Propagation::Stop;
-        }
         let scope = KeyScope::for_state(wanted, self.profile());
         let Some(cmd) = input::map_key(k, mods_of(state), focus_active, scope) else {
             return glib::Propagation::Proceed;
         };
         if !wanted {
             match cmd {
-                // The button of the empty state handles its own Space and Enter.
-                Command::ActivateFocused => return glib::Propagation::Proceed,
+                // The button of the empty state handles its own Space and Enter; a held key stops below, so it does not
+                // press the button again (as after closing a panel that button opened).
+                Command::ActivateFocused if !repeat => return glib::Propagation::Proceed,
                 // The only control there is: Tab reaches it, with the ring (keyboard navigation).
                 Command::MoveFocus { .. } => {
                     if self.empty.is_shown() {
@@ -201,7 +213,7 @@ impl Inner {
             return;
         } else {
             self.controller.set_volume(v);
-            if unmute && v > 0.0 && self.controller.state().muted {
+            if lanterna_core::volume_unmutes(v, unmute) && self.controller.state().muted {
                 self.controller.set_muted(false);
             }
             self.osd(move || i18n::volume(v), theme::OSD_HOLD);
@@ -233,7 +245,7 @@ impl Inner {
     pub(crate) fn on_wheel(self: &Rc<Self>, delta: f64, ctrl: bool) {
         self.activity();
         // Over an open panel the wheel scrolls it.
-        if self.panel_wheel(delta) {
+        if self.panel_wheel(delta) || self.transcript_wheel(delta) {
             return;
         }
         let mouse = self.s.borrow().mouse;
@@ -343,15 +355,15 @@ impl Inner {
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::VolumeStep(_) if self.passthrough_volume_notice() => {}
             Command::VolumeStep(d) => {
-                let v = lanterna_core::step_volume(
+                let change = lanterna_core::volume_change(
                     st.volume,
                     d,
                     settings.volume_step,
-                    lanterna_core::volume_limit(self.cast_active()),
+                    self.cast_active(),
                 );
+                let v = change.volume;
                 self.controller.set_volume(v);
-                // Like Windows: the keys and the wheel unmute, dragging the slider does not.
-                if d > 0 && st.muted && v > 0.0 {
+                if change.unmute && st.muted {
                     self.controller.set_muted(false);
                 }
                 self.osd(move || i18n::volume(v), theme::OSD_HOLD);
@@ -434,11 +446,8 @@ impl Inner {
     pub(crate) fn toggle_mute_with_osd(self: &Rc<Self>) {
         // Turning a mute off is always allowed; turning it on is the receiver's business.
         let st = self.controller.state();
-        if crate::controls::passthrough::mute_locked(
-            st.audio_passthrough,
-            self.cast_active(),
-            st.muted,
-        ) && self.passthrough_volume_notice()
+        if lanterna_core::mute_locked(st.audio_passthrough, self.cast_active(), st.muted)
+            && self.passthrough_volume_notice()
         {
             return;
         }

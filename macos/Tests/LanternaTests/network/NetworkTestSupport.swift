@@ -101,6 +101,9 @@ final class AppFixture {
         }
     }
 
+    /// What was said before no longer counts.
+    func announcedForget() { announced = [] }
+
     /// Runs the main loop until `condition` holds or `timeout` seconds pass.
     @discardableResult
     static func wait(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
@@ -129,7 +132,7 @@ extension Settings {
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
-            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
+            autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castAutoSearch: true, castKnownTvs: [],
             speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false,
             translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
         edit(&s)

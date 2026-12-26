@@ -11,6 +11,16 @@ use crate::strings;
 use lanterna_core::controls::BarFacts;
 use lanterna_core::input::Platform;
 
+/// Whether the receiver sets the volume, so the speaker or the slider is off for a screen reader: the speaker still
+/// works to turn a mute off. `passthrough` is false while a TV is cast to.
+pub(crate) fn bar_locked(id: WidgetId, passthrough: bool, muted: bool) -> bool {
+    match id {
+        WidgetId::Volume => lanterna_core::volume_locked(passthrough, false),
+        WidgetId::Mute => lanterna_core::mute_locked(passthrough, false, muted),
+        _ => false,
+    }
+}
+
 /// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
 /// the player's limit does, so a volume above 100 is not reported as 100.
 pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Range {
@@ -26,6 +36,14 @@ pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Ran
         small: step,
         large: 10.0,
     }
+}
+
+/// The seek bar's value as text, in whole seconds.
+pub(crate) fn seek_value(position: f64, duration: f64) -> String {
+    let clock = |secs: f64| lanterna_core::common::time_format::format_clock(secs.floor());
+    let duration = duration.max(0.0);
+    let position = position.clamp(0.0, duration);
+    strings::seek_position_value(&clock(position), &clock(duration))
 }
 
 impl App {
@@ -128,7 +146,7 @@ impl App {
         if id.is_toggle() {
             info.toggle = Some(w.active);
         }
-        if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
+        if bar_locked(id, self.passthrough_active(), playback.muted) {
             info.enabled = false;
             info.help = Some(strings::text(strings::Key::VolumePassthrough).into());
         }
@@ -147,9 +165,11 @@ impl App {
             )),
             _ => None,
         };
-        if id == WidgetId::Volume {
-            info.value = info.range.as_ref().map(|r| format!("{:.0} %", r.value));
-        }
+        info.value = match id {
+            WidgetId::Volume => info.range.as_ref().map(|r| format!("{:.0} %", r.value)),
+            WidgetId::Seek => info.range.as_ref().map(|r| seek_value(r.value, r.max)),
+            _ => None,
+        };
         Some(info)
     }
 
@@ -176,7 +196,7 @@ impl App {
         collapsed_volume: bool,
         ctx: &SnapshotContext<'_>,
     ) -> Snapshot {
-        let enabled = if matches!(id, WidgetId::Volume | WidgetId::Mute) && ctx.passthrough {
+        let enabled = if bar_locked(id, ctx.passthrough, ctx.playback.muted) {
             false
         } else {
             w.enabled
@@ -200,6 +220,7 @@ impl App {
             name: Self::bar_name(w, &ctx.facts),
             value,
             toggle,
+            // The seek bar's text is read on demand: its range value already tells that it moves.
             text_value: if id == WidgetId::Volume {
                 value.map(|v| format!("{v:.0} %"))
             } else {

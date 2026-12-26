@@ -52,6 +52,7 @@ extension ControlsController {
                 if keyboard, hasMedia, profile.gear, !window.isPip { setBarFocus(bar.settings) }
             }
             series.overlayChanged()
+            transcript.coverChanged()
             syncBar()
             reschedule()
         }

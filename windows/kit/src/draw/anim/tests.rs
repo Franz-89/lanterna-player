@@ -61,8 +61,8 @@ fn restarting_replaces_and_cancel_removes() {
     a.start(Target::Osd, 0.4, 0.0, Duration::from_millis(100), t0);
     assert_eq!(a.tick(t0).len(), 1);
     a.start(Target::Glyph, 0.0, 1.0, Duration::ZERO, t0);
-    a.start(Target::ViewReset, 0.0, 1.0, Duration::from_millis(250), t0);
-    a.cancel(Target::ViewReset);
+    a.start(Target::Settings, 0.0, 1.0, Duration::from_millis(250), t0);
+    a.cancel(Target::Settings);
     let values = a.tick(t0);
     assert!(values.contains(&(Target::Glyph, 1.0)));
     assert!(

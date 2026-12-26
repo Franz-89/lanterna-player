@@ -33,6 +33,9 @@ final class SubtitleLift: NSObject {
     private let makeLink: (Any, Selector) -> CADisplayLink?
     private let now: () -> CFTimeInterval
 
+    /// Called with the progress each time it changes (the subtitles a 360 video draws follow the bar).
+    var onProgress: ((Double) -> Void)?
+
     /// How far the bar is shown, as far as the subtitles are concerned.
     private(set) var progress: Double = 0
     private var pip = false
@@ -106,6 +109,7 @@ final class SubtitleLift: NSObject {
     /// Sends the current inset if it differs from the last one sent. A view with no height yet only matters
     /// once something is to be lifted; while the inset is `nil` the height does not matter either.
     private func push() {
+        onProgress?(progress)
         let metrics = viewMetrics()
         let inset = Self.inset(progress: progress, pip: pip, scale: metrics.scale)
         let height = UInt32((metrics.height * metrics.scale).rounded())

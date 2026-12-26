@@ -1,5 +1,7 @@
 //! Whole runs over a fake application (see [`super::super::platform::fake`]).
 
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -10,6 +12,7 @@ use crate::speech::catalog::{
 };
 use crate::speech::install::Part;
 use crate::speech::platform::fake::{Behaviour, Fake, Reply, hardware};
+use crate::speech::request::{Completed, OnComplete};
 use crate::speech::runtime::{Engine, Resolution};
 use crate::speech::{Cue, SubtitleCache, cache_key_for_file};
 
@@ -20,6 +23,14 @@ fn heard(_: &str) -> Reply {
         format!(r#"{{"language":"en","segments":[{segment}]}}"#),
     )
 }
+
+/// What the tests of the runs ask with: the words and the completion step of the film subtitles.
+fn caller() -> Caller {
+    crate::subtitles::caller(false)
+}
+
+/// What a caller is told: the entry, the video and the language.
+type Told = (PathBuf, PathBuf, Option<String>);
 
 fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f64) -> Config<Fake> {
     let feed = Arc::new(Feed::default());
@@ -33,11 +44,12 @@ fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f6
         choice: ModelChoice::Auto,
         turbo_rtf: None,
         language: None,
+        max_line: None,
         position: Arc::default(),
         handle: handle.clone(),
         feed_run: feed.started(),
         feed,
-        save_next_to_video: false,
+        caller: caller(),
     }
 }
 
@@ -411,6 +423,7 @@ fn when_the_file_changes_the_old_run_ends_and_writes_nothing_more() {
     let look = |film: &Path| {
         let lookup = Lookup {
             path: film.to_string_lossy().into_owned(),
+            duration: 60.0,
             file: 1,
             audio_index: 0,
             spoken: None,
@@ -446,13 +459,14 @@ fn what_is_installed_is_used_without_a_question() {
 }
 
 #[test]
-fn every_lookup_answers_and_only_a_filled_entry_is_found() {
+fn every_lookup_answers_and_only_a_saved_entry_is_found() {
     let dir = tempfile::tempdir().unwrap();
     let (media, subtitles) = (dir.path().join("film.mkv"), dir.path().join("subtitles"));
     std::fs::write(&media, b"x").unwrap();
     let look = |audio_index, spoken: Option<&str>| {
         let lookup = Lookup {
             path: media.to_string_lossy().into_owned(),
+            duration: 60.0,
             file: 7,
             audio_index,
             spoken: spoken.map(str::to_string),
@@ -464,15 +478,18 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
                 file: 7,
                 audio_index: index,
                 spoken: s,
+                percent,
+                complete,
             } => {
                 assert_eq!(index, audio_index);
                 assert_eq!(s.as_deref(), spoken);
-                (srt.is_some(), language)
+                (srt.is_some(), language, percent, complete)
             }
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(look(0, None), (false, None), "no folder yet");
+    let nothing = (false, None, 0, false);
+    assert_eq!(look(0, None), nothing, "no folder yet");
     let key = cache_key_for_file(&media, 0, "auto").unwrap();
     std::fs::create_dir_all(&subtitles).unwrap();
     let mut cache = SubtitleCache::open(&subtitles, &key, &media);
@@ -480,8 +497,64 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
     cache
         .add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "Ciao")])
         .unwrap();
-    assert_eq!(look(0, None), (true, Some("it".into())));
+    assert_eq!(look(0, None), (true, Some("it".into()), 50, false));
     // Another audio track or a fixed language is another entry.
-    assert_eq!(look(1, None), (false, None));
-    assert_eq!(look(0, Some("en")), (false, None));
+    assert_eq!(look(1, None), nothing);
+    assert_eq!(look(0, Some("en")), nothing);
+    // A file without speech: done in part it is not found, done whole there is nothing left to do.
+    let key = cache_key_for_file(&media, 1, "auto").unwrap();
+    let mut cache = SubtitleCache::open(&subtitles, &key, &media);
+    cache.lock_language("it");
+    cache.add_chunk((0.0, 30.0), Vec::new()).unwrap();
+    assert_eq!(look(1, None), (false, None, 50, false));
+    cache.add_chunk((30.0, 60.0), Vec::new()).unwrap();
+    assert_eq!(look(1, None), (false, Some("it".into()), 100, true));
+}
+
+/// A caller that keeps what it is told.
+fn telling() -> (Caller, Arc<Mutex<Vec<Told>>>) {
+    let told: Arc<Mutex<Vec<Told>>> = Arc::default();
+    let kept = Arc::clone(&told);
+    let on_complete: OnComplete = Arc::new(move |done: Completed<'_>| {
+        kept.lock().unwrap().push((
+            done.srt.to_path_buf(),
+            done.media.to_path_buf(),
+            done.language.map(str::to_string),
+        ));
+    });
+    let caller = Caller {
+        on_complete: Some(on_complete),
+        ..caller()
+    };
+    (caller, told)
+}
+
+#[test]
+fn a_complete_run_tells_its_caller_once() {
+    let mut fake = Fake::new(heard);
+    fake.engine = Resolution::Download(&WHISPER_RUNTIME);
+    let mut cfg = config(&fake, &Handle::new(), 60.0);
+    let (caller, told) = telling();
+    cfg.caller = caller;
+    assert_eq!(end_of(&fake, &cfg), Outcome::Complete);
+    let found = fake.events().into_iter().find_map(|e| match e {
+        SpeechEvent::Track { srt, .. } => Some(srt),
+        _ => None,
+    });
+    let expected = (found.unwrap(), fake.film(), Some("en".to_string()));
+    assert_eq!(*told.lock().unwrap(), [expected]);
+}
+
+#[test]
+fn a_stopped_run_does_not_tell_its_caller() {
+    let mut fake = Fake::new(heard);
+    fake.engine = Resolution::Download(&WHISPER_RUNTIME);
+    let handle = Handle::new();
+    // Stopped with the first half recognized and lines already saved.
+    fake.stop_at(&handle, |e| matches!(e, SpeechEvent::Track { .. }));
+    let mut cfg = config(&fake, &handle, 60.0);
+    let (caller, told) = telling();
+    cfg.caller = caller;
+    assert_eq!(end_of(&fake, &cfg), Outcome::Cancelled);
+    assert!(told.lock().unwrap().is_empty());
 }

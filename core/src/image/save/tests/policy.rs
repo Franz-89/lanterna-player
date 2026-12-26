@@ -7,7 +7,7 @@ use super::save::{jpeg, run};
 use crate::image::convert::png_out::{Animation, ColorProfile, PngSpec, PngWriter};
 use crate::image::edit::Adjustments;
 use crate::image::format::ImageFormat;
-use crate::image::save::integrity::jpeg_is_complete;
+use crate::image::save::integrity::{all_scans_begin, jpeg_is_complete};
 use crate::image::save::policy::copy_extension;
 use crate::image::save::profile::Profile;
 use crate::image::save::{
@@ -281,6 +281,13 @@ fn a_jpeg_is_whole_when_its_scans_end_in_the_end_marker() {
     assert!(
         !jpeg_is_complete(&[]) && !jpeg_is_complete(&[0xFF, 0xD8]) && !jpeg_is_complete(b"GIF89a")
     );
+    // A picture of many megapixels with a restart marker after each block.
+    let one = scans(1, true);
+    let (before, end) = one.split_at(one.len() - 2);
+    let restarts: Vec<u8> = (0..1_200_000u32)
+        .flat_map(|i| [0x35, 0xFF, 0xD0 + (i % 8) as u8])
+        .collect();
+    assert!(jpeg_is_complete(&[before, &restarts, end].concat()));
     // A segment that claims more than the file has.
     assert!(!jpeg_is_complete(&[
         0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF, 1, 2
@@ -288,6 +295,54 @@ fn a_jpeg_is_whole_when_its_scans_end_in_the_end_marker() {
     for len in 0..scans(2, true).len() {
         let _ = jpeg_is_complete(&scans(2, true)[..len]);
     }
+}
+
+#[test]
+fn a_jpeg_has_all_its_scans_when_each_coefficient_comes_to_its_last_bit() {
+    /// A JPEG of the components 1, 2 and 3, and its scans: components, first and last coefficient,
+    /// bits (what came before, and the lowest that comes).
+    fn made(frame: u8, scans: &[(&[u8], u8, u8, u8)]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8, 0xFF, frame, 0, 17, 8, 0, 8, 0, 8, 3];
+        for id in 1..=3 {
+            out.extend([id, 0x11, 0]);
+        }
+        for (ids, first, last, bits) in scans {
+            out.extend([0xFF, 0xDA, 0, 6 + 2 * ids.len() as u8, ids.len() as u8]);
+            out.extend(ids.iter().flat_map(|id| [*id, 0]));
+            out.extend([*first, *last, *bits, 0x35, 0xFF, 0, 0x35]);
+        }
+        out
+    }
+    // The scans libjpeg makes.
+    let all: [(&[u8], u8, u8, u8); 10] = [
+        (&[1, 2, 3], 0, 0, 0x01),
+        (&[1], 1, 5, 0x02),
+        (&[3], 1, 63, 0x01),
+        (&[2], 1, 63, 0x01),
+        (&[1], 6, 63, 0x02),
+        (&[1], 1, 63, 0x21),
+        (&[1, 2, 3], 0, 0, 0x10),
+        (&[3], 1, 63, 0x10),
+        (&[2], 1, 63, 0x10),
+        (&[1], 1, 63, 0x10),
+    ];
+    assert!(all_scans_begin(&made(0xC2, &all)));
+    for count in 0..all.len() {
+        assert!(!all_scans_begin(&made(0xC2, &all[..count])), "{count}");
+    }
+    // Not progressive: each component once, whatever the numbers say.
+    assert!(all_scans_begin(&made(0xC0, &[(&[1, 2, 3], 0, 0, 0)])));
+    assert!(all_scans_begin(&made(
+        0xC1,
+        &[(&[1], 0, 63, 0), (&[2, 3], 0, 63, 0)]
+    )));
+    assert!(!all_scans_begin(&made(0xC0, &[(&[1], 0, 63, 0)])));
+    // Hostile numbers.
+    assert!(!all_scans_begin(&made(
+        0xC2,
+        &[(&[1, 2, 3], 0, 255, 0), (&[1, 2, 3], 9, 3, 0)]
+    )));
+    assert!(!all_scans_begin(&[0xFF, 0xD8, 0xFF, 0xDA, 0, 3, 200]));
 }
 
 #[test]
@@ -433,10 +488,10 @@ fn an_auxiliary_picture_of_a_heif_file_is_found_but_an_alpha_plane_is_not() {
     use crate::image::save::source::containers::has_auxiliary_picture;
     let dir = folder();
     let depth = heif_with_auxiliary(dir.path(), "urn:com:apple:photo:2020:aux:hdrgainmap");
-    assert!(has_auxiliary_picture(&depth, ImageFormat::Heif));
-    assert!(!has_auxiliary_picture(&depth, ImageFormat::Jpeg));
+    assert!(has_auxiliary_picture(&depth, ImageFormat::Heif, false));
+    assert!(!has_auxiliary_picture(&depth, ImageFormat::Jpeg, false));
     let alpha = heif_with_auxiliary(dir.path(), "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha");
-    assert!(!has_auxiliary_picture(&alpha, ImageFormat::Heif));
+    assert!(!has_auxiliary_picture(&alpha, ImageFormat::Heif, false));
 }
 
 #[test]
@@ -485,4 +540,32 @@ fn what_a_save_will_lack_is_what_it_reports_afterwards() {
     }
     let missing = dir.path().join("nothing.jpg");
     assert!(will_lack(&missing, &Adjustments::default()).is_err());
+}
+
+#[allow(dead_code, clippy::duplicate_mod)]
+#[path = "../../../../tests/common/heif.rs"]
+mod heif_files;
+
+#[test]
+fn a_heic_with_a_gain_map_loses_it_in_a_copy_and_is_refused_as_before() {
+    use crate::image::save::{Dropped, will_lack};
+    use heif_files::{GainMap, Turned, gain_map_heif};
+    let dir = folder();
+    let turned = Turned {
+        left_turns: 0,
+        mirror: None,
+    };
+    for depth in [false, true] {
+        let map = GainMap {
+            depth,
+            ..GainMap::default()
+        };
+        let path = file(dir.path(), "a.heic", &gain_map_heif(true, turned, map));
+        assert_eq!(can_overwrite(&path), Err(Refusal::OtherFormat));
+        let lacks = will_lack(&path, &Adjustments::default()).unwrap();
+        assert!(lacks.contains(&Dropped::GainMap), "{lacks:?}");
+        // The map is not told of twice; a picture beside it still is.
+        assert_eq!(lacks.contains(&Dropped::OtherPictures), depth, "{lacks:?}");
+        std::fs::remove_file(path).unwrap();
+    }
 }

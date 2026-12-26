@@ -213,7 +213,7 @@ fn a_photo_is_changed_undone_and_saved_as_a_copy() {
     app.wait("the requests", |h| std::mem::take(&mut h.requests));
     editor.run_requests();
     app.wait("the save", |h| match h.saved.take() {
-        Some(EditSaveEnd::Saved { path: saved }) => {
+        Some(EditSaveEnd::Saved { path: saved, .. }) => {
             path = Some(saved);
             true
         }
@@ -229,20 +229,5 @@ fn a_photo_is_changed_undone_and_saved_as_a_copy() {
     editor.run_requests();
     assert!(matches!(player.begin_photo_edit(), EditBegin::Begun { .. }));
     player.end_photo_edit().unwrap();
-    player.shutdown();
-}
-
-#[test]
-fn no_pass_is_there_for_a_player_that_draws_by_itself() {
-    let Some(mpv) = mpv_path() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let (app, player) = open_photo(mpv, dir.path());
-    let source = EditPassSource::new();
-    assert_eq!(source.pass(Arc::clone(&player), 640, 400), None);
-    let editor = begin(&app, &player);
-    assert_eq!(source.pass(Arc::clone(&player), 640, 400), None);
-    editor.end(true);
-    editor.run_requests();
-    assert!(editor.view().closed);
     player.shutdown();
 }

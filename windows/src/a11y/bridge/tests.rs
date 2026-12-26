@@ -363,3 +363,15 @@ fn a_layer_row_of_a_model_gear_is_a_switch_that_a_screen_reader_hears_change() {
         }]
     );
 }
+
+#[test]
+fn the_seek_bar_reads_its_position_of_the_duration_in_whole_seconds() {
+    use crate::strings;
+
+    strings::set_language(strings::Lang::En);
+    assert_eq!(super::bar::seek_value(83.9, 600.0), "01:23 of 10:00");
+    assert_eq!(super::bar::seek_value(5.0, 0.0), "00:00 of 00:00");
+    strings::set_language(strings::Lang::It);
+    assert_eq!(super::bar::seek_value(83.0, 600.0), "01:23 di 10:00");
+    strings::set_language(strings::Lang::En);
+}

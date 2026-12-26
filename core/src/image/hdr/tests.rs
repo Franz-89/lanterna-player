@@ -328,6 +328,26 @@ fn found(path: &Path) -> Option<GainMapSource> {
     find_gain_map(path, &meta::read(path))
 }
 
+/// Where the map of a JPEG is.
+fn jpeg_place(source: &GainMapSource) -> (u64, u64) {
+    match source.place {
+        MapPlace::Jpeg { offset, len } => (offset, len),
+        MapPlace::Heif { .. } => panic!("a map of a HEIC"),
+    }
+}
+
+/// Renders the JPEG of `source`, which no decoder of libmpv takes part in.
+fn render_to(source: &GainMapSource, screen: HdrScreen, orientation: u8, out: &Path) {
+    let mut sniffed = crate::image::sniff(&source.path).unwrap();
+    sniffed.orientation = orientation;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let decoder = Decoder {
+        lib: None,
+        cancel: &cancel,
+    };
+    render(source, screen, &sniffed, &decoder, out).unwrap();
+}
+
 #[test]
 fn the_gain_map_is_found_through_the_index_or_the_directory() {
     let dir = tempfile::tempdir().unwrap();
@@ -337,8 +357,9 @@ fn the_gain_map_is_found_through_the_index_or_the_directory() {
         let bytes = build(&photo);
         let path = write(dir.path(), "a.jpg", &bytes);
         let source = found(&path).unwrap();
-        assert!(bytes[source.offset as usize..].starts_with(&[0xFF, 0xD8, 0xFF]));
-        assert_eq!(source.offset + source.len, bytes.len() as u64);
+        let (offset, len) = jpeg_place(&source);
+        assert!(bytes[offset as usize..].starts_with(&[0xFF, 0xD8, 0xFF]));
+        assert_eq!(offset + len, bytes.len() as u64);
         assert_eq!(source.params.max, [2.0; 3]);
         assert_eq!(source.path, path);
     }
@@ -351,8 +372,9 @@ fn bytes_after_the_gain_map_do_not_hide_it() {
     photo.trailer = b"\0\0\0\x18ftypisom clip bytes".to_vec();
     let bytes = build(&photo);
     let source = found(&write(dir.path(), "a.jpg", &bytes)).unwrap();
+    let (offset, len) = jpeg_place(&source);
     assert_eq!(
-        source.offset + source.len + photo.trailer.len() as u64,
+        offset + len + photo.trailer.len() as u64,
         bytes.len() as u64
     );
 }
@@ -425,7 +447,7 @@ fn render_flat(photo: &Photo, screen: HdrScreen) -> Rendered {
     let path = write(dir.path(), "a.jpg", &build(photo));
     let source = found(&path).expect("a gain map");
     let out = dir.path().join("out.png");
-    render(&source, screen, photo.orientation, &out).unwrap();
+    render_to(&source, screen, photo.orientation, &out);
     let decoder = png::Decoder::new(BufReader::new(std::fs::File::open(&out).unwrap()));
     let mut reader = decoder.read_info().unwrap();
     let info = reader.info().clone();
@@ -566,6 +588,124 @@ fn a_display_p3_picture_is_taken_to_bt2020_through_its_profile() {
     assert!((p3[0] / 100.0 - 0.7538).abs() < 0.03, "{p3:?}");
 }
 
+#[allow(dead_code, clippy::duplicate_mod)]
+#[path = "../../../tests/common/heif.rs"]
+mod heif_files;
+
+use heif_files::{Codec, GainMap, Headroom, MAP, Turned, gain_map_heif, heif};
+
+const UPRIGHT: Turned = Turned {
+    left_turns: 0,
+    mirror: None,
+};
+
+fn found_in(map: GainMap, tiles: bool) -> Option<GainMapSource> {
+    let dir = tempfile::tempdir().unwrap();
+    let turned = Turned {
+        left_turns: 3,
+        mirror: None,
+    };
+    let path = write(dir.path(), "a.heic", &gain_map_heif(tiles, turned, map));
+    found(&path)
+}
+
+#[test]
+fn the_gain_map_of_a_heic_is_found_in_tiles_and_whole() {
+    for tiles in [false, true] {
+        for headroom in [Headroom::Xmp(8.0), Headroom::MakerNote] {
+            let map = GainMap {
+                headroom,
+                ..GainMap::default()
+            };
+            let source = found_in(map, tiles).expect("a gain map");
+            let place = MapPlace::Heif {
+                item: 7,
+                size: MAP,
+                coded: true,
+            };
+            assert_eq!(source.place, place, "tiles {tiles}, {headroom:?}");
+            assert_eq!(source.params.max, [3.0; 3]);
+            assert_eq!(source.params.form, GainForm::Apple);
+        }
+    }
+    let grid = GainMap {
+        grid: true,
+        ..GainMap::default()
+    };
+    let place = MapPlace::Heif {
+        item: 7,
+        size: MAP,
+        coded: false,
+    };
+    assert_eq!(found_in(grid, true).unwrap().place, place);
+}
+
+#[test]
+fn a_heic_without_a_usable_gain_map_gives_nothing() {
+    let cases = [
+        GainMap {
+            referenced: false,
+            ..GainMap::default()
+        },
+        // A depth picture only.
+        GainMap {
+            name: "urn:mpeg:hevc:2015:auxid:2",
+            ..GainMap::default()
+        },
+        GainMap {
+            headroom: Headroom::None,
+            ..GainMap::default()
+        },
+        // Not the shape of the picture.
+        GainMap {
+            size: (300, 300),
+            ..GainMap::default()
+        },
+    ];
+    for map in cases {
+        assert!(found_in(map, true).is_none(), "{map:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let plain = heif(Codec::Hevc, true, UPRIGHT);
+    assert!(found(&write(dir.path(), "a.heic", &plain)).is_none());
+}
+
+#[test]
+fn a_damaged_or_cut_heic_never_panics() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = gain_map_heif(true, UPRIGHT, GainMap::default());
+    let data = bytes.windows(4).position(|w| w == b"mdat").unwrap();
+    for cut in (0..data).step_by(7) {
+        let _ = found(&write(dir.path(), "a.heic", &bytes[..cut]));
+    }
+    for at in (0..data).step_by(3) {
+        for value in [0, 1, 0x7F, 0xFF] {
+            let mut damaged = bytes[..data].to_vec();
+            damaged[at] = value;
+            let _ = found(&write(dir.path(), "a.heic", &damaged));
+        }
+    }
+}
+
+#[test]
+fn the_colours_of_a_heic_give_its_matrix() {
+    let matrix = |colr: Option<&'static [u8]>| {
+        let map = GainMap {
+            colr,
+            ..GainMap::default()
+        };
+        found_in(map, true).unwrap().to_bt2020
+    };
+    // sRGB red is 0.627 of BT.2020's red, P3 red 0.754.
+    let red = |m: [[f32; 3]; 3]| m[0][0];
+    assert!((red(matrix(None)) - 0.6274).abs() < 0.001);
+    assert!((red(matrix(Some(b"nclx\0\x0C\0\x0D\0\x06\x80"))) - 0.7538).abs() < 0.001);
+    assert!((red(matrix(Some(b"nclx\0\x09\0\x0D\0\x09\x80"))) - 1.0).abs() < 0.001);
+    let profile = [b"prof".as_slice(), &display_p3_profile()].concat();
+    let profile: &'static [u8] = Box::leak(profile.into_boxed_slice());
+    assert!((red(matrix(Some(profile))) - 0.7538).abs() < 0.01);
+}
+
 /// A real file from the libultrahdr test data (`LANTERNA_HDR_SAMPLES` is the folder, the data is
 /// somebody else's and never copied into the repository).
 #[test]
@@ -583,7 +723,7 @@ fn a_real_apple_photo_is_found_and_rendered() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.png");
     let sniffed = crate::image::sniff(&path).unwrap();
-    render(&source, screen, sniffed.orientation, &out).unwrap();
+    render_to(&source, screen, sniffed.orientation, &out);
     let reader = png::Decoder::new(BufReader::new(std::fs::File::open(&out).unwrap()))
         .read_info()
         .unwrap();
@@ -630,7 +770,7 @@ fn a_large_photo_costs_this_much() {
     eprintln!("found in {:?}", found.elapsed());
     let out = file.with_extension("png");
     let began = std::time::Instant::now();
-    render(&source, HdrScreen::new(100.0, 1000.0).unwrap(), 1, &out).unwrap();
+    render_to(&source, HdrScreen::new(100.0, 1000.0).unwrap(), 1, &out);
     eprintln!(
         "rendered in {:?}, {} bytes",
         began.elapsed(),

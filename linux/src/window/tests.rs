@@ -156,3 +156,26 @@ fn a_fit_forced_after_audio_stays_forced_while_it_waits_for_the_normal_window() 
     assert!(sizing::forced_fit(true, false));
     assert!(!sizing::forced_fit(false, false));
 }
+
+#[test]
+fn only_a_normal_window_of_a_size_nobody_asked_for_was_resized_by_the_user() {
+    let painted = Some((1000, 600));
+    let asked = [Some((1280, 720)), Some((1000, 600))];
+    assert!(sizing::resized_by_user(true, (900, 500), painted, asked));
+    assert!(!sizing::resized_by_user(true, (1280, 720), painted, asked));
+    assert!(!sizing::resized_by_user(
+        true,
+        (1000, 600),
+        painted,
+        [None, None]
+    ));
+    // Full screen or maximized: the size is the screen's, not a choice.
+    assert!(!sizing::resized_by_user(
+        false,
+        (1920, 1080),
+        painted,
+        asked
+    ));
+    // Before the first paint the window is as it was built.
+    assert!(!sizing::resized_by_user(true, (900, 500), None, asked));
+}

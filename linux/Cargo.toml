@@ -1,6 +1,6 @@
 [package]
 name = "lanterna-linux"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 description = "Lanterna for Linux: GTK 4 / libadwaita app around lanterna-core"
 publish = false
@@ -26,6 +26,8 @@ toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# The checks of the GL passes save the pictures they compare.
+png = "0.18"
 
 [build-dependencies]
 toml = "1.2.3"

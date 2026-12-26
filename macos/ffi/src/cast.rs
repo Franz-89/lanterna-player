@@ -143,6 +143,11 @@ impl CastCoordinator {
         self.shared.input(Input::SeekTo(secs));
     }
 
+    /// Jumps `secs` (negative goes back) from where the TV is now, not from the last snapshot.
+    pub fn seek_by(&self, secs: f64) {
+        self.shared.input(Input::SeekBy(secs));
+    }
+
     pub fn set_volume(&self, volume: f64) {
         self.shared.input(Input::SetVolume(volume));
     }

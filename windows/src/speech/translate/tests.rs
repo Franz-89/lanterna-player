@@ -1,5 +1,6 @@
 use super::*;
 use crate::strings::{self, Lang};
+use lanterna_core::common::messages::Word;
 use lanterna_core::speech::catalog;
 use lanterna_core::speech::model_policy::{CpuReason, Why};
 
@@ -8,6 +9,7 @@ fn the_confirmation_names_the_old_model_only_when_it_exists() {
     strings::set_language(Lang::En);
     let dir = tempfile::tempdir().unwrap();
     let light = confirm_text(
+        Word::TranslationConfirmDownload,
         &[&catalog::LLAMA_SERVER, &catalog::HY_MT3_LIGHT],
         dir.path(),
     );
@@ -26,7 +28,11 @@ fn the_confirmation_names_the_old_model_only_when_it_exists() {
         "{light}"
     );
 
-    let accurate = confirm_text(&[&catalog::HY_MT3_ACCURATE], dir.path());
+    let accurate = confirm_text(
+        Word::TranslationConfirmDownload,
+        &[&catalog::HY_MT3_ACCURATE],
+        dir.path(),
+    );
     assert!(
         accurate.contains("Hy-MT3 7B") && accurate.contains("5146 MB"),
         "{accurate}"
@@ -38,7 +44,11 @@ fn the_confirmation_names_the_old_model_only_when_it_exists() {
     std::fs::create_dir_all(&tr_dir).unwrap();
     let legacy = tr_dir.join(catalog::LEGACY_TRANSLATION_FILES[0]);
     std::fs::write(&legacy, vec![0u8; 2_500_000]).unwrap();
-    let with_old = confirm_text(&[&catalog::HY_MT3_LIGHT], dir.path());
+    let with_old = confirm_text(
+        Word::TranslationConfirmDownload,
+        &[&catalog::HY_MT3_LIGHT],
+        dir.path(),
+    );
     assert!(
         with_old.contains("old translation model") && with_old.contains("3 MB"),
         "{with_old}"

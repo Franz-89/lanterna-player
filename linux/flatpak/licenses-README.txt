@@ -4,8 +4,8 @@ library in /app/lib of the Flatpak; mpv is built with -Dgpl=false and FFmpeg wit
 --enable-nonfree, so the set is LGPL-2.1-or-later as a whole. You may replace any of them with your own build:
 change the module in the manifest and rebuild, or put your own libmpv.so.2 first in LD_LIBRARY_PATH.
 
-The other libraries (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva, libdrm, Mesa,
-PipeWire, PulseAudio, glibc) are part of the GNOME 51 Flatpak runtime (org.gnome.Platform), which ships its own
+The other libraries (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, LAME, libogg, libvorbis,
+Opus, SVT-AV1, libva, libdrm, Mesa, PipeWire, PulseAudio, glibc) are part of the GNOME 51 Flatpak runtime (org.gnome.Platform), which ships its own
 licence texts in /usr/share/licenses inside the runtime. The Rust crates linked into the lanterna executable
 (gtk4, libadwaita, glib, toml, libc and their dependencies, listed in linux/Cargo.lock) have their copyright
 notices and licence texts in THIRD-PARTY-RUST.txt, next to THIRD-PARTY-NOTICES.txt. Lanterna's own licence
@@ -28,9 +28,11 @@ whisper.cpp-LICENSE, Material-Symbols-Apache-2.0.txt (the icons Lanterna draws).
 FFmpeg configuration: --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc
 --disable-debug --enable-network --enable-gnutls --enable-libxml2 --disable-protocols
 --enable-protocol=file,pipe,subfile,data,http,https,httpproxy,tcp,tls,crypto --disable-avdevice --disable-devices --disable-encoders
---enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le --disable-muxers --enable-muxer=mpegts,adts,srt,wav,spdif
+--enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le,libmp3lame,flac,alac,libopus,libvorbis,pcm_s24le,pcm_s16be,pcm_s24be,movtext,gif,libsvtav1,webvtt
+--disable-muxers --enable-muxer=mpegts,adts,srt,wav,spdif,mp3,flac,ipod,opus,ogg,aiff,matroska,mov,webm,gif,image2pipe,webvtt,mp4
+--enable-libmp3lame --enable-libopus --enable-libvorbis --enable-libsvtav1
 --enable-libass --enable-libdav1d --enable-vaapi --enable-libdrm --enable-vulkan. The ffmpeg program
-(/app/bin/ffmpeg, same licence) prepares the stream when Lanterna casts a video to a TV.
+(/app/bin/ffmpeg, same licence) prepares the stream when Lanterna casts a video to a TV and converts files.
 Playing http and https addresses uses the GNOME runtime's GnuTLS (LGPL-2.1-or-later) and, for DASH, its libxml2 (MIT);
 neither is copied into this package.
 mpv: -Dgpl=false -Dlibmpv=true -Dcplayer=false, no Lua/JavaScript, discs or capture inputs (full list in the

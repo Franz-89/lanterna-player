@@ -63,6 +63,20 @@ final class PipGeometryTests: XCTestCase {
         XCTAssertEqual(f.size, CGSize(width: 400, height: 400))
     }
 
+    func testAForcedAspectShapesTheWindowInsteadOfTheVideo() {
+        let video = CGSize(width: 1920, height: 1080)
+        XCTAssertEqual(PipGeometry.aspect(forced: nil, locked: true, video: video), 16.0 / 9.0)
+        XCTAssertEqual(PipGeometry.aspect(forced: 4.0 / 3.0, locked: true, video: video), 4.0 / 3.0)
+        XCTAssertEqual(PipGeometry.aspect(forced: nil, locked: true, video: CGSize(width: 100, height: 200)), 0.5)
+        XCTAssertEqual(PipGeometry.aspect(forced: 1, locked: true, video: nil), 1)
+    }
+
+    func testA360VideoOrNoPictureKeepsSixteenByNine() {
+        XCTAssertEqual(PipGeometry.aspect(forced: 4.0 / 3.0, locked: false, video: CGSize(width: 100, height: 200)), 16.0 / 9.0)
+        XCTAssertEqual(PipGeometry.aspect(forced: nil, locked: true, video: nil), 16.0 / 9.0)
+        XCTAssertEqual(PipGeometry.aspect(forced: nil, locked: true, video: CGSize(width: 100, height: 0)), 16.0 / 9.0)
+    }
+
     func testRefitRaisesTooNarrowWindowsToTheMinimum() {
         let f = PipGeometry.refit(CGRect(x: 100, y: 100, width: 100, height: 56), aspect: 2, in: screen)
         XCTAssertEqual(f.width, 240)

@@ -26,6 +26,8 @@ enum MenuCommand: CaseIterable {
     case sleepMenu
     /// Playback > "Phone remote control…": it can be switched on before a file is open.
     case phoneRemote
+    /// File > "Convert…": the panel of the file conversion, listed where conversion is offered.
+    case convert
     /// Playback > "Series intro": the marks are enabled one by one.
     case introMenu
     /// Playback > "Chapters": the list of the chapters of the file.
@@ -74,6 +76,8 @@ enum MenuRules {
         case .about, .settings: return can.panels
         case .alwaysOnTop: return can.alwaysOnTop
         case .phoneRemote: return can.phoneRemote
+        // As the core has it in the context menu: with the panels, and not over a 3D model.
+        case .convert: return can.panels && facts.profile.renderer != .model
         case .statistics: return can.statistics
         case .volumeUp, .volumeDown: return can.volume
         case .mute: return can.mute

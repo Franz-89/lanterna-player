@@ -4,15 +4,22 @@
 pub mod audio_window;
 pub(crate) mod binary;
 pub mod components;
+/// What worker threads push to an application's window, which it wakes.
+pub mod event_queue;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.
 pub mod http;
 /// The slot of a worker that only wants the newest request.
 pub mod latest;
+/// How much memory this computer has, and how much of it is free.
+pub(crate) mod memory;
 /// Interface texts assembled from values (times, speeds, sizes, labels).
 pub mod messages;
 /// The curves of the interface's animations.
 pub mod motion;
+/// Priority a little below normal for background work.
+pub(crate) mod priority;
+pub use priority::lower_child;
 /// Running ffmpeg with a timeout or a cancel flag, and the hook that ties its children to the app.
 pub mod process;
 /// The rule of a resumed download, shared by every downloader.

@@ -102,9 +102,10 @@ impl Harness {
             choice: ModelChoice::Fast,
             turbo_rtf: None,
             language: language.map(str::to_string),
+            max_line: None,
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             handle: handle.clone(),
-            save_next_to_video: true,
+            caller: lanterna_core::subtitles::caller(true),
             feed_run: feed.started(),
             feed,
         };

@@ -42,3 +42,19 @@ pub fn start_screen_visible_rows(client_height: f32, entries: u32) -> u32 {
 pub fn start_screen_block_height(rows: u32) -> f32 {
     core::block_height(rows as usize)
 }
+
+/// Where one of the buttons of the start screen stands in its block.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct StartScreenButton {
+    pub x: f32,
+    pub width: f32,
+}
+
+/// `count` buttons side by side in the middle of a block `block_w` wide, each `button_w` wide when there is room.
+#[uniffi::export]
+pub fn start_screen_buttons(block_w: f32, button_w: f32, count: u32) -> Vec<StartScreenButton> {
+    core::buttons(block_w, button_w, count as usize)
+        .into_iter()
+        .map(|(x, width)| StartScreenButton { x, width })
+        .collect()
+}

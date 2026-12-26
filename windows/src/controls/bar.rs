@@ -79,6 +79,7 @@ impl App {
             gear_open: self.gear_open,
             cast_available: self.cast_available(),
             casting,
+            transcript_open: self.win.panel_height.is_some(),
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
         }

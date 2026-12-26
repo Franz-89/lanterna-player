@@ -105,6 +105,7 @@ mod platform {
 mod platform {
     use std::ffi::{CString, c_char, c_int, c_void};
     use std::fs;
+    use std::os::macos::fs::MetadataExt;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
     use std::time::UNIX_EPOCH;
@@ -114,6 +115,8 @@ mod platform {
     const COPYFILE_ACL: u32 = 1 << 0;
     const COPYFILE_STAT: u32 = 1 << 1;
     const COPYFILE_XATTR: u32 = 1 << 2;
+    /// `UF_IMMUTABLE` ("Locked" in Finder), `UF_APPEND` and the two of the system.
+    const LOCKED_FLAGS: u32 = 0x0002 | 0x0004 | 0x0002_0000 | 0x0004_0000;
     const ATTR_BIT_MAP_COUNT: u16 = 5;
     const ATTR_CMN_CRTIME: u32 = 0x0000_0200;
 
@@ -157,11 +160,16 @@ mod platform {
     }
 
     /// The ACL, extended attributes, owner and mode through `copyfile` (no data: the copy has its
-    /// own), then the creation date, which `copyfile` does not carry.
+    /// own), then the creation date, which `copyfile` does not carry. A locked file is refused before
+    /// that: `copyfile` would lock the copy too, and nobody could finish or remove it.
     #[allow(unsafe_code)]
     pub(super) fn copy(original: &Path, temporary: &Path) -> Result<(), SaveError> {
         let (from, to) = (cstring(original)?, cstring(temporary)?);
-        let created = fs::metadata(original)?
+        let meta = fs::metadata(original)?;
+        if meta.st_flags() & LOCKED_FLAGS != 0 {
+            return Err(SaveError::ReadOnly);
+        }
+        let created = meta
             .created()
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok());

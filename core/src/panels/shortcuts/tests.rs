@@ -200,6 +200,15 @@ fn keys_scroll_and_close() {
 }
 
 #[test]
+fn activating_without_the_ring_does_nothing() {
+    let mut p = small();
+    assert_eq!(p.key(PanelKey::Activate), Outcome::None);
+    assert!(!p.focus_visible);
+    p.key(PanelKey::Right);
+    assert_eq!(p.key(PanelKey::Activate), Outcome::Close);
+}
+
+#[test]
 fn hit_testing_finds_the_close_button_only() {
     let mut p = small();
     let (cx, cy) = p.close_rect().center();

@@ -128,6 +128,16 @@ impl Controller {
         }
     }
 
+    /// Saves where the open file is now, and goes on tracking it: the computer is about to go down.
+    pub(crate) fn save_recent_now(&self) {
+        let state = self.state.borrow().clone();
+        self.track_recent(&state);
+        let current = self.recent.borrow().tracker.current();
+        if let Some(progress) = current {
+            self.touch_recent(progress);
+        }
+    }
+
     /// Keeps the subtitles above the bar: `inset_px` is the height of the strip at the bottom of the
     /// window (physical pixels) they must stay above, `None` for the default place. Only the latest
     /// value of a burst reaches the player.

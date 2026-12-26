@@ -49,3 +49,41 @@ fn a_panic_becomes_the_given_end() {
         "panicked"
     );
 }
+
+#[test]
+fn only_what_a_run_says_has_a_session() {
+    let phase = SpeechEvent::Phase {
+        session: 3,
+        phase: Phase::Preparing,
+    };
+    assert_eq!(phase.session(), Some(3));
+    let outcome = Outcome::Complete;
+    let finished = SpeechEvent::Finished {
+        session: 4,
+        outcome,
+    };
+    assert_eq!(finished.session(), Some(4));
+    let translating = |event| SpeechEvent::Translate(event).session();
+    assert_eq!(
+        translating(TranslateEvent::Calibrating { session: 5 }),
+        Some(5)
+    );
+    let source = TranslateEvent::Source {
+        session: 6,
+        file: 1,
+        source: Err(String::new()),
+    };
+    assert_eq!(translating(source), Some(6));
+    assert_eq!(translating(TranslateEvent::ModelsChanged), None);
+    assert_eq!(
+        translating(TranslateEvent::LookupAbandoned { request: 7 }),
+        None
+    );
+    assert_eq!(SpeechEvent::ModelsDeleted(true).session(), None);
+    let cues = SpeechEvent::Cues {
+        request: 8,
+        srt: PathBuf::new(),
+        cues: Vec::new(),
+    };
+    assert_eq!(cues.session(), None);
+}

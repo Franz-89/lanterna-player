@@ -22,20 +22,20 @@ const ICC_CHUNK: usize = 65_535 - 2 - ICC_NAME.len() - 2;
 
 /// What goes into the file besides the picture.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Metadata<'a> {
+pub(in crate::image) struct Metadata<'a> {
     /// The TIFF payload of an EXIF block, at most [`MAX_JPEG_EXIF`] bytes.
-    pub(super) exif: Option<&'a [u8]>,
-    pub(super) icc: Option<&'a [u8]>,
+    pub(in crate::image) exif: Option<&'a [u8]>,
+    pub(in crate::image) icc: Option<&'a [u8]>,
     /// The XMP packet, at most [`MAX_XMP`] bytes.
-    pub(super) xmp: Option<&'a [u8]>,
+    pub(in crate::image) xmp: Option<&'a [u8]>,
     /// The payload of an APP13 segment.
-    pub(super) iptc: Option<&'a [u8]>,
+    pub(in crate::image) iptc: Option<&'a [u8]>,
     /// Comments, one segment each.
-    pub(super) comments: &'a [Vec<u8>],
+    pub(in crate::image) comments: &'a [Vec<u8>],
 }
 
 /// The most an XMP packet can be to fit a segment with its namespace.
-pub(super) const MAX_XMP: usize = MAX_SEGMENT - XMP_HEADER.len();
+pub(in crate::image) const MAX_XMP: usize = MAX_SEGMENT - XMP_HEADER.len();
 
 /// One segment `code` with `parts` as its data.
 fn push_segment(out: &mut Vec<u8>, code: u8, parts: &[&[u8]]) -> Result<()> {
@@ -51,10 +51,14 @@ fn push_segment(out: &mut Vec<u8>, code: u8, parts: &[&[u8]]) -> Result<()> {
     Ok(())
 }
 
+/// A 16 bit sample as the nearest 8 bit one.
+pub(in crate::image) fn round_to_eight(v: u16) -> u8 {
+    ((u32::from(v) * 255 + 32_767) / 65_535) as u8
+}
+
 /// The pixels as 8 bit RGB; a picture with alpha is laid over white.
 fn rgb8(pixels: &PixelBuf) -> Vec<u8> {
     let channels = pixels.channels();
-    let to8 = |v: u16| ((u32::from(v) * 255 + 32_767) / 65_535) as u8;
     let mut out = Vec::with_capacity(pixels.width() as usize * pixels.height() as usize * 3);
     let mut push = |px: [u8; 4]| {
         if channels == 4 && px[3] != 255 {
@@ -74,10 +78,14 @@ fn rgb8(pixels: &PixelBuf) -> Vec<u8> {
         }),
         Samples::Sixteen(v) => v.chunks_exact(channels).for_each(|p| {
             push([
-                to8(p[0]),
-                to8(p[1]),
-                to8(p[2]),
-                if channels == 4 { to8(p[3]) } else { 255 },
+                round_to_eight(p[0]),
+                round_to_eight(p[1]),
+                round_to_eight(p[2]),
+                if channels == 4 {
+                    round_to_eight(p[3])
+                } else {
+                    255
+                },
             ]);
         }),
     }
@@ -105,7 +113,7 @@ pub(super) fn encode_jpeg(pixels: &PixelBuf, quality: u8, metadata: Metadata) ->
 }
 
 /// `segments` put after the SOI and the JFIF segment of the JPEG `encoded`.
-fn insert_segments(encoded: Vec<u8>, metadata: Metadata) -> Result<Vec<u8>> {
+pub(in crate::image) fn insert_segments(encoded: Vec<u8>, metadata: Metadata) -> Result<Vec<u8>> {
     let mut segments = Vec::new();
     if let Some(exif) = metadata.exif {
         if exif.len() > MAX_JPEG_EXIF {

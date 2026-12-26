@@ -434,6 +434,7 @@ impl Shared {
         self.hand_over_loads(f.generation, false);
         self.set_model(f, Some(model.view));
         f.reset_for_model();
+        self.cancel_hdr_rendering();
         // The photo that was on screen has gone: a turn of it that waits is written at once.
         self.rotation_begin(None);
         if let Some(mut playlist) = playlist {
@@ -508,6 +509,7 @@ impl FileCtx {
         self.address = None;
         self.joined_path = None;
         self.joined_start = None;
+        self.joined_parts.clear();
         self.carry_speed = false;
         self.software_decode = false;
         self.merged_main = None;

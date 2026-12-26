@@ -78,7 +78,7 @@ impl ColorSpace {
         icc::parse(profile)
     }
 
-    fn from_primaries(primaries: &Primaries, transfer: Transfer) -> Self {
+    pub(in crate::image) fn from_primaries(primaries: &Primaries, transfer: Transfer) -> Self {
         // The standards' own numbers can always be inverted.
         let srgb = rgb_to_xyz(&SRGB).and_then(|m| invert(&m));
         let own = rgb_to_xyz(primaries);

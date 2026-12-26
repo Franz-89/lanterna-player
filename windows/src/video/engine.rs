@@ -22,8 +22,8 @@ use lanterna_core::library::playlist::{
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_offer;
 use lanterna_core::{
-    CoreError, EditEnd, EndReason, MediaInfo, MediaProfile, PlaybackState, Player, PlayerConfig,
-    PlayerListener, Projection, Result as CoreResult, Settings, Track,
+    CoreError, EditEnd, EndReason, MediaInfo, MediaProfile, OpenFailure, PlaybackState, Player,
+    PlayerConfig, PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -60,15 +60,13 @@ pub enum CoreEvent {
         Option<Box<lanterna_core::engine::player::PlaybackStatistics>>,
     ),
 
-    /// An open request was refused before the playing file was touched (a folder, a path that
-    /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
-    OpenRefused(String),
-    /// An unsupported camera RAW file was opened; playback stays untouched and the shell shows a
-    /// maker-specific notice.
-    UnsupportedRaw(String),
-    /// A 3D model file was refused: the feature it needs that is not supported, or `None` when the
-    /// file is damaged. The file that was open stays open.
-    ModelRefused(Option<String>),
+    /// The save dialog of the transcript is done: whether the file was written, `None` when it
+    /// was cancelled.
+    TranscriptSaved(Option<bool>),
+
+    /// An open request failed in a way that leaves the playing file loaded (see `OpenFailure`): the
+    /// shell keeps it and only reports the request. The text says why, in English, for the log.
+    OpenRefused(OpenFailure, String),
     /// A Blender file is being prepared in the background (`true`), or no longer is. The file that was
     /// open stays open and plays meanwhile.
     Preparing(bool),
@@ -86,6 +84,9 @@ pub enum CoreEvent {
         answer: Sender<bool>,
         stop: Arc<AtomicBool>,
     },
+    /// A request for another file of the folder or list loaded nothing (the step changed nothing or
+    /// was refused): the player is not waiting for a file any more.
+    NotOpened,
     /// String key for the on-screen display, from a worker thread.
     Notice(Key, Severity),
     FilePreferences {
@@ -124,11 +125,6 @@ pub enum CoreEvent {
     PlaylistChanged {
         merged: bool,
     },
-    /// The remembered audio device was looked up in a non-empty device list.
-    AudioDevice {
-        name: String,
-        present: bool,
-    },
     /// The audio devices mpv lists now, as (name, description).
     AudioDevices(Vec<(String, String)>),
     Recent {
@@ -156,7 +152,7 @@ pub enum CoreEvent {
     Speech(crate::speech::SpeechEvent),
     SubtitleSync(crate::tracks::sync::Event),
     /// The intro of a series was marked or searched for.
-    Intro(crate::series::intro::Event),
+    Intro(lanterna_core::media::intro::session::IntroReport),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The photo editor: what became of its requests, and what the player says by itself.
@@ -296,7 +292,10 @@ impl PlayerListener for UiListener {
         self.events.push(CoreEvent::Preparing(preparing));
     }
     fn on_model_refused(&self, feature: Option<String>) {
-        self.events.push(CoreEvent::ModelRefused(feature));
+        self.events.push(CoreEvent::OpenRefused(
+            OpenFailure::for_model(feature),
+            String::new(),
+        ));
     }
     fn on_picture_rotation_saved(&self, written: bool) {
         // A turn that is written needs no word: the view was turned already. One that could not be
@@ -682,16 +681,18 @@ impl Engine {
 
 /// The event for a failed open: a refusal keeps the playing file, any other failure means nothing plays.
 fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
-    if let Some(maker) = e.unsupported_raw_maker() {
-        CoreEvent::UnsupportedRaw(maker.to_string())
-    } else if let Some(feature) = e.unsupported_model_feature() {
-        CoreEvent::ModelRefused(Some(feature.to_string()))
-    } else if matches!(e, lanterna_core::CoreError::InvalidModel(_)) {
-        CoreEvent::ModelRefused(None)
-    } else if e.is_open_refused() {
-        CoreEvent::OpenRefused(e.to_string())
-    } else {
-        CoreEvent::Error(e.to_string())
+    match e.open_failure() {
+        OpenFailure::Failed => CoreEvent::Error(e.to_string()),
+        failure => CoreEvent::OpenRefused(failure, e.to_string()),
+    }
+}
+
+/// What the shell is told when the player was asked for another file of the folder or list: nothing
+/// when a file is on its way (its load or failure ends the wait), else that nothing loads.
+pub fn step_outcome(moved: &CoreResult<bool>) -> Option<CoreEvent> {
+    match moved {
+        Ok(true) => None,
+        Ok(false) | Err(_) => Some(CoreEvent::NotOpened),
     }
 }
 

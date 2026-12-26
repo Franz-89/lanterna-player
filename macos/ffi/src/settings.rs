@@ -111,6 +111,8 @@ pub struct Settings {
     pub level_horizon: bool,
     /// Quality of the video sent to a TV when it has to be converted.
     pub cast_quality: CastQuality,
+    /// Look for TVs without being asked. Off, only what the user does for casting searches.
+    pub cast_auto_search: bool,
     /// TVs found before, most recent first (probed directly when the TV does not answer the search).
     pub cast_known_tvs: Vec<KnownTv>,
     /// Which speech model generates subtitles.
@@ -136,6 +138,19 @@ pub struct Settings {
     /// Seconds each picture stays on screen during a slideshow (1..=3600).
     #[uniffi(default = 5)]
     pub slideshow_interval_secs: u32,
+    /// What converting turns each kind of file into, as `format:quality`.
+    #[uniffi(default = "mp3:high")]
+    pub convert_audio: String,
+    #[uniffi(default = "jpg:high")]
+    pub convert_picture: String,
+    #[uniffi(default = "mp4:high")]
+    pub convert_video: String,
+    /// Where converted files go; `None` is beside their originals.
+    #[uniffi(default = None)]
+    pub convert_folder: Option<String>,
+    /// The language the transcript of an audio file was last translated into; `None` before the first time.
+    #[uniffi(default = None)]
+    pub transcript_language: Option<String>,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -181,6 +196,7 @@ impl From<lc::Settings> for Settings {
             window: s.window.map(Into::into),
             level_horizon: s.level_horizon,
             cast_quality: s.cast_quality.into(),
+            cast_auto_search: s.cast_auto_search,
             cast_known_tvs: s.cast_known_tvs.into_iter().map(Into::into).collect(),
             speech_model: s.speech_model.into(),
             speech_language: s.speech_language,
@@ -193,6 +209,11 @@ impl From<lc::Settings> for Settings {
             auto_next_episode: s.auto_next_episode,
             sleep_action: s.sleep_action.into(),
             slideshow_interval_secs: s.slideshow_interval_secs,
+            convert_audio: s.convert_audio,
+            convert_picture: s.convert_picture,
+            convert_video: s.convert_video,
+            convert_folder: s.convert_folder.as_deref().map(path_string),
+            transcript_language: s.transcript_language,
         }
     }
 }
@@ -224,6 +245,7 @@ impl Settings {
             window: self.window.map(Into::into),
             level_horizon: self.level_horizon,
             cast_quality: self.cast_quality.into(),
+            cast_auto_search: self.cast_auto_search,
             cast_known_tvs: self.cast_known_tvs.into_iter().map(Into::into).collect(),
             speech_model: self.speech_model.into(),
             speech_language: self.speech_language,
@@ -236,6 +258,11 @@ impl Settings {
             auto_next_episode: self.auto_next_episode,
             sleep_action: self.sleep_action.into(),
             slideshow_interval_secs: self.slideshow_interval_secs,
+            convert_audio: self.convert_audio,
+            convert_picture: self.convert_picture,
+            convert_video: self.convert_video,
+            convert_folder: self.convert_folder.map(std::path::PathBuf::from),
+            transcript_language: self.transcript_language,
             ..base
         }
     }

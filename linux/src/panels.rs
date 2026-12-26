@@ -1,6 +1,7 @@
 //! The panels over the video: settings, about, shortcuts, playlist and the gear, with what they share.
 
 pub(crate) mod about;
+pub(crate) mod convert;
 pub(crate) mod gear;
 pub(crate) mod image_info;
 pub(crate) mod panel;

@@ -52,6 +52,8 @@ final class ThemeSharedValuesTests: XCTestCase {
         XCTAssertEqual(Theme.audioPlayIconSize, 20)
         XCTAssertEqual(Theme.audioCoverRadius, 10)
         XCTAssertEqual(Theme.audioCoverFraction, 0.40)
+        XCTAssertEqual(Theme.audioPanelDefaultH, 320)
+        XCTAssertEqual(Theme.audioPanelMinH, 160)
         XCTAssertEqual(Theme.barMaxW, 960)
         XCTAssertEqual(Theme.barH, 60)
         XCTAssertEqual(Theme.barMargin, 16)

@@ -37,6 +37,9 @@ keys! {
     TranslationReasonServer => "translation_reason_server",
     TranslationReasonTimeout => "translation_reason_timeout",
     SpeechErrorUnavailable => "speech_error_unavailable",
+    SettingsClose => "settings_close",
+    PreviousValue => "mac_previous_value",
+    NextValue => "mac_next_value",
 }
 
 static TEXTS: RwLock<Option<HashMap<&'static str, &'static str>>> = RwLock::new(None);
@@ -55,6 +58,7 @@ pub fn set_texts(texts: HashMap<String, String>) {
         .chain(menu::text_ids(Platform::MacOs))
         .chain(controls::text_ids().iter().copied())
         .chain(panels::text_ids().iter().copied())
+        .chain(panels::transcript::text_ids().iter().copied())
         .chain(remote::text_ids())
         .filter_map(|name| {
             let text = texts.get(name)?;

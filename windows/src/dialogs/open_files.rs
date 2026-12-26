@@ -110,7 +110,7 @@ impl App {
         }
         self.cancel_photo_edit_opening();
         // Whoever opens a file is awake: no suspend or shut down after it.
-        self.end_countdown_cancelled("another file was requested");
+        self.series_file_requested();
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
         self.loading = true;
@@ -137,6 +137,13 @@ impl App {
         self.flush();
     }
 
+    /// Dropped files go into the list of the conversion panel when they land on it, else they open.
+    pub fn files_dropped(&mut self, paths: Vec<PathBuf>, x: i32, y: i32) {
+        if !self.convert_drop(&paths, x, y) {
+            self.open_paths(paths);
+        }
+    }
+
     pub fn on_file_picked(&mut self) {
         match dialogs::take_picked() {
             Some((PickKind::Media, paths)) => self.open_paths(paths),
@@ -154,6 +161,10 @@ impl App {
                     );
                 }
             }
+            Some((
+                kind @ (PickKind::ConvertFiles | PickKind::ConvertFolder | PickKind::ConvertTarget),
+                paths,
+            )) => self.convert_picked(kind, paths),
             None => {}
         }
     }

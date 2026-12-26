@@ -314,6 +314,18 @@ fn the_mirror_carries_the_automatic_translation_settings() {
 }
 
 #[test]
+fn the_language_of_the_transcript_is_saved_and_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_string_lossy().into_owned();
+    let mut s = load_settings(d.clone(), None).unwrap();
+    assert_eq!(s.transcript_language, None);
+    s.transcript_language = Some("it".into());
+    save_settings(s, d.clone()).unwrap();
+    let again = load_settings(d, None).unwrap();
+    assert_eq!(again.transcript_language.as_deref(), Some("it"));
+}
+
+#[test]
 fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     use lanterna_core as lc;
     let dir = tempfile::tempdir().unwrap();

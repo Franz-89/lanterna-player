@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use lanterna_core::media::now_playing::Status;
 use lanterna_core::media::profile::SessionKind;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
@@ -55,19 +56,14 @@ pub fn key_of(wparam: WPARAM) -> Option<MediaKey> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    Playing,
-    Paused,
-    Stopped,
-}
-
 type ThumbnailSlot = Arc<Mutex<Option<RandomAccessStreamReference>>>;
 
 pub struct Smtc {
     hwnd: HWND,
     controls: SystemMediaTransportControls,
     buttons: Option<(bool, bool)>,
+    can_play: Option<bool>,
+    rate: Option<f64>,
     status: Option<Status>,
     button_token: i64,
     seek_token: i64,
@@ -147,6 +143,8 @@ impl Smtc {
             hwnd,
             controls,
             buttons: None,
+            can_play: None,
+            rate: None,
             status: None,
             button_token,
             seek_token,
@@ -259,6 +257,32 @@ impl Smtc {
         };
         if let Err(e) = self.controls.SetPlaybackStatus(value) {
             log::debug!("cannot update the playback status: {e}");
+        }
+    }
+
+    /// Play and Pause are enabled only for a file that can play (a picture cannot).
+    pub fn set_can_play(&mut self, can_play: bool) {
+        if self.can_play == Some(can_play) {
+            return;
+        }
+        self.can_play = Some(can_play);
+        let result = self
+            .controls
+            .SetIsPlayEnabled(can_play)
+            .and_then(|()| self.controls.SetIsPauseEnabled(can_play));
+        if let Err(e) = result {
+            log::debug!("cannot update the play and pause buttons: {e}");
+        }
+    }
+
+    /// The playback speed, so the flyout extrapolates the position at the right pace.
+    pub fn set_rate(&mut self, rate: f64) {
+        if self.rate == Some(rate) {
+            return;
+        }
+        self.rate = Some(rate);
+        if let Err(e) = self.controls.SetPlaybackRate(rate) {
+            log::debug!("cannot update the playback rate: {e}");
         }
     }
 

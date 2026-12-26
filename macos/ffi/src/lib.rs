@@ -21,13 +21,21 @@
 //!   `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
 //!   model into a framebuffer, `clearScene()`, `release()`.
 //! - The photo editor: `Player.beginPhotoEdit()` gives a `BegunEdit`, from which the object `PhotoEditor` makes its panel
-//!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`); `EditPassSource` and `editPassShader()` for the
-//!   preview.
-//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost` and `PhotoEditorHost`.
+//!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`).
+//! - The OpenGL passes of core over mpv's picture, on the context that is current: `SphereGlPass(host:)` (the 360
+//!   sphere: `prepare`, `draw`, `release`) and `EditGlPass()` (the photo edit preview: `prepare(host:player:...)`,
+//!   `draw`, `release`), with `GlOffscreen`; `glCheckSpheres()`, `glCheckEdits()`, `glCheckCells()` and
+//!   `EditGlPass.prepareCheck(...)` are for the tests.
+//! - File conversion: the object `Converter(libmpvPath:ffmpegPath:cacheDir:settings:host:)`, the session and the model
+//!   of its panel (`scene()`, the pointer, the keys, `poll()`, `keep(settings:)`); `convertInputFormats()`.
+//! - The panels that list rows (settings, statistics, picture information, phone remote): the object `PanelBridge`
+//!   (`PanelBridge.settings(...)`, `scene()`, the pointer, the keys, `set*`) and `settingsAfterChoice(settings:row:index:)`.
+//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost`, `PhotoEditorHost`, `ConvertHost` and `PanelHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
 //!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
-//!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
+//!   `nowPlayingControls(facts:)`, `nowPlayingArt(profile:duration:hasPictureSize:isAddress:previewAllowed:)`, `nowPlayingTag(tag:)`,
+//!   `nowPlayingTitle(mediaTitle:path:)` and the object `NowPlayingTimeline`, `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
 //!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
 //!   `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
 //!   `menuBarChord(command:)`, `shortcutGroups(modelOpen:)`, `contextMenuEntries(state:)`, `menuPartEntries(part:state:)`,
@@ -41,12 +49,15 @@ mod audio_width;
 mod bar;
 mod chapters;
 mod controls;
+mod convert;
 mod error;
 mod functions;
+mod gl_pass;
 mod image_rules;
 mod input;
 mod intro;
 mod listener;
+mod logging;
 mod look;
 mod media;
 mod menu;
@@ -54,6 +65,8 @@ mod messages;
 mod mirror;
 mod model;
 mod model_render;
+mod now_playing;
+mod panel_bridge;
 mod panel_rows;
 mod phone_remote;
 mod photo_edit;
@@ -78,6 +91,7 @@ mod speech;
 mod speech_ctl;
 mod strings;
 mod subtitles;
+mod transcript;
 
 pub use about::*;
 pub use address::*;
@@ -85,17 +99,22 @@ pub use audio_width::*;
 pub use bar::*;
 pub use cast::*;
 pub use controls::*;
+pub use convert::*;
 pub use error::*;
 pub use functions::*;
+pub use gl_pass::*;
 pub use image_rules::*;
 pub use input::*;
 pub use intro::*;
 pub use listener::*;
+pub use logging::*;
 pub use media::*;
 pub use menu::*;
 pub use messages::*;
 pub use model::*;
 pub use model_render::*;
+pub use now_playing::*;
+pub use panel_bridge::*;
 pub use phone_remote::*;
 pub use photo_edit::*;
 pub use playback::*;

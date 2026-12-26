@@ -52,11 +52,19 @@ pub fn applies_to(path: &Path) -> bool {
 /// The clip of the photo at `path`, whose metadata is `meta` (read once by the caller). `None` for
 /// a photo without one and for anything unreadable or inconsistent. Never panics.
 pub fn find_motion(path: &Path, meta: &ImageMeta) -> Option<MotionSource> {
-    catch_unwind(AssertUnwindSafe(|| find(path, meta))).unwrap_or(None)
+    find_motion_in(path, format_of_path(path)?, meta)
 }
 
-fn find(path: &Path, meta: &ImageMeta) -> Option<MotionSource> {
-    let format = format_of_path(path)?;
+/// [`find_motion`] in a file whose content is of `format`, whatever its extension.
+pub(crate) fn find_motion_in(
+    path: &Path,
+    format: ImageFormat,
+    meta: &ImageMeta,
+) -> Option<MotionSource> {
+    catch_unwind(AssertUnwindSafe(|| find(path, format, meta))).unwrap_or(None)
+}
+
+fn find(path: &Path, format: ImageFormat, meta: &ImageMeta) -> Option<MotionSource> {
     let mut file = File::open(path).ok()?;
     let mut budget = Budget::new(file.metadata().ok()?.len());
     let inside = match format {

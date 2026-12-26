@@ -82,7 +82,7 @@ fn is_hidden_insta360(path: &Path) -> bool {
         || lrv_original_of(path).is_some_and(|original| file_ignoring_case(&original).is_some())
 }
 
-/// How playback repeats. `File` is exposed for the caller to handle through mpv's `loop-file`.
+/// How playback repeats. `File` loops the current file in mpv (`Player::set_repeat`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Repeat {
     #[default]

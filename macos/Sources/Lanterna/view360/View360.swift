@@ -1,8 +1,7 @@
 import Foundation
 import LanternaCore
 
-/// The orientation sphere's place in the window. The sphere's maths (the view, the rings, the axes) is the core's:
-/// `orientScene`.
+/// The orientation sphere's place in the window. What it shows (the rings, the axes) is the core's plan: `orientPlan`.
 enum OrientGeometry {
     static let size = Theme.orientSize
     static let margin = Theme.orientMargin

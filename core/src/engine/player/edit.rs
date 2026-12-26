@@ -147,8 +147,7 @@ impl Shared {
     /// What the session starts from: the size and the orientation of the picture on screen, and the
     /// turn of the view that is not in the file.
     fn edit_opened(&self, subject: Subject, facts: FileFacts) -> EditResult<Opened> {
-        // The orientation the file of a JPEG says now, and the turns that took it there since it was
-        // loaded.
+        // The orientation the file says now, and the turns that took it there since it was loaded.
         let written = self.rotation_written(subject.generation);
         if written.is_some_and(|w| w.identity != facts.identity) {
             return Err(EditError::Changed);

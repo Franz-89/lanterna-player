@@ -83,13 +83,17 @@ fn a_refused_open_is_not_reported_as_a_lost_file() {
     use lanterna_core::CoreError;
     assert!(matches!(
         open_failure(&CoreError::OpenRefused("not a file: d".into())),
-        CoreEvent::OpenRefused(_)
+        CoreEvent::OpenRefused(OpenFailure::Refused, _)
     ));
     assert!(matches!(
         open_failure(&CoreError::UnsupportedRaw {
             maker: "RED".into()
         }),
-        CoreEvent::UnsupportedRaw(maker) if maker == "RED"
+        CoreEvent::OpenRefused(OpenFailure::UnsupportedRaw { maker }, _) if maker == "RED"
+    ));
+    assert!(matches!(
+        open_failure(&CoreError::InvalidModel("x".into())),
+        CoreEvent::OpenRefused(OpenFailure::InvalidModel, _)
     ));
     assert!(matches!(
         open_failure(&CoreError::Io("disk".into())),
@@ -105,4 +109,17 @@ fn a_left_out_part_of_a_request_only_informs() {
         matches!(&event, CoreEvent::OpenNotice(text) if text == "cannot open an address together with files"),
         "a notice must not be an error: that would drop the file that plays"
     );
+}
+
+#[test]
+fn a_step_that_loads_nothing_tells_the_shell_to_stop_waiting() {
+    assert!(step_outcome(&Ok(true)).is_none());
+    assert!(matches!(
+        step_outcome(&Ok(false)),
+        Some(CoreEvent::NotOpened)
+    ));
+    assert!(matches!(
+        step_outcome(&Err(lanterna_core::CoreError::OpenRefused("x".into()))),
+        Some(CoreEvent::NotOpened)
+    ));
 }

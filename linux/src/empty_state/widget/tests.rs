@@ -253,3 +253,39 @@ fn rows_shrink_with_the_window_and_none_fitting_shows_only_the_big_lantern() {
     }
     assert_eq!(last, 5);
 }
+
+#[test]
+fn a_thumbnail_covers_its_frame_centred_without_distortion() {
+    let frame = Rect::new(10.0, 20.0, 160.0, 90.0);
+    let near = |r: Rect, x: f32, y: f32, w: f32, h: f32| {
+        [(r.x, x), (r.y, y), (r.w, w), (r.h, h)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() < 0.01)
+    };
+    // Square: as wide as the frame, cropped top and bottom.
+    assert!(near(fill(frame, 100.0, 100.0), 10.0, -15.0, 160.0, 160.0));
+    // Wider than the frame: as tall as the frame, cropped left and right.
+    assert!(near(fill(frame, 200.0, 50.0), -90.0, 20.0, 360.0, 90.0));
+    // The same proportions: the frame itself.
+    assert!(near(fill(frame, 1920.0, 1080.0), 10.0, 20.0, 160.0, 90.0));
+}
+
+#[test]
+fn convert_stands_beside_the_button() {
+    let l = layout(1280.0, 720.0);
+    let (open, convert) = split_buttons(l.button, 416.0, theme::EMPTY_W);
+    assert_eq!((open.w, convert.w), (l.button.w, l.button.w));
+    assert!(open.right() < convert.x);
+    assert_eq!((open.y, convert.y), (l.button.y, l.button.y));
+    // A narrow block shrinks both.
+    let (open, convert) = split_buttons(l.button, 0.0, 200.0);
+    assert!(open.x >= 0.0 && convert.right() <= 200.0);
+}
+
+#[test]
+fn the_focus_goes_from_the_buttons_to_the_rows() {
+    assert_eq!(parts(2), 4);
+    assert_eq!(part_of(0), Part::Button);
+    assert_eq!(part_of(1), Part::Convert);
+    assert_eq!(part_of(2), Part::Row(0));
+}

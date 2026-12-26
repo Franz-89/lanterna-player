@@ -1,12 +1,10 @@
-//! Pure layout maths of what is around the bottom bar: the side and gear panels, the audio window, the strip
-//! kept free for subtitles, the message pill. The bar itself is laid out by core ([`lanterna_core::controls`]).
+//! Pure layout maths of what is around the bottom bar: the side and gear panels, the strip kept free for
+//! subtitles, the message pill. The bar itself is laid out by core ([`lanterna_core::controls`]), and so is the
+//! audio window ([`lanterna_core::common::audio_window`]).
 //! No GTK in here, so it is unit tested. All values are logical pixels.
 
 use crate::theme;
 
-mod audio;
-
-pub use audio::*;
 pub use lanterna_core::controls::{BarMode, BarSpace, Rect, WidgetId, fraction_at, track_segments};
 pub use lanterna_core::panels::gear::{gear_max_height, gear_rect};
 

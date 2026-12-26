@@ -167,3 +167,11 @@ fn detects_dolby_vision_hlg_and_empty_lists() {
     let m = CastMedia::from_mpv("mp3", None, &MpvNode::None, None, None);
     assert!(m.video.is_none() && m.audio.is_empty() && m.subtitles.is_empty());
 }
+
+/// The name mpv has for the WebVTT of WebM and of Matroska.
+#[test]
+fn the_webvtt_of_webm_and_matroska_is_webvtt() {
+    for name in ["webvtt", "webvtt-webm"] {
+        assert_eq!(sub_codec(name), SubCodec::WebVtt, "{name}");
+    }
+}

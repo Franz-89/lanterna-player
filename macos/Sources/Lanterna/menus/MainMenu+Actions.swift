@@ -8,6 +8,7 @@ extension MainMenu {
     // MARK: Actions
 
     @objc func showAbout(_ sender: Any?) { controls.showAbout() }
+    @objc func showConvert(_ sender: Any?) { controls.showConvert() }
     @objc func openAddress(_ sender: Any?) { openAddressSheet() }
     @objc func showStatistics(_ sender: Any?) { controls.toggleStatistics() }
     @objc func showImageInfo(_ sender: Any?) { controls.toggleImageInfo() }
@@ -61,6 +62,7 @@ extension MainMenu {
         case .openAbout: showAbout(nil)
         case .openRecent(let path): openPath(path)
         case .clearRecent: recents.clear()
+        case .convert: showConvert(nil)
         case .markIntroStart: controls.series.markIntroStart()
         case .markIntroEnd: controls.series.markIntroEnd()
         case .clearIntro: controls.series.forgetIntro()
@@ -70,6 +72,9 @@ extension MainMenu {
         case .speechToggle: controls.speech.toggleGeneration()
         case .spokenLanguage(let code): controls.speech.setSpokenLanguage(code)
         case .translateToggle: controls.speech.toggleTranslation()
+        case .toggleTranscript: controls.toggleAudioPanel()
+        // Chosen only in the panel's own menu, which runs it itself.
+        case .transcriptLanguage: break
         case .secondarySubtitle(let id): controls.chooseSecondarySubtitle(id)
         case .showOriginalSubtitle(let id): controls.toggleOriginalSubtitle(id)
         case .secondaryDelay(let step): controls.changeSecondaryDelay(step: step.map(Int.init))
@@ -150,6 +155,7 @@ extension MainMenu {
         aspect = choice
         let ratio = choice.ratio
         player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
+        window.setForcedAspect(ratio.map { CGFloat($0) })
         controls.osd(Strings.aspectRatio(choice.label))
     }
 
@@ -197,7 +203,8 @@ extension MainMenu {
             guard response == .OK, let url = panel.url else { return }
             self?.player()?.addSubtitleFile(url.path) { error in
                 if let error { Log.error("subtitles: \(error)") }
-                self?.controls.osd(error == nil ? Strings.subtitlesLoaded : Strings.subtitlesFailed)
+                self?.controls.osd(
+                    error == nil ? Strings.subtitlesLoaded : Strings.subtitlesFailed, severity: error == nil ? .info : .error)
             }
         }
     }
@@ -210,12 +217,13 @@ extension MainMenu {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
             Log.error("screenshot folder: \(error)")
-            controls.osd(Strings.screenshotFailed)
+            controls.osd(Strings.screenshotFailed, severity: .error)
             return
         }
         player()?.screenshot(to: ScreenshotName.path(in: dir, title: title, date: Date())) { [weak self] error in
             if let error { Log.error("screenshot: \(error)") }
-            self?.controls.osd(error == nil ? Strings.screenshotSaved : Strings.screenshotFailed)
+            self?.controls.osd(
+                error == nil ? Strings.screenshotSaved : Strings.screenshotFailed, severity: error == nil ? .info : .error)
         }
     }
 

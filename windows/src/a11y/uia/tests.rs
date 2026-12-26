@@ -110,3 +110,23 @@ fn runtime_ids_are_unique() {
     codes.dedup();
     assert_eq!(codes.len(), ids.len());
 }
+
+#[test]
+fn no_two_controls_share_a_number() {
+    let outside_the_bar = [
+        WidgetId::OpenFile,
+        WidgetId::Convert,
+        WidgetId::Skip,
+        WidgetId::NextPlay,
+        WidgetId::Recent(0),
+    ];
+    let mut codes: Vec<i32> = WidgetId::BAR
+        .into_iter()
+        .chain(outside_the_bar)
+        .map(|id| ElemId::Bar(id).code())
+        .collect();
+    let all = codes.len();
+    codes.sort_unstable();
+    codes.dedup();
+    assert_eq!(codes.len(), all);
+}

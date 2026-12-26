@@ -166,7 +166,7 @@ extension ControlsController {
         if !present, !deviceFallback {
             deviceFallback = true
             player.useAudioDevice("auto")
-            osd(Strings.text(.audioDeviceMissing))
+            osd(Strings.text(.audioDeviceMissing), severity: .warning)
         } else if present, deviceFallback {
             deviceFallback = false
             player.useAudioDevice(name)

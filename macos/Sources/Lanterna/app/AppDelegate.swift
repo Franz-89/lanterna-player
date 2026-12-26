@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var startupNotice: String?
     /// The width of the audio window the user chose last time, kept next to the settings.
     let audioWidth = RememberedAudioWidth(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
+    let audioPanelHeight = RememberedPanelHeight(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
     /// The address sheet is on screen.
     var addressSheetOpen = false
     /// Counts the requests to open something: an answer or a lookup that belongs to an older one is dropped.
@@ -95,6 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         sessionEnd = SessionEnd(
             powerOff: { [weak self] in
+                // A batch of the file conversion must not hold the log out with its question.
+                self?.controls?.createdConvert?.giveUp()
                 // The photo editor asks about its changes first (`applicationShouldTerminate`); `applicationWillTerminate`
                 // saves when the app really quits.
                 guard let self, self.controls?.isEditing != true else { return }
@@ -147,14 +150,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// The photo editor asks about unsaved changes first; the app then quits by itself when the user leaves the editor.
+    /// The photo editor asks about unsaved changes first, then the file conversion about a batch that would stop; the
+    /// app then quits by itself when the user agrees.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // This answer has to reach AppKit before the app is asked to quit again, so the closure takes another turn.
-        guard !shutDown, controls?.leaveEditor(for: { DispatchQueue.main.async { NSApp.terminate(nil) } }) == true else {
-            return .terminateNow
-        }
-        // Nothing was unsaved: the editor has closed, and a log out must not stop for it.
-        if controls?.isEditing != true { return .terminateNow }
+        if shutDown { return .terminateNow }
+        // This answer has to reach AppKit before the app is asked to quit again, so the closures take another turn.
+        let again = { DispatchQueue.main.async { NSApp.terminate(nil) } }
+        // With nothing unsaved the editor just closes, and a log out must not stop for it.
+        let editorAsks = controls?.leaveEditor(for: again) == true && controls?.isEditing == true
+        guard editorAsks || controls?.createdConvert?.holdsQuit(then: again) == true else { return .terminateNow }
         NSApp.activate()
         return .terminateCancel
     }
@@ -171,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func flushFiles() {
         AppSettingsFile.flush()
         audioWidth.flush()
+        audioPanelHeight.flush()
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nowPlaying?.dockMenu() }
@@ -180,6 +185,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let request = MediaFiles.request(from: urls) else { return }
         open(request)
+        // Activating the app leaves a minimised window in the Dock. Before the window exists there is nothing to raise.
+        if window?.isMiniaturized == true {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: Window and player
@@ -189,6 +199,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         let root = DropView(frame: window.contentLayoutRect)
         root.onDrop = { [weak self] urls in self?.openDropped(urls) }
+        // Over the panel of the file conversion a drop is added to its list, and the drag says what it takes.
+        root.panelTakes = { [weak self] point, urls in
+            guard let convert = self?.controls?.createdConvert, convert.covers(point) else { return nil }
+            return convert.takes(urls)
+        }
+        root.onPanelDrop = { [weak self] urls in self?.controls?.createdConvert?.drop(urls) }
         window.contentView = root
         videoView = VideoView(frame: root.bounds)
         root.addSubview(videoView)
@@ -197,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         empty = EmptyStateView()
         empty.frame = root.bounds
         empty.onOpen = { [weak self] in self?.chooseFile() }
+        empty.onConvert = { [weak self] in self?.controls?.showConvert() }
         empty.onOpenRecent = { [weak self] entry in self?.openRecent(entry) }
         root.addSubview(empty)
         showEmptyState(initialFile == nil)
@@ -204,9 +221,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The controls come after the window is on screen: they are not needed for the first frame.
         controls = ControlsController(window: window)
         controls.pictureView = videoView
+        controls.startScreen = empty
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
         window.onAudioWidthChosen = { [audioWidth] width in audioWidth.save(width) }
+        window.rememberedPanelHeight = { [audioPanelHeight] in audioPanelHeight.height() }
+        window.onAudioPanelChosen = { [audioPanelHeight] height in audioPanelHeight.save(height) }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
         controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
         controls.onSettingChanged = { [weak self] row in self?.settingChanged(row) }
@@ -222,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// A setting of the panel changed and was saved.
-    private func settingChanged(_ row: SettingsRowID) {
+    private func settingChanged(_ row: RowId) {
         switch row {
         case .rememberRecent:
             if controller?.settings?.rememberRecent == true {
@@ -232,6 +252,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
+        case .castAutoSearch: controls.cast.autoSearchChanged()
+        case .windowSize:
+            // The open video takes the new size; a model keeps the window as the user has it.
+            guard controls.hasMedia, let info = controls.info, info.profile.renderer != .model else { break }
+            window.refit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
         default: break
         }
     }
@@ -282,11 +307,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // An address that failed already said so, with its own message.
                 if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
-                // The core decides whether the next file starts (or the first, when the folder repeats).
-                if controls.hasMedia, !controls.cast.isActive { controls.series.fileEnded() }
+                // The core decides whether the next file starts (or the first, when the folder repeats). The end of a file
+                // that another one is about to replace decides nothing.
+                if controls.hasMedia, controller?.loading != true, !controls.cast.isActive { controls.series.fileEnded() }
             case .quit: break
             }
         }
+        controls.onPowerDown = { [weak self] in self?.savePowerState() }
         // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
         controls.onLogColorsChanged = { [weak self] in self?.renderer?.logColorsChanged() }
         controls.onHoldPicture = { [weak self] in self?.renderer?.holdPicture() }
@@ -375,7 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // window): no size is derived from it.
             if !compact && !isModel {
                 let mode = controller?.settings?.windowSize ?? .original
-                let fromCompact = previous?.layout == .compact
+                // A fit still waiting after the compact window (fullscreen, zoomed) is owed to the next file too.
+                let fromCompact = previous?.layout == .compact || window.deferredFit?.forced == true
                 // The labels are the core's: a picture replacing a picture keeps the window, and coming out of the compact
                 // window always sizes it.
                 if shouldFitWindow(
@@ -387,6 +415,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // A window the user shaped (Custom) or one picture after another keeps its size; only its shape is learned.
                     window.keepSize(forVideo: info.displaySize)
                 }
+            } else if isModel {
+                window.deferredFit = nil
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
@@ -431,9 +461,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !shutDown else { return }
         shutDown = true
         controls?.createdPhotoEdit?.abandon()
+        controls?.createdConvert?.shutdown()
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.stopSubtitleSync()
-        controls?.series.introStop()
+        controls?.series.closeIntro()
         // Phones are disconnected and the link stops working before the app goes.
         controls?.createdPhoneRemote?.shutdown()
         controls?.cast.shutdown()
@@ -443,6 +474,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ThumbnailService.shared.shutdown()
         renderer?.detach()
         controller?.shutdown()
+    }
+
+    /// The computer is about to suspend or shut down: what a quit would save is saved now, and the app goes on.
+    private func savePowerState() {
+        remember()
+        controller?.player?.saveResumeNow()
+        if !measure { recent.saveNow(with: controller?.currentState()) }
+        flushFiles()
     }
 
     /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).

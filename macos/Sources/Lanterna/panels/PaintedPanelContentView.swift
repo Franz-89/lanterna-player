@@ -11,10 +11,16 @@ protocol PanelPointerModel {
     mutating func scrollBy(_ delta: CGFloat)
 }
 
+/// Keys the panels with a Swift model (About, Shortcuts) react to.
+enum SettingsKey: Equatable {
+    case left, right, up, down
+    case tab(backwards: Bool)
+    case activate
+}
+
 extension AboutPanelModel: PanelPointerModel {}
 extension PlaylistPanelModel: PanelPointerModel {}
 extension ShortcutsPanelModel: PanelPointerModel {}
-extension SettingsPanelModel: PanelPointerModel {}
 
 /// The painted part of a side panel and its pointer events: hover and press follow the pointer, a press released on
 /// the part it started on activates it, and the wheel scrolls. The panels differ in what activating does and in

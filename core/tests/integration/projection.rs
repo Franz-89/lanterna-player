@@ -235,6 +235,55 @@ fn view_setters_clamp_wrap_and_reach_mpv() {
 }
 
 #[test]
+fn the_look_drags_coasts_and_resets_through_the_player() {
+    if !sample_or_skip("360-equirect-mono.mp4", true) {
+        return;
+    }
+    run_mpv(90, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        let size = (1920.0, 1080.0);
+        let p = &f.player;
+
+        p.look_begin((0.0, 0.0));
+        assert!(p.look_is_dragging());
+        for i in 1..=10 {
+            let moved = p.look_move((f64::from(i) * 20.0, 0.0), f64::from(i) * 0.01, size);
+            assert!(moved);
+        }
+        assert!(p.view().yaw < 0.0, "dragging right turns the view left");
+        assert!(p.look_end(0.105, true));
+        assert!(!p.look_is_dragging() && p.look_is_moving());
+
+        // The coast runs down on its own and the view stops.
+        let mut now = 0.105;
+        while p.look_tick(now) {
+            now += 0.016;
+            assert!(now < 20.0);
+        }
+        assert!(!p.look_is_moving());
+
+        // The reset ends exactly on the initial view.
+        assert!(p.look_reset(now));
+        assert!(p.look_tick(now + 0.1));
+        assert!(!p.look_tick(now + 0.3));
+        assert_eq!(p.view(), ViewState::default());
+        assert!(!p.look_reset(now + 1.0), "already there");
+
+        // A key or a new file stops what moves by itself.
+        p.set_view(40.0, 0.0, 90.0).unwrap();
+        assert!(p.look_reset(now + 2.0));
+        p.look_cancel();
+        assert!(!p.look_is_moving());
+        p.set_view(40.0, 0.0, 90.0).unwrap();
+        assert!(p.look_reset(now + 3.0));
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert!(!p.look_is_moving());
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn projection_override_on_a_flat_file_and_back() {
     if !sample_or_skip("360-equirect-nometa.mp4", true) {
         return;

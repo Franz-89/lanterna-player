@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
 use crate::common::util::write_atomic;
+use crate::convert;
 use crate::error::{CoreError, Result};
 use crate::media::sleep::SleepAction;
 use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
@@ -27,6 +28,29 @@ where
 {
     let secs = u32::deserialize(deserializer)?;
     Ok(secs.clamp(SLIDESHOW_INTERVAL_MIN, SLIDESHOW_INTERVAL_MAX))
+}
+
+/// A path that is not text cannot be written in TOML, and one must not stop the whole save.
+fn not_text(path: &Option<PathBuf>) -> bool {
+    path.as_deref().and_then(Path::to_str).is_none()
+}
+
+/// A choice as the settings keep it, `format:quality`.
+fn choice_text(choice: convert::Choice) -> String {
+    format!("{}:{}", choice.format.id(), choice.quality.id())
+}
+
+/// The choice saved as `text` for files of `kind`, `default` when it cannot be read.
+fn choice_of(text: &str, kind: convert::Kind, default: convert::Choice) -> convert::Choice {
+    text.split_once(':')
+        .and_then(|(format, quality)| {
+            Some(convert::Choice {
+                format: convert::Format::from_id(format)
+                    .filter(|format| convert::Format::all_for(kind).contains(format))?,
+                quality: convert::Quality::from_id(quality)?,
+            })
+        })
+        .unwrap_or(default)
 }
 
 /// A TV that was found on the network once.
@@ -170,6 +194,9 @@ pub struct Settings {
     /// Quality of the video sent to a TV when it has to be converted.
     #[serde(default)]
     pub cast_quality: Quality,
+    /// Look for TVs without being asked: after the launch, every few minutes and when a menu that lists them
+    /// opens. Off, only what the user does for casting searches.
+    pub cast_auto_search: bool,
     /// Level the horizon of Insta360 360 videos with the camera's motion data.
     pub level_horizon: bool,
     /// What to do in an intro, recap or credits chapter.
@@ -184,6 +211,10 @@ pub struct Settings {
     /// ISO 639-1 code of the language the speech is in; `None` lets whisper detect it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_language: Option<String>,
+    /// The language the transcript of an audio file is translated into, one of
+    /// [`crate::speech::lang::TRANSCRIPT_TARGETS`]; `None` until the user chooses one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_language: Option<String>,
     /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_turbo_rtf: Option<f64>,
@@ -199,6 +230,15 @@ pub struct Settings {
     /// Legacy online translation keys in Windows Credential Manager have been removed.
     #[serde(default)]
     pub credentials_cleaned: bool,
+    /// What converting turns each audio file into, as `format:quality` (`mp3:high`).
+    pub convert_audio: String,
+    /// The same for pictures.
+    pub convert_picture: String,
+    /// The same for videos.
+    pub convert_video: String,
+    /// Where converted files go; `None` is beside their originals.
+    #[serde(skip_serializing_if = "not_text")]
+    pub convert_folder: Option<PathBuf>,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -227,6 +267,7 @@ impl Settings {
     /// `LC_ALL`/`LANG` variables, then to `en` alone.
     pub fn for_language(language: Option<&str>) -> Settings {
         let langs = default_languages(language);
+        let convert = convert::Choices::default();
         Settings {
             audio_languages: langs.clone(),
             subtitle_languages: langs,
@@ -247,23 +288,63 @@ impl Settings {
             ui_language: None,
             window_size: WindowSize::default(),
             cast_quality: Quality::default(),
+            cast_auto_search: true,
             level_horizon: true,
             skip_intro: SkipMode::default(),
             auto_next_episode: true,
             sleep_action: SleepAction::default(),
             speech_model: ModelChoice::default(),
             speech_language: None,
+            transcript_language: None,
             speech_turbo_rtf: None,
             translate_auto: false,
             translate_never_ask: false,
             save_subtitles_next_to_video: true,
             translation_choice: TranslationChoice::default(),
             credentials_cleaned: false,
+            convert_audio: choice_text(convert.audio),
+            convert_picture: choice_text(convert.picture),
+            convert_video: choice_text(convert.video),
+            convert_folder: None,
             cast_known_tvs: Vec::new(),
             translation_cpu_check: None,
             window: None,
             preserved: Preserved::default(),
         }
+    }
+
+    /// What the conversion panel starts from.
+    pub fn convert_saved(&self) -> convert::Saved {
+        let default = convert::Choices::default();
+        convert::Saved {
+            choices: convert::Choices {
+                audio: choice_of(&self.convert_audio, convert::Kind::Audio, default.audio),
+                picture: choice_of(
+                    &self.convert_picture,
+                    convert::Kind::Picture,
+                    default.picture,
+                ),
+                video: choice_of(&self.convert_video, convert::Kind::Video, default.video),
+            },
+            folder: self.convert_folder.clone(),
+        }
+    }
+
+    /// Takes in what the conversion panel leaves. A choice that was not changed keeps its text,
+    /// which a newer version may have written.
+    pub fn keep_convert(&mut self, saved: &convert::Saved) {
+        let before = self.convert_saved().choices;
+        let now = saved.choices;
+        for (text, before, now) in [
+            (&mut self.convert_audio, before.audio, now.audio),
+            (&mut self.convert_picture, before.picture, now.picture),
+            (&mut self.convert_video, before.video, now.video),
+        ] {
+            if before != now {
+                *text = choice_text(now);
+            }
+        }
+        self.convert_folder.clone_from(&saved.folder);
     }
 
     /// Clamped slideshow interval duration (`1..=3600` seconds).
@@ -494,11 +575,9 @@ pub struct Dirs {
 /// `%APPDATA%\Lanterna`, `~/Library/Application Support/Lanterna` or the XDG directories.
 pub fn default_dirs() -> Dirs {
     let fallback = PathBuf::from(".lanterna");
-    let config_dir = dirs::config_dir().map_or_else(|| fallback.clone(), |d| d.join("Lanterna"));
-    let data_dir = dirs::data_dir().map_or(fallback, |d| d.join("Lanterna"));
     Dirs {
-        config_dir,
-        data_dir,
+        config_dir: dirs::config_dir().map_or(fallback, |d| d.join("Lanterna")),
+        data_dir: crate::common::util::data_dir(),
     }
 }
 

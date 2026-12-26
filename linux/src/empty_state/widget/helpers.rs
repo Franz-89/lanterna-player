@@ -1,16 +1,19 @@
-//! Small helpers of the start screen: fitting a cover, row names and the hover and fade goals.
+//! Small helpers of the start screen: filling a thumbnail frame, row names and the hover and fade goals.
 
 use super::*;
 
-/// `texture` scaled to sit inside `r`, centred, keeping its proportions (a cover is square).
-pub(super) fn fit(r: Rect, texture: &gdk::Texture) -> Rect {
-    let (tw, th) = (
-        texture.width().max(1) as f32,
-        texture.height().max(1) as f32,
-    );
-    let k = (r.w / tw).min(r.h / th);
+/// A picture of `width` by `height` scaled to cover `frame`, centred, keeping its proportions; what
+/// sticks out of the frame is cropped when drawn.
+pub(super) fn fill(frame: Rect, width: f32, height: f32) -> Rect {
+    let (tw, th) = (width.max(1.0), height.max(1.0));
+    let k = (frame.w / tw).max(frame.h / th);
     let (w, h) = (tw * k, th * k);
-    Rect::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h)
+    Rect::new(
+        frame.x + (frame.w - w) / 2.0,
+        frame.y + (frame.h - h) / 2.0,
+        w,
+        h,
+    )
 }
 
 /// What a screen reader says for a row: the file's name and how far in it is ("film.mkv, 42 %").
@@ -25,13 +28,6 @@ pub(super) fn row_name(entry: &RecentEntry) -> String {
 /// What choosing a row of Continue watching does.
 pub(super) type OpenRecent = Rc<dyn Fn(RecentEntry)>;
 
-/// A part of the start screen the pointer or the keyboard can reach.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Part {
-    Button,
-    Row(usize),
-}
-
 /// The pointer is at `(x, y)`: the button lights up over it, and a row over it.
 pub(super) fn hover_at(weak: &glib::WeakRef<Empty>, x: f32, y: f32) {
     let Some(this) = weak.upgrade() else { return };
@@ -40,7 +36,9 @@ pub(super) fn hover_at(weak: &glib::WeakRef<Empty>, x: f32, y: f32) {
         Some(Part::Row(i)) => Some(i),
         _ => None,
     };
-    if this.imp().hover_row.replace(row) != row {
+    let convert = part == Some(Part::Convert);
+    let changed = this.imp().hover_row.replace(row) != row;
+    if this.imp().hover_convert.replace(convert) != convert || changed {
         this.queue_draw();
     }
     set_goal(weak, if part == Some(Part::Button) { 1.0 } else { 0.0 });

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::alpha;
 use super::integrity;
 use crate::common::util::{folder, is_writable};
 use crate::image::format::ImageFormat;
@@ -134,17 +135,30 @@ pub(super) fn decodable_here(format: ImageFormat, windows: bool) -> bool {
 }
 
 /// What is known about a file before anything is decoded.
-pub(super) struct Facts {
-    pub(super) sniffed: Sniffed,
-    pub(super) meta: ImageMeta,
+pub(in crate::image) struct Facts {
+    pub(in crate::image) sniffed: Sniffed,
+    pub(in crate::image) meta: ImageMeta,
 }
 
 impl Facts {
     /// Reads the content of `path`; `None` when it is no picture.
-    pub(super) fn read(path: &Path) -> Option<Self> {
+    pub(in crate::image) fn read(path: &Path) -> Option<Self> {
         let sniffed = sniff(path)?;
         let meta = meta::read(path);
         Some(Self { sniffed, meta })
+    }
+
+    /// The format an edited picture of this file is saved in: that of [`OutputFormat::of`], but a
+    /// PNG for a HEIC whose transparency can be read.
+    pub(super) fn output_format(&self, path: &Path) -> OutputFormat {
+        let format = self.sniffed.format;
+        let transparent = format == ImageFormat::Heif
+            && alpha::plane(path, format).is_some_and(|plane| !plane.moving);
+        if transparent {
+            OutputFormat::Png
+        } else {
+            OutputFormat::of(format)
+        }
     }
 
     /// Whether the picture can be edited at all.
@@ -152,6 +166,12 @@ impl Facts {
         if self.sniffed.animated {
             return Err(Refusal::Animation);
         }
+        self.decodable(path)
+    }
+
+    /// Whether this system can read the picture, or the first one of an animation, as colours a
+    /// photo can hold.
+    pub(in crate::image) fn decodable(&self, path: &Path) -> Result<(), Refusal> {
         if !decodable_here(self.sniffed.format, cfg!(windows)) {
             return Err(Refusal::System);
         }
@@ -175,7 +195,8 @@ impl Facts {
         if format == ImageFormat::Raw {
             return Err(Refusal::Raw);
         }
-        if find_gain_map(path, &self.meta).is_some() {
+        // A HEIC is never overwritten whatever it holds: the reason given for it is its format.
+        if format != ImageFormat::Heif && find_gain_map(path, &self.meta).is_some() {
             return Err(Refusal::HdrPhoto);
         }
         match find_motion(path, &self.meta) {

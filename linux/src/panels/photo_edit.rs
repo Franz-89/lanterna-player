@@ -32,8 +32,6 @@ pub enum EditNews {
     Begun(SessionId, Result<(EditStart, EditState), EditError>),
     /// What came of the requests of the panel.
     Answer(SessionId, EditAnswer),
-    /// Where the picture lies on the surface now, read on the player's queue.
-    Picture(SessionId, Option<[f64; 4]>),
     /// The picture was read, so that its automatic values can be asked for, or it could not be.
     Ready(Result<(), EditError>),
     Saved(Result<Saved, EditError>),
@@ -67,8 +65,6 @@ pub(crate) struct Editing {
     /// The place of the picture is read again until then: the player reports a new size or zoom a little later.
     pub(crate) follow_until: Instant,
     pub(crate) follow_timer: Option<glib::SourceId>,
-    /// A read of the place of the picture is on its way.
-    pub(crate) picture_asked: bool,
     /// The part whose name shows under the pointer after a moment.
     pub(crate) tip_for: Option<PartId>,
     pub(crate) tip_timer: Option<glib::SourceId>,
@@ -88,7 +84,6 @@ impl Editing {
             histogram: HistogramThread::default(),
             follow_until: Instant::now(),
             follow_timer: None,
-            picture_asked: false,
             tip_for: None,
             tip_timer: None,
             keys_timer: None,

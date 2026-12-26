@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lanterna_core::image::HdrScreen;
 use lanterna_core::media::log_video::{self, LogColors, LogProfile};
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind,
@@ -16,6 +17,9 @@ use lanterna_core::{
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 mod common;
+#[path = "common/heif.rs"]
+#[allow(dead_code)]
+mod heif_files;
 #[allow(dead_code)]
 #[path = "common/window.rs"]
 mod window;
@@ -811,6 +815,53 @@ fn screenshots_are_the_view_for_360_files_and_the_frame_for_flat_ones() {
     });
 }
 
+/// Depth and colour type of a PNG, and the second byte of its data: how hard zlib was told to try.
+fn png_kind(path: &Path) -> (u8, u8, u8) {
+    let b = std::fs::read(path).unwrap();
+    let data = b.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    (b[24], b[25], b[data + 1])
+}
+
+/// A large picture takes ten times longer with mpv's own choices: 16 bits with alpha for everything
+/// `gpu-next` draws, and a slow compression.
+#[test]
+fn a_screenshot_has_the_depth_of_its_source_and_is_compressed_fast() {
+    run_mpv(120, |dll| {
+        let rig = start_with(&dll, tempfile::tempdir().unwrap(), |cfg| {
+            cfg.mpv_options
+                .retain(|(name, _)| !name.starts_with("screenshot-"));
+        });
+        let file = |name: &str| rig.data.path().join(name);
+        image::RgbImage::from_fn(640, 400, |x, y| image::Rgb([x as u8, y as u8, 90]))
+            .save(file("photo.bmp"))
+            .unwrap();
+        image::ImageBuffer::<image::Rgb<u16>, _>::from_fn(64, 40, |x, y| {
+            image::Rgb([x as u16 * 1000, y as u16 * 1500, 9000])
+        })
+        .save(file("deep.png"))
+        .unwrap();
+        write_bars8(&file("clip.y4m"), &[60, 120, 200], true);
+        write_bars(&file("deep.y4m"), &[240, 480, 800], true);
+        // The first one again at the end: what a deep picture needed is gone.
+        for (name, depth) in [
+            ("photo.bmp", 8),
+            ("deep.png", 16),
+            ("clip.y4m", 8),
+            ("deep.y4m", 16),
+            ("photo.bmp", 8),
+        ] {
+            rig.open_path(&file(name));
+            let out = file("shot.png");
+            rig.player.screenshot(&out).unwrap();
+            let (seen, colour, effort) = png_kind(&out);
+            eprintln!("{name}: {seen} bits, colour type {colour}, zlib {effort:#x}");
+            assert_eq!(seen, depth, "{name}");
+            assert_eq!(effort >> 6, 0, "{name}: the fastest level of zlib");
+        }
+        rig.finish();
+    });
+}
+
 #[test]
 fn dropping_the_player_releases_the_window() {
     run_mpv(60, |dll| {
@@ -1475,5 +1526,62 @@ fn spatial_video_shows_the_same_picture_as_software_decoding() {
         }
         reference.finish();
         app.finish();
+    });
+}
+
+/// The picture's own track, its turn and its colours have to be back on the real output before the
+/// capture, and the rendering after it.
+#[test]
+fn a_screenshot_of_a_heic_shown_in_hdr_is_the_picture_without() {
+    use heif_files::{GainMap, Turned, gain_map_heif};
+    run_mpv(120, |dll| {
+        let turned = Turned {
+            left_turns: 3,
+            mirror: None,
+        };
+        for tiles in [true, false] {
+            let rig = start(&dll);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.heic");
+            std::fs::write(&path, gain_map_heif(tiles, turned, GainMap::default())).unwrap();
+            rig.open_path(&path);
+            let gamma = || rig.prop("video-out-params/gamma");
+            wait_for(20, "the picture on screen", || {
+                !gamma().is_empty() && gamma() != "pq"
+            });
+            settle(300);
+            let shot = |name: &str| {
+                let file = dir.path().join(name);
+                let began = Instant::now();
+                rig.player.screenshot(&file).unwrap();
+                (image::open(&file).unwrap().into_rgb8(), began.elapsed())
+            };
+            let (plain, _) = shot("plain.png");
+            assert_eq!(plain.dimensions(), turned.seen().dimensions());
+
+            let screen = HdrScreen::new(100.0, 400.0);
+            rig.player.set_hdr_screen(screen).unwrap();
+            wait_for(30, "the HDR rendering on screen", || gamma() == "pq");
+            for name in ["first.png", "second.png"] {
+                let (seen, took) = shot(name);
+                assert_eq!(
+                    seen.dimensions(),
+                    plain.dimensions(),
+                    "tiles {tiles}: {name}"
+                );
+                let mut pairs = seen.iter().zip(plain.iter());
+                let same = pairs.all(|(a, b)| a.abs_diff(*b) <= 1);
+                assert!(same, "tiles {tiles}: {name} is another picture");
+                eprintln!("tiles {tiles}: {name} in {took:?}");
+                // Longer means that the wait for the picture ran out of patience.
+                assert!(took < Duration::from_millis(1800), "{name} took {took:?}");
+                wait_for(10, "the rendering again", || gamma() == "pq");
+            }
+            rig.player.set_hdr_screen(None).unwrap();
+            wait_for(10, "the picture back", || {
+                gamma() != "pq" && !gamma().is_empty()
+            });
+            rig.finish();
+        }
     });
 }

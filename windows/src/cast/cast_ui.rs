@@ -81,7 +81,7 @@ impl App {
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_CAST_SEARCH, SEARCH_EVERY_MS, None);
         }
-        if !self.cast_active() && !self.shutting_down {
+        if self.settings.cast_auto_search && !self.cast_active() && !self.shutting_down {
             self.search_for_tvs();
         }
     }
@@ -96,9 +96,10 @@ impl App {
         });
     }
 
-    /// The list is about to open: search again unless the last search is recent.
+    /// The list is about to open: search again unless the last search is recent. The context menu also opens for
+    /// other reasons than casting, so it searches only when Lanterna may look for TVs by itself.
     pub(crate) fn search_before_menu(&mut self, from_button: bool) {
-        if self.cast_active() {
+        if self.cast_active() || !(from_button || self.settings.cast_auto_search) {
             return;
         }
         let age = if from_button {
@@ -124,6 +125,7 @@ impl App {
                 .collect(),
             casting: self.cast_active(),
             searching: self.cast.mode.tvs.is_searching(),
+            never_searched: self.cast.mode.tvs.never_searched(),
         }
     }
 
@@ -261,13 +263,13 @@ impl App {
             return;
         };
         // The cast really starts: whoever casts is awake, and a fade gives the volume back.
-        self.end_countdown_cancelled("a cast started");
-        self.restore_volume();
+        self.series_cast_started();
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.
         self.speech_tell(crate::speech::Input::StopAll);
         self.cancel_subtitle_sync(false);
         self.cast.sleep = Some(SleepGuard::new(Hold::System));
+        self.convert_playing();
         // SAFETY: plain timer call on our own window.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_CAST_TICK, TICK_MS, None);
@@ -336,6 +338,8 @@ impl App {
         if outcome.changed {
             self.sync_bar();
         }
+        // The line of the transcript follows the TV.
+        self.transcript_position();
         outcome.changed
     }
 
@@ -350,6 +354,7 @@ impl App {
         }
         // This gives the PC back its permission to sleep.
         self.cast.sleep = None;
+        self.convert_playing();
         // The file is at the position of the TV already.
         let paused = left.resume.paused();
         self.engine

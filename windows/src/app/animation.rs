@@ -34,9 +34,8 @@ fn anim_interval_ms() -> u32 {
 
 impl App {
     pub(crate) fn next_countdown_animating(&self) -> bool {
-        self.series.next_shown
+        self.series.session.next_shown()
             && !self.st.paused
-            && self.series_prompts_allowed()
             && self
                 .ui
                 .as_ref()
@@ -51,7 +50,6 @@ impl App {
             Target::Osd => self.osd_alpha,
             Target::Glyph => self.glyph_progress,
             Target::Settings => self.ui.as_ref().map_or(0.0, Ui::settings_t),
-            Target::ViewReset => 0.0,
             Target::VolumeExpand => self.ui.as_ref().map_or(0.0, Ui::volume_expand_t),
             Target::Hover(id) => self
                 .ui
@@ -73,7 +71,7 @@ impl App {
 
     pub(crate) fn arm_anim_timer(&mut self) {
         if (self.anim.is_active()
-            || self.inertia.is_some()
+            || self.look_moving()
             || self.next_countdown_animating()
             || self.model_animating())
             && !self.anim_timer
@@ -112,12 +110,9 @@ impl App {
                     self.with_ui(|ui| ui.set_settings_t(v));
                     if v <= 0.0 && !self.settings_open {
                         self.with_ui(Ui::close_settings);
-                        if self.series_prompts_allowed() {
-                            self.on_series_timer();
-                        }
+                        self.series_settings_changed();
                     }
                 }
-                Target::ViewReset => self.apply_view_reset(v),
                 Target::VolumeExpand => {
                     let was_vol = self
                         .ui
@@ -153,7 +148,7 @@ impl App {
                 }
             }
         }
-        self.tick_inertia();
+        self.tick_look();
         self.model_tick();
         if self.next_countdown_animating() {
             self.needs_commit = true;
@@ -162,7 +157,7 @@ impl App {
             self.sync_sub_inset();
         }
         if !self.anim.is_active()
-            && self.inertia.is_none()
+            && !self.look_moving()
             && !self.next_countdown_animating()
             && !self.model_animating()
         {

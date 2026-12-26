@@ -5,9 +5,9 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T13:11:12+01:00
+timestamp: 2026-12-24T17:36:26+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
-src_hash: ce6d99caac7c
+src_hash: 23a14efee473
 ---
 PURPOSE: show the user every keyboard shortcut, grouped by topic, in a wide overlay panel (F1 toggles it). The list is core's `input::shortcut_groups` over the keyboard table, so the panel never lists a key that does not work.
 ENTRY:
@@ -22,7 +22,7 @@ FLOW:
 5. The panel takes the same overlay slot as settings and About: opening one closes the others. It is built on first request, never at startup.
 RULES:
 - Content comes only from the table; no hand-written list.
-- Close: close button, Esc, F1 again (Linux also Ctrl+?, and Enter/Space on the focused close button).
+- Close: close button, Esc, F1 again (Linux also Ctrl+?, and Enter/Space on the focused close button; without the visible ring they do nothing, in the core `ShortcutsPanel::key`).
 - The model knows nothing about windows: the app feeds size and performs the `Outcome` it returns, so layout is unit tested without a window.
 - Language change rebuilds the open panel (`rebuildShortcuts` on macOS) because lines depend on the language.
 - Per platform (differences and why):

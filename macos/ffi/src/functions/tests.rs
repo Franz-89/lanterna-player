@@ -59,6 +59,13 @@ fn track_cycling_reaches_the_core_rules() {
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), true), None);
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), false), Some(1));
     assert_eq!(next_track_id(vec![4, 5], Some(99), false), Some(4));
+    assert_eq!(
+        pick_toggle_subtitles(vec![20, 30], None, None, Some(10), Some(20)),
+        SubtitlePick {
+            primary: Some(30),
+            secondary: Some(20)
+        }
+    );
     assert_eq!(preferred_languages().len(), 10);
 }
 
@@ -345,4 +352,16 @@ fn open_dialog_formats_and_grouping_follow_core() {
         assert_eq!(f.extensions, lc::MediaKind::from(kind).extensions());
         assert!(!f.extensions.is_empty() && f.label_key.ends_with("_files"));
     }
+}
+
+#[test]
+fn volume_rules_reach_the_core() {
+    let up = volume_change(128.0, 1, 5, false);
+    assert_eq!((up.volume, up.unmute), (130.0, true));
+    assert!(!volume_change(50.0, -1, 5, false).unmute);
+    assert!(
+        volume_unmutes(10.0, true) && !volume_unmutes(0.0, true) && !volume_unmutes(10.0, false)
+    );
+    assert!(mute_locked(true, false, false));
+    assert!(!mute_locked(true, false, true));
 }

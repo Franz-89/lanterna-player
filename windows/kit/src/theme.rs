@@ -31,9 +31,6 @@ pub const OSD_BELOW_TITLE_TOP: f32 = 54.0;
 // ---- timing
 // Windows only: not in the Linux or Mac theme.
 pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);
-// Windows and Linux only: the Mac theme has no such constant.
-/// Animated return of a 360 view to its initial direction.
-pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);
 
 // ---- fonts (first available family wins)
 // Windows and Linux only: the Mac uses the system font and SF Symbols (`FONT_COMPASS` is a literal 11 in `Theme.compassFont`).

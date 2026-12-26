@@ -20,6 +20,7 @@ impl Inner {
             WidgetId::Mute if self.cast_command(Command::ToggleMute) => {}
             WidgetId::Mute => self.toggle_mute_with_osd(),
             WidgetId::Subtitles => self.toggle_subtitles(),
+            WidgetId::Transcript => self.toggle_transcript_panel(),
             WidgetId::Fullscreen => self.toggle_fullscreen(),
             WidgetId::Settings => self.toggle_gear(),
             WidgetId::Pip => self.toggle_pip(),
@@ -45,7 +46,7 @@ impl Inner {
             WidgetId::Close => self.window.close(),
             WidgetId::Seek | WidgetId::Volume => {}
             // The empty window has widgets of its own.
-            WidgetId::OpenFile | WidgetId::Recent(_) => {}
+            WidgetId::OpenFile | WidgetId::Convert | WidgetId::Recent(_) => {}
         }
     }
 }

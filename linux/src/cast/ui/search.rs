@@ -17,7 +17,7 @@ impl Inner {
     fn on_cast_search_timer(self: &Rc<Self>) {
         self.cast.borrow_mut().search_timer = None;
         self.schedule_cast_search(SEARCH_EVERY);
-        if !self.cast_active() {
+        if self.controller.settings().cast_auto_search && !self.cast_active() {
             self.search_for_tvs();
         }
     }
@@ -37,14 +37,22 @@ impl Inner {
         }
     }
 
+    /// The setting that lets Lanterna look for TVs by itself changed: turned on, it looks at once.
+    pub(crate) fn cast_auto_search_changed(self: &Rc<Self>) {
+        if self.controller.settings().cast_auto_search && !self.cast_active() {
+            self.search_for_tvs();
+        }
+    }
+
     /// The "Search again" entry.
     pub(crate) fn search_again(self: &Rc<Self>) {
         self.search_for_tvs();
     }
 
-    /// A list of TVs is about to open: search again unless the last search is recent.
+    /// A list of TVs is about to open: search again unless the last search is recent. The main and context menus
+    /// also open for other reasons than casting, so they search only when Lanterna may look for TVs by itself.
     pub(crate) fn search_before_menu(self: &Rc<Self>, from_button: bool) {
-        if self.cast_active() {
+        if self.cast_active() || !(from_button || self.controller.settings().cast_auto_search) {
             return;
         }
         let age = if from_button {
@@ -69,6 +77,7 @@ impl Inner {
             devices: devices.collect(),
             casting: c.mode.is_casting(),
             searching: c.mode.tvs.is_searching(),
+            never_searched: c.mode.tvs.never_searched(),
         }
     }
 

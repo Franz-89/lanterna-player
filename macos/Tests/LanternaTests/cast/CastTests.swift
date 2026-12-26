@@ -140,25 +140,15 @@ import Testing
 
     // MARK: Settings
 
-    @Test func theQualityRowWritesAndReadsTheSettings() {
-        var s = Settings(
-            audioLanguages: [], subtitleLanguages: [], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
-            hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
-            window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
-        func row() -> SettingsRow { SettingsRows.rows(for: s).first { $0.id == .castQuality }! }
-        #expect(row().selected == 0 && row().optionCount == 4)
-        #expect(row().label == Strings.text(.settingCastQuality) && row().hint == Strings.text(.settingCastQualityHint))
+    @Test func theQualityChoicesWriteTheSettings() {
+        var s = testSettings()
         for (index, quality) in [(1, CastQuality.p1080), (2, .p720), (3, .p2160)] {
-            #expect(SettingsRows.apply(SettingsChange(row: .castQuality, index: index), to: &s))
-            #expect(s.castQuality == quality)
-            #expect(row().selected == index)
+            let changed = settingsAfterChoice(settings: s, row: .castQuality, index: UInt32(index))
+            #expect(changed?.castQuality == quality)
+            s = changed ?? s
         }
-        #expect(!SettingsRows.apply(SettingsChange(row: .castQuality, index: 3), to: &s), "no change, no save")
-        #expect(SettingsRows.apply(SettingsChange(row: .castQuality, index: 0), to: &s))
-        #expect(s.castQuality == .auto)
-        #expect(row().selectedLabel == Strings.text(.castQualityAuto))
+        #expect(settingsAfterChoice(settings: s, row: .castQuality, index: 3) == nil, "no change, no save")
+        #expect(settingsAfterChoice(settings: s, row: .castQuality, index: 0)?.castQuality == .auto)
     }
 
     // MARK: ffmpeg

@@ -75,6 +75,8 @@ impl App {
             working_timer: false,
             win,
             audio_resize_start: None,
+            panel_drag: None,
+            in_move_loop: false,
             center_first_video,
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
@@ -83,6 +85,7 @@ impl App {
             remote: crate::phone_remote::PhoneRemote::default(),
             speech,
             subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
+            transcript: crate::transcript::TranscriptUi::new(),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
@@ -99,6 +102,8 @@ impl App {
             photo_edit: Default::default(),
             address_dialog_open: false,
             about_open: false,
+            convert_open: false,
+            convert: Default::default(),
             shortcuts_open: false,
             playlist_open: false,
             gear_open: false,
@@ -117,6 +122,7 @@ impl App {
             has_media: false,
             profile: MediaProfile::default(),
             loading,
+            stepping: false,
             engine_ready: false,
             folder: None,
             show_remaining: false,
@@ -150,14 +156,10 @@ impl App {
             volume_opening: Default::default(),
             projection: Projection::flat(),
             proj_choice: None,
-            look: None,
             image_pan: None,
             model_drag: None,
             pinch_distance: None,
             model: Default::default(),
-            inertia: None,
-            inertia_t: Instant::now(),
-            view_reset: None,
             orient_pressed: false,
             epoch: Instant::now(),
             series: crate::series::SeriesState::new(),
@@ -328,18 +330,22 @@ impl App {
     }
 
     pub fn close_requested(&mut self) {
-        if self.shutting_down || self.leave_editor_for(App::close_requested) {
+        if self.shutting_down
+            || self.leave_editor_for(App::close_requested)
+            || self.convert_holds_close()
+        {
             return;
         }
         self.shutting_down = true;
         self.stop_phone_remote();
-        self.intro_closed();
+        self.series.session.close_intro();
         self.stop_statistics_poll();
         self.stop_image_info();
         self.save_settings();
         self.hide_and_stop_timers();
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
+        self.convert_shutdown();
         self.cast_shutdown();
         self.speech_shutdown();
         self.cancel_subtitle_sync(false);
@@ -368,13 +374,15 @@ impl App {
         if !already {
             self.shutting_down = true;
             self.stop_phone_remote();
-            self.intro_closed();
+            self.series.session.close_intro();
             self.stop_statistics_poll();
             self.stop_image_info();
             self.save_settings();
             self.hide_and_stop_timers();
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
+            // A conversion is stopped, with no question and no wait.
+            self.convert_stop();
             // Jobs that start child processes are told to stop. The TV is told to stop in the
             // background and waited for below, inside the time of the loop that waits for the engine.
             self.cast.mode.quit();
@@ -421,7 +429,7 @@ impl App {
         // The state holds the user's volume, never the faded output.
         self.settings.volume = self.st.volume.round().clamp(0.0, lanterna_core::VOLUME_MAX) as u32;
         if !self.win.is_compact()
-            && self.video_fit_pending.is_none()
+            && crate::app::geometry_is_the_users(self.video_fit_pending)
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)
         {
             self.settings.window = Some(g);
@@ -433,6 +441,12 @@ impl App {
             let dir = self.config_dir.clone();
             self.engine.run("save audio width", move |_| {
                 lanterna_core::common::audio_window::save_width(&dir, width)
+            });
+        }
+        if let Some(height) = self.win.panel_remembered {
+            let dir = self.config_dir.clone();
+            self.engine.run("save audio panel height", move |_| {
+                lanterna_core::common::audio_window::save_panel_height(&dir, height)
             });
         }
     }

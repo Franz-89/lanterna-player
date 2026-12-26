@@ -20,8 +20,6 @@ pub enum Target {
     Hover(WidgetId),
     /// Inline volume slider expand/collapse progress 0..1.
     VolumeExpand,
-    /// Progress 0..1 of the return of a 360 view to its initial direction.
-    ViewReset,
 }
 
 pub use lanterna_core::common::motion::{ease_out_cubic, settle};

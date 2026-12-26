@@ -30,6 +30,7 @@ mod platform;
 mod series;
 mod speech;
 mod tracks;
+mod transcript;
 mod updates;
 mod video;
 mod view360;

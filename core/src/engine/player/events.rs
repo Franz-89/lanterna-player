@@ -59,6 +59,7 @@ impl Shared {
     pub(super) fn stop_and_save(&self) {
         {
             let f = lock(&self.file);
+            self.close_hdr();
             if self.stop.swap(true, Ordering::SeqCst) {
                 return;
             }

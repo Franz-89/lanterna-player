@@ -26,6 +26,21 @@ enum WindowSizing {
         return NSRect(x: origin.x, y: origin.y, width: outer.width, height: outer.height)
     }
 
+    /// What a change of the "Window size" setting does to the open video's window.
+    enum RefitAction { case dropPending, none, fit }
+
+    /// Custom leaves the window alone (and forgets a fit that was waiting); the compact window is not a video window.
+    static func refitAction(mode: WindowSize, compactLayout: Bool) -> RefitAction {
+        if mode == .custom { return .dropPending }
+        return compactLayout ? .none : .fit
+    }
+
+    /// Whether a fit that waited can run: a video window that is neither compact, nor Picture-in-Picture, nor fullscreen
+    /// (the exit animation included), nor zoomed.
+    static func deferredFitDue(compactLayout: Bool, pip: Bool, fullScreen: Bool, zoomed: Bool, leavingFullScreen: Bool) -> Bool {
+        !compactLayout && !pip && !fullScreen && !zoomed && !leavingFullScreen
+    }
+
     /// The largest size of the video's shape that fits `fraction` of `area` in both directions; with `enlarge`
     /// false a video that is smaller already keeps its size.
     static func fitted(video: NSSize, in area: NSSize, fraction: CGFloat, enlarge: Bool = true) -> NSSize {

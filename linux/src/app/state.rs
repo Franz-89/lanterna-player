@@ -14,7 +14,7 @@ use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::media::profile::WindowLayout;
-use lanterna_core::{MediaProfile, Projection, ProjectionOverride, ViewState};
+use lanterna_core::{MediaProfile, Projection, ProjectionOverride};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -80,6 +80,9 @@ pub(crate) struct State {
     pub(crate) chapter_titles: Vec<String>,
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
+    /// Title of the open file (what a screenshot is named after). An original that takes over from
+    /// its preview keeps the title of the request.
+    pub(crate) media_title: String,
     pub(crate) has_video: bool,
     /// The layout the controls and the window were set up for (`profile.layout` of the loaded file;
     /// Full while empty). Set when the window enters or leaves the compact player.
@@ -154,7 +157,7 @@ pub(crate) struct State {
     /// Counts the files that have loaded: a gear panel or a chapter pick belongs to one of them.
     pub(crate) load_serial: u64,
     /// What the open gear panel was last built from, to rebuild it only when that changes.
-    pub(crate) gear_status: Option<crate::panels::gear::ui::GearStatus>,
+    pub(crate) gear_status: Option<lanterna_core::menu::GearDeps>,
     /// The bar button the pointer rests on and the one whose tooltip is showing (it shows after
     /// `BAR_TOOLTIP_DELAY`).
     pub(crate) bar_tooltip_candidate: Option<WidgetId>,
@@ -168,20 +171,14 @@ pub(crate) struct State {
     pub(crate) pip_hint_shown: bool,
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     pub(crate) proj_choice: Option<ProjectionOverride>,
-    /// A drag on the video that turns a 360 view.
-    pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
     /// A drag that moves an enlarged picture: where the pointer was last.
     pub(crate) image_pan: Option<(f32, f32)>,
     /// A drag that turns or moves a 3D model.
     pub(crate) model_drag: Option<crate::model_mode::ModelDrag>,
     /// Whether the slideshow ran at the last state report (a change is told on screen).
     pub(crate) last_slideshow: bool,
-    /// The view keeps turning after a drag was released.
-    pub(crate) inertia: Option<lanterna_core::video360::look::Inertia>,
-    pub(crate) inertia_t: Instant,
-    pub(crate) inertia_ticking: bool,
-    /// The animated return to the initial view: where it starts and ends.
-    pub(crate) view_reset: Option<(ViewState, ViewState)>,
+    /// A tick callback runs the coast or the reset of the 360 view (the motion itself is the core's).
+    pub(crate) look_ticking: bool,
     /// The button went down on the orientation sphere (a click there resets the view).
     pub(crate) orient_pressed: bool,
     /// Scale of the touchpad pinch at the last step.
@@ -194,7 +191,7 @@ pub(crate) struct State {
     pub(crate) video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
     pub(crate) sub_hidden: bool,
-    /// The timer that reads the subtitle text of a 360 video, while one runs.
+    /// The timer that reads the subtitles of a 360 video, while one runs.
     pub(crate) sub_poll: Option<glib::SourceId>,
     /// A read of that text is on its way.
     pub(crate) sub_read: bool,
@@ -218,6 +215,9 @@ pub(crate) struct Inner {
     /// The generated and translated subtitles: what the controller of the core knows, its worker
     /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
+    /// The transcript of an audio file: the controller of the core and what the window keeps for
+    /// its panel.
+    pub(crate) transcript: RefCell<crate::transcript::TranscriptUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
     pub(crate) screen_reader: crate::platform::screen_reader::ScreenReader,
@@ -227,6 +227,8 @@ pub(crate) struct Inner {
     pub(crate) remote: RefCell<crate::remote::Remote>,
     /// The photo editor, while its panel is open.
     pub(crate) photo_edit: RefCell<crate::panels::photo_edit::PhotoEdit>,
+    /// The conversion of files, made when its panel is first opened.
+    pub(crate) convert: RefCell<crate::panels::convert::ConvertState>,
 }
 
 pub struct Controls {
@@ -263,12 +265,19 @@ pub fn stop_remote() {
     }
 }
 
+/// Stops a batch of conversions (main thread): call when the application shuts down.
+pub fn stop_convert() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.convert_shutdown();
+    }
+}
+
 /// Stops the generation of subtitles and its recognizer (main thread): call when the application
 /// shuts down.
 pub fn stop_speech() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
         inner.cancel_subtitle_sync(false);
-        inner.intro_closed();
+        inner.series.borrow_mut().session.close_intro();
         inner.speech_shutdown();
     }
 }
@@ -296,10 +305,12 @@ impl Controls {
                 crate::speech::Dirs::resolve(),
                 !controller.persists(),
             )),
+            transcript: RefCell::default(),
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),
             photo_edit: RefCell::default(),
+            convert: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -322,6 +333,7 @@ impl Controls {
                 chapters: Vec::new(),
                 chapter_titles: Vec::new(),
                 media_path: None,
+                media_title: String::new(),
                 has_video: false,
                 layout: WindowLayout::Full,
                 profile: MediaProfile::default(),
@@ -357,14 +369,10 @@ impl Controls {
                 projection: Projection::flat(),
                 proj_choice: None,
                 pip_hint_shown: false,
-                look: None,
                 image_pan: None,
                 model_drag: None,
                 last_slideshow: false,
-                inertia: None,
-                inertia_t: Instant::now(),
-                inertia_ticking: false,
-                view_reset: None,
+                look_ticking: false,
                 orient_pressed: false,
                 pinch_last: 1.0,
                 epoch: Instant::now(),
@@ -393,12 +401,14 @@ impl Controls {
         let empty_shown = inner.empty.is_shown();
         inner.layer.with(|m| m.empty = empty_shown);
         ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
+        inner.series_attach_intro();
         inner.connect();
         inner.install_menus();
         inner.install_cast();
         inner.install_remote();
         inner.install_model_mode();
         inner.install_speech();
+        inner.install_transcript();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
@@ -426,6 +436,10 @@ impl Controls {
                         glib::idle_add_local_once(move || window.close());
                     });
                 });
+                // A batch under way asks before it is stopped.
+                if !asking {
+                    alive(&weak, |i| asking = i.convert_holds_close());
+                }
                 if asking {
                     return glib::Propagation::Stop;
                 }

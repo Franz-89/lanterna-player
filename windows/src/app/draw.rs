@@ -41,6 +41,7 @@ impl App {
         self.sync_working();
         let Some(ui) = self.ui.as_ref() else { return };
         let mut result = Ok(());
+        self.needs_commit |= ui.transcript_stale();
         let bar_visible = self.controls_visible || ui.controls_t() > 0.0;
         if self.dirty_bar && bar_visible {
             self.dirty_bar = false;

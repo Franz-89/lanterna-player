@@ -48,6 +48,9 @@ impl Inner {
                     if change.row == settings::RowId::ClearerDialogue {
                         self.clearer_dialogue_notice();
                     }
+                    if change.row == settings::RowId::CastAutoSearch {
+                        self.cast_auto_search_changed();
+                    }
                 }
             }
         }
@@ -64,6 +67,7 @@ impl Inner {
         self.refresh_osd();
         self.update_tooltip();
         self.refresh_gear();
+        self.transcript_fonts_changed();
         self.layer.queue_draw();
     }
 

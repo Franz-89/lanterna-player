@@ -4,15 +4,10 @@
 
 use crate::common::binary::bytes::be32;
 use crate::image::matrix::{
-    D50, D65, Matrix, Primaries, SRGB, apply, d65_to_d50, invert, mul, narrow, rgb_to_xyz, xyz_of,
+    BT2020, D50, DISPLAY_P3, Matrix, Primaries, SRGB, apply, d65_to_d50, invert, mul, narrow,
+    rgb_to_xyz, xyz_of,
 };
 
-const BT2020: Primaries = Primaries {
-    red: (0.708, 0.292),
-    green: (0.170, 0.797),
-    blue: (0.131, 0.046),
-    white: D65,
-};
 const ICC_NAME: &[u8] = b"ICC_PROFILE\0";
 /// Largest profile put together from its chunks.
 const MAX_PROFILE: usize = 8 * 1024 * 1024;
@@ -25,11 +20,26 @@ pub(super) fn matrix_to_bt2020(icc: Option<&[u8]>) -> [[f32; 3]; 3] {
         let to_2020_d50 = mul(&d65_to_d50()?, &rgb_to_xyz(&BT2020)?);
         Some(mul(&invert(&to_2020_d50)?, &colorants))
     });
-    let matrix = from_profile.or_else(|| {
-        let srgb = rgb_to_xyz(&SRGB)?;
-        Some(mul(&invert(&rgb_to_xyz(&BT2020)?)?, &srgb))
-    });
-    // The standards' own numbers can always be inverted: the fallback is the sRGB matrix.
+    from_profile.map_or_else(|| between(&SRGB), |m| narrow(&m))
+}
+
+/// The same for a picture that names its primaries with a code point of ITU-T H.273: Display P3,
+/// BT.2020, else sRGB.
+pub(super) fn matrix_of_primaries(code: u8) -> [[f32; 3]; 3] {
+    between(match code {
+        9 => &BT2020,
+        12 => &DISPLAY_P3,
+        _ => &SRGB,
+    })
+}
+
+/// From linear RGB of the primaries `from`, with the white of BT.2020, to linear BT.2020.
+fn between(from: &Primaries) -> [[f32; 3]; 3] {
+    let matrix = (|| {
+        let from = rgb_to_xyz(from)?;
+        Some(mul(&invert(&rgb_to_xyz(&BT2020)?)?, &from))
+    })();
+    // The standards' own numbers can always be inverted.
     narrow(&matrix.unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]))
 }
 

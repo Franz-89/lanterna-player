@@ -12,9 +12,10 @@ extension ControlsController {
         let current = state.subtitleTrack
         let secondary = state.secondarySubtitleTrack
         if let current { lastSubtitleTrack = current }
-        let (first, second) = SubtitleToggle.pick(
+        let picked = pickToggleSubtitles(
             ids: tracks.map(\.id), currentPrimary: current, currentSecondary: secondary, lastPrimary: lastSubtitleTrack,
             lastSecondary: lastSecondarySubtitleTrack)
+        let (first, second) = (picked.primary, picked.secondary)
         if first == nil, second == nil {
             lastSecondarySubtitleTrack = secondary
             if secondary != nil { player?.selectSecondarySubtitle(nil, path: path) {} }

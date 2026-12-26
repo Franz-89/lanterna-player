@@ -12,6 +12,8 @@ pub(super) struct FileCtx {
     /// The first file of an EDL timeline, and the optional start of the part explicitly opened.
     pub(super) joined_path: Option<String>,
     pub(super) joined_start: Option<f64>,
+    /// The parts of a joined recording, else empty.
+    pub(super) joined_parts: Vec<PathBuf>,
     pub(super) carry_speed: bool,
     pub(super) repeat: Repeat,
     pub(super) shuffle: bool,
@@ -272,6 +274,8 @@ pub(super) struct Shared {
     pub(super) volume: Mutex<crate::media::volume_fade::VolumeFade>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
+    /// Who draws the subtitles and whether the primary ones are wanted. Taken before `still_options`.
+    pub(super) subtitle_show: Mutex<SubtitleShow>,
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
     /// Atomic so the dialogue filter can read it while the file lock is held.
     pub(super) bitstream_declined: AtomicBool,
@@ -304,6 +308,8 @@ pub(super) struct Shared {
     /// The next file of a cast, on its way to the TV (`hand_over.rs`). A leaf lock.
     pub(super) hand_over: Mutex<super::hand_over::HandOver>,
     pub(super) v360: Mutex<V360>,
+    /// The drag, coast and reset of the 360 look. A leaf lock: the view is changed after it is dropped.
+    pub(super) look: Mutex<crate::video360::look::LookMotion>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,
     /// Held while one of the options a screenshot changes for a moment (`still::is_still_option`) is read

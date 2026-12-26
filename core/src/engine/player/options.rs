@@ -55,9 +55,7 @@ impl Player {
         let Some(s) = self.playing()? else {
             return Ok(());
         };
-        let _options = s.lock_to_set("sub-visibility");
-        s.mpv
-            .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
+        s.show_subtitles_as(Shows::Primary, |show| show.primary = visible)
     }
 
     /// The current file's remembered preferences, independent of the resume position setting.
@@ -315,7 +313,7 @@ impl Player {
                     .flatten()
             })
             .collect();
-        crate::speech::sidecar::identical_copies(add, &external, skip)
+        crate::subtitles::sidecar::identical_copies(add, &external, skip)
     }
 
     /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next

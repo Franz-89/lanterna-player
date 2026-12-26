@@ -95,6 +95,7 @@ impl Inner {
                 text,
                 chapter,
                 anchor_x: mouse_x,
+                prompt: None,
                 with_thumb,
                 thumb,
                 aspect,

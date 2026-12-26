@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use lanterna_core::common::messages::Word;
 use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::texts;
 
@@ -41,8 +42,8 @@ pub fn failure_text(fail: logic::TranslateFail) -> String {
 
 /// What the confirmation of the local model says: the parts, the total, the folder, and a note
 /// about the old translation model when one is on disk (it is deleted once the new one is verified).
-pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
-    texts::confirm_download(&strings::word, components, folder)
+pub fn confirm_text(question: Word, components: &[&Component], folder: &Path) -> String {
+    texts::confirm_download(&strings::word, question, components, folder)
 }
 
 #[cfg(test)]

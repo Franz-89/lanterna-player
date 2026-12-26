@@ -27,6 +27,7 @@ impl Inner {
             Some(Panel::Shortcuts(s)) => s.hit(lx, ly).map(PanelPart::Shortcuts),
             Some(Panel::Playlist(l)) => l.hit(lx, ly).map(PanelPart::Playlist),
             Some(Panel::Gear(g)) => g.hit(lx, ly).map(PanelPart::Gear),
+            Some(Panel::Convert(c)) => c.hit(lx, ly).map(PanelPart::Convert),
             Some(Panel::Edit(_)) | None => None,
         }))
     }
@@ -78,6 +79,13 @@ impl Inner {
                 };
                 update_hot(&mut g.hot, new, pressed)
             }
+            Some(Panel::Convert(c)) => {
+                let new = match hot {
+                    Some(PanelPart::Convert(p)) => Some(p),
+                    _ => None,
+                };
+                update_hot(&mut c.hot, new, pressed)
+            }
             Some(Panel::Edit(_)) | None => false,
         });
         if changed {
@@ -95,6 +103,7 @@ impl Inner {
             Some(Panel::Shortcuts(s)) => s.hot = None,
             Some(Panel::Playlist(l)) => l.hot = None,
             Some(Panel::Gear(g)) => g.hot = None,
+            Some(Panel::Convert(c)) => c.hot = None,
             Some(Panel::Edit(_)) | None => {}
         });
         self.layer.queue_draw();
@@ -152,6 +161,8 @@ impl Inner {
                 g.focus_visible = false;
             }
             (Some(Panel::Gear(g)), None) => g.pressed = None,
+            (Some(Panel::Convert(c)), Some(PanelPart::Convert(p))) => c.pressed = Some(p),
+            (Some(Panel::Convert(c)), None) => c.pressed = None,
             _ => {}
         });
         self.layer.queue_draw();
@@ -211,6 +222,13 @@ impl Inner {
                 self.playlist_outcome(outcome);
             }
             PanelPart::Gear(p) => self.gear_click(p),
+            PanelPart::Convert(p) => {
+                let outcome = self.layer.with(|m| match &mut m.panel {
+                    Some(Panel::Convert(c)) => c.click(p),
+                    _ => convert::Outcome::None,
+                });
+                self.convert_outcome(outcome);
+            }
         }
         self.layer.queue_draw();
     }
@@ -236,6 +254,7 @@ impl Inner {
             Some(Panel::Shortcuts(s)) => s.scroll_by(by),
             Some(Panel::Playlist(l)) => l.scroll_by(by),
             Some(Panel::Gear(g)) => g.scroll_by(by),
+            Some(Panel::Convert(c)) => c.scroll_by(by),
             Some(Panel::Edit(_)) | None => {}
         });
         self.layer.queue_draw();
