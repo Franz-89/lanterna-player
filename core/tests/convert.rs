@@ -6024,3 +6024,221 @@ fn values_that_cannot_be_joined_are_told_lost() {
         assert_eq!(lost(&summary), [Loss::Tags]);
     });
 }
+
+/// Temporary: what this system does with the colours the tests above disagree about.
+#[test]
+fn zz_probe_of_colours() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let said = |args: &[&str], input: &Path, output: Option<&Path>| {
+            let mut command = Command::new(&ffmpeg);
+            command
+                .args(["-nostdin", "-hide_banner", "-y", "-i"])
+                .arg(input)
+                .args(args);
+            command.args(output);
+            let out = command.output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr).into_owned();
+            let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with("Svt")).collect();
+            format!("[{:?}] {}", out.status.code(), kept.join("\n"))
+        };
+        eprintln!(
+            "== version {}",
+            String::from_utf8_lossy(
+                &Command::new(&ffmpeg)
+                    .arg("-version")
+                    .output()
+                    .unwrap()
+                    .stdout
+            )
+        );
+
+        // Windows: the card that is not there.
+        let log100 = flat(
+            &ffmpeg,
+            dir.path(),
+            "log100",
+            (1280, 720),
+            Some(["tv", "bt709", "bt709", "log100"]),
+        );
+        if cfg!(windows) {
+            let out = tempfile::tempdir().unwrap();
+            let one = std::slice::from_ref(&log100);
+            eprintln!(
+                "== made {:?}",
+                videos(&ffmpeg, &lib, one, Format::Mp4, Quality::Small, out.path())
+            );
+            let set = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709";
+            for order in [
+                format!("scale=out_range=limited,{set},format=nv12"),
+                format!("{set},scale=out_range=limited,format=nv12"),
+            ] {
+                for hardware in ["1", "0"] {
+                    let made = dir.path().join("mf.mp4");
+                    let args = [
+                        "-v",
+                        "error",
+                        "-vf",
+                        &order,
+                        "-c:v",
+                        "h264_mf",
+                        "-hw_encoding",
+                        hardware,
+                    ];
+                    eprintln!(
+                        "== h264_mf hw={hardware} {order}: {}",
+                        said(&args, &log100, Some(&made))
+                    );
+                }
+            }
+        }
+
+        // The GIF.
+        let raw = dir.path().join("wide.yuv");
+        fs::write(&raw, patches_frame(&WIDE_PATCHES)).unwrap();
+        let wide = dir.path().join("wide.mkv");
+        let input = [
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p10le",
+            "-s",
+            "1280x720",
+            "-r",
+            "12",
+        ];
+        let tags = "setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=bt709";
+        small_video(&ffmpeg, &input, &raw, &["-vf", tags], &wide);
+        let mut reader = Reader::new(&lib).unwrap();
+        let facts = reader.media(&wide, &AtomicBool::new(false)).unwrap();
+        eprintln!("== wide: {}\n{:?}", header(&ffmpeg, &wide), facts);
+        let patches = |path: &Path| {
+            let (width, pixels) = first_picture(&ffmpeg, path);
+            let row = pixels.len() / 3 / width / 2;
+            (0..5)
+                .map(|n| {
+                    let at = (row * width + width / 5 * n + width / 10) * 3;
+                    [pixels[at], pixels[at + 1], pixels[at + 2]]
+                })
+                .collect::<Vec<_>>()
+        };
+        eprintln!(
+            "== gif {:?}",
+            patches(&made_gif(&ffmpeg, &lib, &wide, dir.path()))
+        );
+        let to = "scale=w=480:h=270:flags=lanczos";
+        let palette = "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle";
+        for (n, (filter, extension)) in [
+            (format!("{tags},{to}:out_primaries=bt709,setsar=1,{palette}"), "gif"),
+            (format!("{tags},{to},setsar=1,{palette}"), "gif"),
+            (format!("{tags},{to}:out_primaries=bt709,format=rgb24"), "png"),
+            (format!("{tags},{to}:out_primaries=bt709,format=bgra"), "png"),
+            (format!("{tags},{to}:out_primaries=bt709:in_primaries=bt2020:in_transfer=bt709:out_transfer=bt709,format=rgb24"), "png"),
+            (format!("{tags},scale=w=480:h=270:out_primaries=bt709,format=rgb24"), "png"),
+            (format!("{tags},{to}+accurate_rnd+full_chroma_int:out_primaries=bt709,format=rgb24"), "png"),
+            (format!("{tags},{to}+unstable:out_primaries=bt709,format=rgb24"), "png"),
+            (format!("{tags},{to}:out_primaries=bt709,format=gbrp16le"), "png"),
+            (format!("{tags},format=gbrp16le,{to}:out_primaries=bt709,format=rgb24"), "png"),
+            (format!("{tags},scale=w=1280:h=720:out_primaries=bt709,format=rgb24"), "png"),
+        ].into_iter().enumerate() {
+            let made = dir.path().join(format!("direct{n}.{extension}"));
+            let mut args = vec!["-v", "error", "-filter_complex", filter.as_str()];
+            if extension == "png" {
+                args.extend(["-frames:v", "1", "-c:v", "png", "-f", "image2pipe"]);
+            }
+            let words = said(&args, &wide, Some(&made));
+            eprintln!("== {n} {filter}\n{words} {:?}", made.is_file().then(|| patches(&made)));
+        }
+        let words = said(
+            &[
+                "-v",
+                "debug",
+                "-vf",
+                &format!("{tags},{to}:out_primaries=bt709,format=rgb24"),
+                "-frames:v",
+                "1",
+                "-c:v",
+                "png",
+                "-f",
+                "image2pipe",
+            ],
+            &wide,
+            Some(&dir.path().join("debug.png")),
+        );
+        for line in words.lines().filter(|l| {
+            ["scale", "sws", "graph", "Pars", "cpu", "lut"]
+                .iter()
+                .any(|w| l.contains(w))
+        }) {
+            eprintln!("   {line}");
+        }
+
+        // The transfers in HEVC.
+        let hevc = if cfg!(target_os = "macos") {
+            "hevc_videotoolbox"
+        } else {
+            "hevc_amf"
+        };
+        for trc in [
+            "bt709",
+            "smpte170m",
+            "bt470m",
+            "bt470bg",
+            "iec61966-2-1",
+            "linear",
+            "smpte240m",
+            "smpte428",
+        ] {
+            for (primaries, matrix) in [
+                ("bt470bg", "smpte170m"),
+                ("bt709", "bt709"),
+                ("bt470m", "bt470bg"),
+                ("film", "bt709"),
+            ] {
+                let set = format!(
+                    "setparams=range=pc:colorspace={matrix}:color_primaries={primaries}:color_trc={trc},format=nv12"
+                );
+                for kept in [false, true] {
+                    let (made, bare) = (dir.path().join("vt.mp4"), dir.path().join("vt.ts"));
+                    let _ = (fs::remove_file(&made), fs::remove_file(&bare));
+                    let mut args = vec![
+                        "-v",
+                        "error",
+                        "-vf",
+                        set.as_str(),
+                        "-frames:v",
+                        "5",
+                        "-c:v",
+                        hevc,
+                        "-b:v",
+                        "1M",
+                        "-tag:v",
+                        "hvc1",
+                    ];
+                    if kept {
+                        args.extend([
+                            "-bsf:v",
+                            "hevc_metadata=transfer_characteristics=4:colour_primaries=8",
+                        ]);
+                    }
+                    let words = said(&args, &log100, Some(&made));
+                    if !made.is_file() || !words.starts_with("[Some(0)") {
+                        eprintln!("== {hevc} {trc}: {words}");
+                        continue;
+                    }
+                    said(
+                        &["-v", "error", "-c", "copy", "-f", "mpegts"],
+                        &made,
+                        Some(&bare),
+                    );
+                    eprintln!(
+                        "== {hevc} asked {matrix}/{primaries}/{trc} bsf {kept}: file {:?}, stream {:?}",
+                        colours(&ffmpeg, &made),
+                        colours(&ffmpeg, &bare)
+                    );
+                }
+            }
+        }
+        panic!("shows what it printed");
+    });
+}
