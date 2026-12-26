@@ -148,7 +148,7 @@ mod imp {
     impl Empty {
         /// The part with the keyboard focus, kept on a row that is still shown.
         pub fn focus_index(&self) -> usize {
-            // The rows and "Convert", which stands beside the button.
+            // The last part is the last row: "Convert" stands between the button and the rows.
             clamp_focus(self.focus_item.get(), self.shown_rows().len() + 1)
         }
 

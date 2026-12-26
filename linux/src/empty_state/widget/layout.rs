@@ -7,10 +7,11 @@ pub(super) use lanterna_core::common::start_screen::{
     BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H, lantern_slot,
 };
 
-/// The focused part (0 is the button, `n` is row `n - 1`) kept inside the `rows` shown now: a
-/// window that shrank after the focus moved must not leave it on a row that is gone.
-pub fn clamp_focus(item: usize, rows: usize) -> usize {
-    item.min(rows)
+/// The focused part (its number in Tab order, see `part_of`) kept at or below `last`, that of the
+/// last part shown now: a window that shrank after the focus moved must not leave it on a row that
+/// is gone.
+pub fn clamp_focus(item: usize, last: usize) -> usize {
+    item.min(last)
 }
 
 /// The button that opens a file and the one of "Convert" beside it, in the middle of a block that
