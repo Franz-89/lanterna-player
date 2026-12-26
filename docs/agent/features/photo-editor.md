@@ -5,9 +5,9 @@ description: The colour chain, geometry, history and analysis of the photo edito
 tags: [image, editor, colour, icc, glsl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T11:20:35+01:00
+timestamp: 2026-12-26T11:41:20+01:00
 covers: [core/src/image/edit.rs, core/src/image/edit/**, core/src/image/matrix.rs]
-src_hash: 2bcede2548b3
+src_hash: c1c5526e1f0e
 ---
 PURPOSE: basic corrections of a photo. No player, file or UI here: the apps preview with the GLSL and the numbers of this module, and saving runs the same chain on every pixel.
 ENTRY: `Adjustments` (adjustments.rs, `Default` changes nothing), `Chain::new(adjustments, color_space, source_size)` → `render`, `uniforms`, `curve_table`, `glsl` (chain.rs, render.rs, glsl.rs); `History`; `histogram`, `auto_white`, `white_from_point`, `auto_enhance`; `largest_crop`, `fit_shape`; `ColorSpace::from_icc`.

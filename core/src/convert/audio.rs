@@ -246,7 +246,8 @@ const AAC_OF_TWO: [u32; 3] = [256, 192, 128];
 
 /// The most bits a second AAC gets for `channels` at `rate`: 3 a sample, as 256 kbit/s is for
 /// stereo at 44.1 kHz. More would be spent on nothing in a recording of a low rate, and the encoder
-/// of FFmpeg 9.1 never ends some sounds (a silence, then speech) from 4 bits a sample on.
+/// of FFmpeg 9.1 never ends some sounds (a silence, then speech) between 4 and 4.4 bits a
+/// sample.
 fn aac_most(rate: u64, channels: u8) -> u64 {
     rate * u64::from(channels) * 3
 }

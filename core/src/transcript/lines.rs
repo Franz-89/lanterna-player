@@ -7,8 +7,8 @@ use crate::speech::srt::{self, Cue};
 const SAME_TIME: f64 = 0.001 + 1e-9;
 
 /// How long before its start a phrase already counts as the one at the position, in seconds. A seek in an
-/// audio file stops at the start of a packet: up to a tenth of a second before the time that was asked for.
-/// A click on a line while paused would otherwise mark the line before it.
+/// audio file may stop at the start of a packet, a little before the time that was asked for (seen with
+/// libmpv 0.41): a click on a line while paused would then mark the line before it.
 const EARLY: f64 = 0.1;
 
 /// One phrase: times in seconds.

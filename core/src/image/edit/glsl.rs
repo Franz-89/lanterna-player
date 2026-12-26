@@ -19,7 +19,9 @@ const float EDIT_CURVE_SIZE = {size:?};
 const float EDIT_VIGNETTE_START = {start:?};
 
 float edit_decode_one(float v) {{
-    if (edit_transfer_gamma > 0.0) return pow(max(v, 0.0), edit_transfer_gamma);
+    // The power of 0.0 by 0.0 is not defined, and some drivers work out both sides of a branch.
+    float power = edit_transfer_gamma > 0.0 ? edit_transfer_gamma : 2.4;
+    if (edit_transfer_gamma > 0.0) return pow(max(v, 0.0), power);
     return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
 }}
 

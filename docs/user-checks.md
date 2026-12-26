@@ -49,7 +49,7 @@ Try X11 and Wayland, and the Flatpak besides a build outside it (only that build
 - [ ] Start, Stop, Continue: the percentage shows, lines appear, the playing one is followed; a click on a line jumps there, also while casting. (done, casting apart)
 - [ ] The spoken language and Translate menus open at their buttons; keys return to the window when they close; a new file closes them. (done, but for a new file closing them)
 - [ ] Tooltips sit above the buttons; the message has one only when it is cut. (done on the buttons; open: a cut message)
-- [x] Wheel and touchpad over the panel scroll it, not the volume; a press or double click on it does not move the window, pause or go full screen. (with the wheel)
+- [ ] Wheel and touchpad over the panel scroll it, not the volume; a press or double click on it does not move the window, pause or go full screen. (done: the wheel; open: a touchpad)
 - [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Enter, Space, Esc; Left and Right seek; Esc returns to the Transcript button. (done: Tab, End, Enter, Esc back to the button; open: the other keys)
 - [ ] Copy; save as `.txt` and `.srt`. In the Flatpak the file appears where chosen, also when it replaces a longer one. (done outside the Flatpak: both formats, over a longer file, and a folder that cannot be written keeps the old file. The file dialog of GNOME 51 crashes by itself when the name offered exists already)
 - [x] Flatpak: choosing a translation says why it cannot, and downloads nothing.
@@ -95,7 +95,7 @@ Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines a
 - [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file. (done: the notice, "No", and GNOME is asked not to suspend; open: "Yes")
 - [x] A file that fails: add two songs, delete one in the file manager, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
-- [x] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished. (tried with SIGTERM)
+- [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished. (done: SIGTERM leaves nothing behind; open: a real log out)
 - [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start. (done: "beside the originals" asks for a folder, a chosen one gets the files, also after a restart; open: files by picker and by drag)
 
 ## File conversion (macOS)
