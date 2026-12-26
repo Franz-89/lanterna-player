@@ -5,7 +5,7 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T15:56:51+01:00
+timestamp: 2026-12-26T16:04:06+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/decoder.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
 src_hash: 226129f4ab34
 ---

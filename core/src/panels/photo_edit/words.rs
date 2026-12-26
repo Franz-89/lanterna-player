@@ -61,10 +61,17 @@ pub const fn error_id(error: &EditError) -> &'static str {
     }
 }
 
-/// What a message says when the picture was saved in `file`.
-pub fn saved_text(text: Texts, file: &Path) -> String {
+/// What a message says when the picture was saved in `file`, which lacks `dropped`. Of what a copy
+/// lacks only the transparency is said, before the name: a long one is cut at the end. An app tells
+/// that message as a warning.
+pub fn saved_text(text: Texts, file: &Path, dropped: &[Dropped]) -> String {
+    let id = if dropped.contains(&Dropped::Transparency) {
+        "edit_saved_without_transparency"
+    } else {
+        "edit_saved"
+    };
     let name = file.file_name().unwrap_or(file.as_os_str());
-    fill(text, "edit_saved", &[("name", &name.to_string_lossy())])
+    fill(text, id, &[("name", &name.to_string_lossy())])
 }
 
 /// What the file would lose, a line for each; empty when it loses nothing.

@@ -253,6 +253,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "edit_save_copy",
         "edit_save_copy_instead",
         "edit_saved",
+        "edit_saved_without_transparency",
         "edit_saving",
         "edit_shadows",
         "edit_shape",

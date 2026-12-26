@@ -4,7 +4,8 @@ use std::path::Path;
 
 use super::common::*;
 use super::mpv::{libmpv, through_mpv};
-use crate::image::edit::{Adjustments, PixelBuf, Samples};
+use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf, Samples};
+use crate::image::export::tests::{gray_av1, premultiplied_avif};
 use crate::image::save::png_in;
 use crate::image::save::{Dropped, OutputFormat, Saved, copy_proposal, will_lack, write_png};
 
@@ -34,12 +35,17 @@ fn avif() -> Vec<u8> {
 
 /// A 1200 x 800 HEIC with an alpha plane: none on the left half, all on the right one.
 fn heic() -> Vec<u8> {
+    turned_heic(heif_files::Turned {
+        left_turns: 0,
+        mirror: None,
+    })
+}
+
+/// [`heic`] turned as `turned` says.
+fn turned_heic(turned: heif_files::Turned) -> Vec<u8> {
     heif_files::gain_map_heif(
         false,
-        heif_files::Turned {
-            left_turns: 0,
-            mirror: None,
-        },
+        turned,
         heif_files::GainMap {
             name: "urn:mpeg:hevc:2015:auxid:1",
             headroom: heif_files::Headroom::None,
@@ -188,4 +194,101 @@ fn a_screenshot_of_the_editor_is_transparent_too() {
     )
     .unwrap();
     assert_eq!(read(&to).channels(), 4);
+}
+
+/// A 128 x 128 AVIF of one gray, with `alpha` as the data of its alpha plane.
+fn gray_avif(alpha: &[u8]) -> Vec<u8> {
+    let full = rav1e::prelude::PixelRange::Full;
+    let colour = gray_av1(128, full, |_| 150);
+    let mut bytes = Vec::new();
+    avif_serialize::Aviffy::new()
+        .write(&mut bytes, &colour, Some(alpha), 128, 128, 8)
+        .unwrap();
+    bytes
+}
+
+#[test]
+fn an_alpha_that_does_not_decode_is_told() {
+    let dir = folder();
+    let path = file(dir.path(), "b.avif", &gray_avif(&[0x55; 64]));
+    // The headers name a plane and nothing more.
+    let lacking = will_lack(&path, &Adjustments::default()).unwrap();
+    assert!(!lacking.contains(&Dropped::Transparency), "{lacking:?}");
+    let Some(saved) = saved(&path, &Adjustments::default()) else {
+        return;
+    };
+    assert_eq!(saved.dropped, [Dropped::Transparency]);
+    let out = read(&saved.path);
+    assert_eq!(out.channels(), 3);
+    assert!(at(&out, 60, 60, 0).abs_diff(150) <= 2);
+}
+
+#[test]
+fn a_premultiplied_alpha_leaves_the_colour_straight() {
+    let dir = folder();
+    let path = file(dir.path(), "p.avif", &premultiplied_avif());
+    let Some(saved) = saved(&path, &Adjustments::default()) else {
+        return;
+    };
+    let out = read(&saved.path);
+    for x in [70, 100, 127] {
+        assert_eq!(at(&out, x, 50, 3), wanted_alpha(x), "{x}");
+        assert!(at(&out, x, 50, 0).abs_diff(150) <= 3, "{x}");
+    }
+}
+
+#[test]
+fn an_alpha_of_another_size_is_brought_to_that_of_the_colour() {
+    let dir = folder();
+    let full = rav1e::prelude::PixelRange::Full;
+    let plane = gray_av1(64, full, |x| if x < 32 { 0 } else { 255 });
+    let path = file(dir.path(), "s.avif", &gray_avif(&plane));
+    let Some(saved) = saved(&path, &Adjustments::default()) else {
+        return;
+    };
+    assert!(saved.dropped.is_empty(), "{:?}", saved.dropped);
+    let out = read(&saved.path);
+    assert_eq!((out.width(), out.height(), out.channels()), (128, 128, 4));
+    assert_eq!((at(&out, 10, 60, 3), at(&out, 120, 60, 3)), (0, 255));
+}
+
+#[test]
+fn a_straightened_picture_takes_its_alpha_along() {
+    let dir = folder();
+    let path = file(dir.path(), "a.avif", &avif());
+    let straightened = Adjustments {
+        straighten: 10.0,
+        ..Adjustments::default()
+    };
+    let Some(plain) = saved(&path, &Adjustments::default()) else {
+        return;
+    };
+    let plain = read(&plain.path);
+    let out = read(&saved(&path, &straightened).unwrap().path);
+    let expected = Chain::new(&straightened, &ColorSpace::srgb(), (128, 96))
+        .render(&plain, &running())
+        .unwrap();
+    assert_eq!(out, expected);
+    assert_eq!(out.channels(), 4);
+    let (x, y) = (out.width() / 2, out.height() / 2);
+    // Right of the middle, past the edge of the transparent half: 20 pixels turned by 10 degrees.
+    assert!(at(&out, x + 20, y, 3).abs_diff(wanted_alpha(84)) <= 4);
+}
+
+/// The plane of a turned HEIC is turned as its colour is.
+#[test]
+fn the_alpha_of_a_turned_heic_is_turned_too() {
+    let dir = folder();
+    let turned = heif_files::Turned {
+        left_turns: 1,
+        mirror: None,
+    };
+    let path = file(dir.path(), "t.heic", &turned_heic(turned));
+    let Some(saved) = saved(&path, &Adjustments::default()) else {
+        return;
+    };
+    let out = read(&saved.path);
+    assert_eq!((out.width(), out.height(), out.channels()), (800, 1200, 4));
+    // The stored right half, which is all there, is at the top.
+    assert_eq!((at(&out, 100, 100, 3), at(&out, 700, 1100, 3)), (255, 0));
 }

@@ -5,7 +5,7 @@ description: The colour chain, geometry, history and analysis of the photo edito
 tags: [image, editor, colour, icc, glsl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T15:56:51+01:00
+timestamp: 2026-12-26T16:04:06+01:00
 covers: [core/src/image/edit.rs, core/src/image/edit/**, core/src/image/matrix.rs]
 src_hash: c1c5526e1f0e
 ---

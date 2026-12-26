@@ -5,9 +5,9 @@ description: Core's model of the editor's panel and of the crop frame over the p
 tags: [panels, image, editor, core, windows, macos, linux, accessibility]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T15:56:51+01:00
+timestamp: 2026-12-26T16:08:52+01:00
 covers: [core/src/panels/photo_edit.rs, core/src/panels/photo_edit/**, windows/src/panels/photo_edit.rs, windows/src/panels/photo_edit/**, linux/src/panels/photo_edit.rs, linux/src/panels/photo_edit/**, macos/ffi/src/photo_edit.rs, macos/ffi/src/photo_edit/**, macos/Sources/Lanterna/panels/photo_edit/**, macos/Tests/LanternaTests/panels/photo_edit/**]
-src_hash: 10699bb1cac2
+src_hash: dcf38fb995da
 ---
 PURPOSE: one model of the whole interface of the photo editor; an app paints what it lists and forwards pointer and keys.
 ENTRY: `EditPanel` (panels/photo_edit.rs): `new(&EditStart, EditState, height, PanelTexts)`; `parts()` → `PartView`s in Tab order; `spoken()` + `newly_spoken(before, after)` → the texts a screen reader reads aloud when they come or change (Windows, Linux; Swift filters `PartView.spoken` itself); `pointer_*`, `key`, `wheel`, `press`, `set_value` (screen readers), `editor_key` (keys of the whole editor); over the picture `set_picture`, `picture_down/move/up`, `picture_cursor`, `crop_frame()` → `CropFrame`. The open editor beside it: `EditFlow` (panels/photo_edit/flow.rs) with `EditOpening`, `EditQueue`, `HistogramThread`; places in place.rs, the painted crop frame in shape.rs (`CropFrame::shape`).
@@ -18,6 +18,7 @@ FLOW: input → `EditFlow::input`/`pointer_*`/`picture_*`/`key(&mut panel, ..)` 
 - macOS: the bridge object of macos/ffi/src/photo_edit.rs owns the `EditPanel`, its `EditFlow` and the histogram thread; Swift paints its records (`PhotoEditController`, `PhotoEditContentView`, `CropFrameView`) and forwards input. `PlayerController.leaveFirst` holds every step to another file until the question is answered.
 RULES:
 - What two apps would decide the same way goes in flow.rs, place.rs or shape.rs; an app keeps timers, cursors, focus, windows, colours and what waits for the editor to close (forgotten once `EditFlow::leaving` is false).
+- After a save the app shows `saved_text(file, Saved::dropped)` (words.rs). Of the losses of a copy only `Transparency` is in it, and then the app shows it as a warning; a screenshot of the editor has its own message and names none.
 - The app carries out an `EditTodo` with the panel and the flow free again: it may close the editor or open another file.
 - A drag is `BeginGesture`, `Set`..., `Commit`: one step to undo. A run of keys on one part is one step too; the app calls `settle` `KEY_RUN` after the last key while `settles()`.
 - Questions (overwrite, unsaved changes) are a `Page` of the panel; the focus starts on the button that changes nothing.

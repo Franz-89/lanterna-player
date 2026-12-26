@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lanterna_core::image::save::{EditError, Saved};
+use lanterna_core::image::save::{Dropped, EditError, Saved};
 use lanterna_core::panels::photo_edit::{
     EditAnswer, EditFlow, EditHold, EditPanel, EditRequest, EditTodo, PartId, SessionId,
     begin_edit, error_id, saved_text,
@@ -338,7 +338,15 @@ impl App {
 
     fn on_edit_saved(&mut self, result: Result<Saved, EditError>) {
         match &result {
-            Ok(saved) => self.osd(Osd::Message(saved_text(&text_of, &saved.path))),
+            Ok(saved) => {
+                let text = saved_text(&text_of, &saved.path, &saved.dropped);
+                let message = Osd::Message(text);
+                if saved.dropped.contains(&Dropped::Transparency) {
+                    self.osd(Osd::warning(message));
+                } else {
+                    self.osd(message);
+                }
+            }
             // The panel says it, when it is there.
             Err(error) if !self.editing() => self.osd(Osd::error(edit_message(error))),
             Err(_) => {}

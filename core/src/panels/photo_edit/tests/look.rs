@@ -231,6 +231,7 @@ fn every_value_of_core_has_a_text() {
         Dropped::GainMap,
         Dropped::MotionClip,
         Dropped::LivePhoto,
+        Dropped::Transparency,
     ];
     let errors = [
         EditError::NotEditable(Refusal::Raw),
@@ -252,6 +253,15 @@ fn every_value_of_core_has_a_text() {
         }
     }
     set_language("en");
-    let saved = saved_text(&t, std::path::Path::new("photos/beach (edited).jpg"));
-    assert_eq!(saved, "Saved as beach (edited).jpg");
+    let file = std::path::Path::new("photos/beach (edited).jpg");
+    assert_eq!(saved_text(&t, file, &[]), "Saved as beach (edited).jpg");
+    // The other losses of a copy are not in the message.
+    assert_eq!(
+        saved_text(&t, file, &[Dropped::Xmp]),
+        "Saved as beach (edited).jpg"
+    );
+    assert_eq!(
+        saved_text(&t, file, &[Dropped::Xmp, Dropped::Transparency]),
+        "Saved without the transparency, as beach (edited).jpg"
+    );
 }
