@@ -25,8 +25,12 @@ float edit_decode_one(float v) {{
 
 float edit_encode_one(float v) {{
     v = max(v, 0.0);
-    if (edit_transfer_gamma > 0.0) return pow(v, 1.0 / edit_transfer_gamma);
-    return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+    // Some drivers work out both sides of a branch and blend them: with 1.0 / 0.0 as the power of the
+    // side not taken, whatever is brighter than white came out black.
+    float power = edit_transfer_gamma > 0.0 ? edit_transfer_gamma : 2.4;
+    float curve = pow(v, 1.0 / power);
+    if (edit_transfer_gamma > 0.0) return curve;
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * curve - 0.055;
 }}
 
 vec3 edit_decode(vec3 e) {{
