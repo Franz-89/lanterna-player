@@ -12,7 +12,7 @@ permissions:
 
 env:
   # Run of release.yml whose installer is tried too; empty = only the published 1.0.0.
-  RELEASE_RUN: ""
+  RELEASE_RUN: "51926744435"
 
 jobs:
   probe:
@@ -41,6 +41,11 @@ jobs:
               $how = if ($ended) { 'exit 0x{0:X}' -f $p.ExitCode } else { Stop-Process -Id $p.Id -Force; 'STILL WAITING, stopped' }
               "{0}: {1} after {2:N0} s, lanterna.exe installed: {3}" -f $exe.Name, $how, $time.Elapsed.TotalSeconds, (Test-Path "$dir\lanterna.exe")
               if (Test-Path $log) { Get-Content $log | ForEach-Object { "    $_" } }
+              if (Test-Path "$dir\lanterna.exe") {
+                  $app = Start-Process "$dir\lanterna.exe" -PassThru
+                  $null = $app.Handle
+                  if ($app.WaitForExit(10000)) { "    player: exit 0x{0:X}" -f $app.ExitCode } else { $app.Refresh(); "    player: running after 10 s, window '$($app.MainWindowTitle)', answers: $($app.Responding)"; Stop-Process -Id $app.Id -Force; Start-Sleep 2 }
+              }
               if (Test-Path "$dir\lanterna-uninstall.exe") {
                   $u = Start-Process "$dir\lanterna-uninstall.exe" -ArgumentList '/VERYSILENT' -PassThru
                   $null = $u.Handle
@@ -58,7 +63,8 @@ jobs:
         shell: pwsh
         # Unlike the container it has a desktop, so an error window can stay open.
         run: |
-          foreach ($dll in Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll) {
+          # The _clr0400 ones belong to .NET, which Windows does have.
+          foreach ($dll in Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll | Where-Object Name -notmatch 'clr') {
               takeown /f $dll.FullName | Out-Null; icacls $dll.FullName /grant 'Administrators:F' | Out-Null
               Rename-Item $dll.FullName "$($dll.Name).away" -ErrorAction Continue
           }
