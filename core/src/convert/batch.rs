@@ -192,6 +192,10 @@ pub(crate) trait Writer: Send + Sync {
     #[cfg(test)]
     fn naming(&self, _index: usize) {}
 
+    /// Told when the file `index` is about to be read, so that a test can hold it there.
+    #[cfg(test)]
+    fn reading(&self, _index: usize) {}
+
     /// Whether new files can go into `folder`; a `chosen` one has to be there.
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
         (!chosen || folder.is_dir()) && is_writable(folder)
@@ -902,6 +906,8 @@ struct Queue {
     naming: bool,
     /// How many are being read.
     reading: usize,
+    /// Those of them that are videos.
+    reading_videos: usize,
     /// Planned files that have not started.
     waiting: Vec<Job>,
     running: Vec<Running>,
@@ -1290,11 +1296,18 @@ impl Shared {
                 return Some(Step::Convert(Box::new(job)));
             }
             let light = running.iter().filter(|need| need.lane == Lane::Light);
-            if queue.reading + light.count() < self.limits.light
-                && let Some((index, reservation)) = queue.unread.pop_front()
-            {
-                queue.reading += 1;
-                return Some(Step::Read(index, reservation));
+            if queue.reading + light.count() < self.limits.light {
+                // With as many videos being read as fit, the other files do not wait behind them.
+                let full = queue.reading_videos >= self.limits.video_reads();
+                let next = queue
+                    .unread
+                    .iter()
+                    .position(|&(index, _)| !(full && self.is_video(index)));
+                if let Some((index, reservation)) = next.and_then(|at| queue.unread.remove(at)) {
+                    queue.reading += 1;
+                    queue.reading_videos += usize::from(self.is_video(index));
+                    return Some(Step::Read(index, reservation));
+                }
             }
             if all_read && queue.waiting.is_empty() {
                 return None;
@@ -1336,11 +1349,18 @@ impl Shared {
         }
         let mut queue = lock(&self.queue);
         queue.reading -= 1;
+        queue.reading_videos -= usize::from(self.is_video(index));
         queue.waiting.extend(job);
         self.work.notify_all();
     }
 
+    fn is_video(&self, index: usize) -> bool {
+        self.files[index].1 == Kind::Video
+    }
+
     fn read(&self, index: usize, reader: &mut Option<Reader>) -> Result<Plan, Failure> {
+        #[cfg(test)]
+        self.writer.reading(index);
         let (source, kind) = &self.files[index];
         if *kind == Kind::Picture {
             return self.read_picture(index);

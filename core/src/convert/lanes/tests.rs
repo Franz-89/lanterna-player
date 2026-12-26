@@ -56,6 +56,19 @@ fn as_many_light_files_run_as_the_limit_says() {
 }
 
 #[test]
+fn the_videos_read_at_once_follow_the_memory() {
+    let with = |light, memory| Limits {
+        light,
+        memory,
+        ..twelve()
+    };
+    for (memory, reads) in [(GIB, 2), (2 * GIB, 5), (4 * GIB, 10), (1, 1)] {
+        assert_eq!(with(10, memory).video_reads(), reads, "{memory} bytes");
+    }
+    assert_eq!(with(3, 4 * GIB).video_reads(), 3);
+}
+
+#[test]
 fn lanes_do_not_overlap() {
     use Lane::*;
     let limits = twelve();

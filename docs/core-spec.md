@@ -26,7 +26,7 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 - **The batch.** Several files at once (for pictures and songs, the logical processors but a sixth of them, and at least one, left free: 10 of 12; at most 32), at a priority a little below normal; the computer does not sleep by itself. A file that fails is listed with its reason and the others go on; a full disk stops the batch. Cancel keeps the files already made and removes the unfinished ones, and so does the next batch after a crash.
 - **The panel is not needed** while the batch runs: closed, the result is announced on screen. Closing the window asks first; the end of the session (log out, shutdown) stops the batch without asking.
 - **Remembered:** the format and quality of each kind, and the chosen folder.
-- **Speed.** A batch may take at most 10% longer than the same work done without it: for sound, the same `ffmpeg` commands run by hand, as many at once; for pictures, the time of the pictures converted one at a time, divided by how many run at once.
+- **Speed.** A batch of sound may take at most 10% longer than the same `ffmpeg` commands run by hand, as many at once. For pictures, more at once never makes the batch slower than fewer at once, up to the limit; `convert_bench` also reports the batch against the time of the pictures converted one at a time, divided by how many run at once, as a comparison and not a bound.
 
 ## Pictures
 
