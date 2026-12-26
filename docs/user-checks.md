@@ -71,15 +71,17 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 
 ## File conversion (Windows)
 
-- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
+Tried in a release build driven by UI Automation and posted messages, without a real mouse or keyboard; the open lines are what is left. Also tried: the panel opened from the start screen and from the right-click menu over a video, in English and Italian, scrolled in a small window and closed with Esc; a batch cancelled; the question when closing during a batch; the notice at the end with the panel closed; new MP3, JPG and AVIF files reopened in Lanterna.
+
+- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected. (done: songs to MP3 into a chosen folder; open: WAV, "Show in folder", the system pickers by hand)
 - [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
-- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends. (done: a film kept playing during a batch of photos; open: stutter judged by eye, sleep)
 - [ ] While 500 photos are converted to JPG, and then 100 to AVIF, use a browser (scroll long pages, play a video in it): it answers as usual.
-- [ ] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
+- [x] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
 - [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
 - [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
-- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player).
+- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player). (done: MP4 without loss, an AVI to MP4, WebM, GIF, an HDR clip to MP4 at Small and to GIF, reopened in Lanterna; open: a phone clip, MKV, HDR and brightness on an HDR screen)
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 

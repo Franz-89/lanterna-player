@@ -373,7 +373,8 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - [x] Same list as Windows, with GTK accessibility
 - [x] In `linux/`: `cargo test --locked -- --test-threads=1` and clippy pass
-- [ ] Checks in the real app, native and Flatpak
+- [x] Checks in the real app, native and Flatpak, in a virtual machine
+- [ ] What `docs/user-checks.md` leaves open under File conversion (Linux)
 - [x] Commit `Linux: convert files`
 
 ### Task 12: macOS
@@ -385,7 +386,8 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - [x] Same list as Windows, with VoiceOver
 - [x] `cargo test --locked` in `macos/ffi`, `bash ffi/generate-swift.sh --debug`, `swift test --skip FileAssociationTests` pass
-- [ ] Checks in the real app
+- [x] Checks in the real app, in the background on an isolated copy
+- [ ] What `docs/user-checks.md` leaves open under File conversion (macOS)
 - [x] Commit `macOS: convert files`
 
 ## Phase 4: Speed and closing
@@ -396,7 +398,9 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - `convert_bench <folder> <format>` runs the folder first with bare `ffmpeg` commands, as many at once as the lane allows, then through `Batch`, three times each in alternating order, and prints the medians and the ratio. The later plans use it too.
 
-- [ ] 60 songs of 4 minutes to WAV in a release build: ratio at most 1.10 on the development PC, at least one run on macOS and on Linux; numbers in the pull request
-- [ ] The same batch with a 4K video playing: dropped frames (`frame-drop-count`) no higher than without the batch
+- [x] 60 songs of 4 minutes to WAV in a release build on the development PC: ratio 0.98 (at most 1.10); numbers in the pull request
+- [ ] The same measure at least once on macOS and on Linux
+- [x] No dropped frames (`frame-drop-count`) with 60 songs to MP3 while libmpv, with the options of Lanterna, plays a 4K video
+- [ ] The same with the batch to WAV and the video playing in the app
 - [x] Cards, parity matrix, user checks and `docs/core-spec.md` updated
-- [ ] CI green on the three systems; pull request opened, reviewed, and merged once `v1.0.0` is published
+- [x] CI green on the three systems; pull request opened, reviewed, and merged once `v1.0.0` is published
