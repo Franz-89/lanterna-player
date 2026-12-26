@@ -885,3 +885,16 @@ fn only_a_strictly_older_readable_version_is_a_downgrade() {
     assert!(!is_downgrade("unknown", "0.2.2"));
     assert!(!is_downgrade("0.2.1", ""));
 }
+
+/// A PC without the Visual C++ runtime cannot start a program that asks for it: Windows shows an
+/// error and the setup never runs. `.cargo/config.toml` links the runtime into every program.
+#[test]
+fn the_programs_do_not_need_the_visual_cpp_runtime() {
+    let program = fs::read(std::env::current_exe().unwrap()).unwrap();
+    // Written in small letters, so that this test does not find its own text.
+    let library = "vcruntime140".to_ascii_uppercase();
+    let found = program
+        .windows(library.len())
+        .any(|bytes| bytes == library.as_bytes());
+    assert!(!found, "this program needs {library}.dll");
+}
