@@ -3,8 +3,9 @@ use std::sync::atomic::AtomicBool;
 use super::*;
 use crate::cast::media::SubCodec;
 use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
+use crate::convert::plan::plan_media;
 use crate::convert::read::{AudioFacts, Cover, DolbyVision, Reader, VideoFacts};
-use crate::convert::{Capabilities, Quality, libmpv, paths};
+use crate::convert::{Capabilities, Failure, Quality, libmpv, paths};
 use crate::engine::mpv::MpvLib;
 use crate::media::encoders::{Host, HwSupport};
 
@@ -521,6 +522,29 @@ fn the_lane_follows_what_is_encoded() {
     let mut silent = film();
     silent.media.video = None;
     assert_eq!(lane(&silent, Format::Mp4, NONE), Lane::Copy);
+}
+
+/// A picture that did not come in time is not given colours by a guess: only a copy, which needs
+/// none, and the sound are made.
+#[test]
+fn a_video_whose_picture_was_not_seen_is_only_copied() {
+    let mut facts = film();
+    facts.video_facts.unseen = true;
+    let made = |format, quality| plan(&facts, format, quality, &AMF).of_unseen();
+    assert_eq!(made(Format::Mp4, Quality::Small), Err(Failure::Stalled));
+    assert_eq!(made(Format::Gif, Quality::Small), Err(Failure::Stalled));
+    let Ok(Plan::Work(copy)) = made(Format::Mp4, Quality::High) else {
+        panic!("no copy");
+    };
+    assert!(streams(&copy).copies_all());
+    assert_eq!(streams(&copy).retry, None);
+    let choice = Choice {
+        format: Format::Flac,
+        quality: Quality::High,
+    };
+    let caps = Capabilities::from_lists(" A....D flac  FLAC\n", "  E flac  FLAC\n");
+    let sound = plan_media(&facts, choice, &caps, &AMF, None).of_unseen();
+    assert!(matches!(sound, Ok(Plan::Work(_))), "{sound:?}");
 }
 
 #[test]

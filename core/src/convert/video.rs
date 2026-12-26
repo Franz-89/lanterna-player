@@ -314,9 +314,9 @@ fn with_other_ways(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         Plan::Work(work) => Some(Box::new(work)),
         _ => None,
     };
-    // Every stream is encoded first, then the data tracks are left out: they too may be what a
-    // muxer refuses.
-    let encoded = keep.copies && copies_any(video);
+    // Every stream is encoded first, unless what that takes is not known, then the data tracks are
+    // left out: they too may be what a muxer refuses.
+    let encoded = keep.copies && copies_any(video) && !asked.facts.video_facts.unseen;
     video.retry = encoded
         .then(|| {
             let keep = Keep {

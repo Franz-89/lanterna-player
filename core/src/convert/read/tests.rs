@@ -165,6 +165,7 @@ fn a_file_read_late_is_still_there() {
             let mut load = Load {
                 mpv,
                 cancel: &cancel,
+                limit: LOAD_LIMIT,
                 started: false,
                 ended: false,
                 seeking: false,
@@ -271,26 +272,35 @@ fn a_track_that_cannot_be_decoded_does_not_fail_the_others() {
     });
 }
 
+/// Runs the test `name` of this module again on one processor, where the threads of libmpv take turns
+/// and what comes late always does. `true` in that second run, which is to do the work.
+#[cfg(windows)]
+fn on_one_processor(name: &str) -> bool {
+    const CHILD: &str = "LANTERNA_ONE_PROCESSOR";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let done = std::process::Command::new("cmd")
+        .args(["/c", "start", "", "/affinity", "1", "/b", "/wait"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("convert::read::tests::{name}")])
+        .arg("--nocapture")
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    let why = String::from_utf8_lossy(&done.stderr);
+    let passed = done.status.success() && said.contains("1 passed");
+    assert!(passed, "{said}\n{why}");
+    false
+}
+
 /// Of a file shorter than what libmpv reads ahead, a track chosen once it has been read to its end
-/// gets no packets by itself. On one processor, where the threads of libmpv take turns, the end always
-/// comes first.
+/// gets no packets by itself.
 #[cfg(windows)]
 #[test]
 fn a_track_chosen_after_the_end_was_read_gets_its_depth() {
-    const CHILD: &str = "LANTERNA_ONE_PROCESSOR";
-    let name = "convert::read::tests::a_track_chosen_after_the_end_was_read_gets_its_depth";
-    if std::env::var_os(CHILD).is_none() {
-        let done = std::process::Command::new("cmd")
-            .args(["/c", "start", "", "/affinity", "1", "/b", "/wait"])
-            .arg(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&done.stdout);
-        let why = String::from_utf8_lossy(&done.stderr);
-        let passed = done.status.success() && said.contains("1 passed");
-        assert!(passed, "{said}\n{why}");
+    if !on_one_processor("a_track_chosen_after_the_end_was_read_gets_its_depth") {
         return;
     }
     let file = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
@@ -464,35 +474,84 @@ fn the_file_is_closed_when_the_answer_comes() {
     });
 }
 
-/// A pipe that is opened and never written to stands for a dead share or a pulled disk.
+/// A pipe, which stands for a file on a disk that answers late or never, and its name.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-#[test]
-fn a_file_whose_read_blocks_costs_only_its_own_time() {
-    use windows::Win32::Foundation::CloseHandle;
+fn pipe(name: &str) -> (fs::File, String) {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
     use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
     use windows::core::HSTRING;
 
+    let path = format!(r"\\.\pipe\lanterna-{name}-{}", std::process::id());
+    let (mode, space) = (PIPE_ACCESS_OUTBOUND, 1 << 20);
+    // SAFETY: the name outlives the call, and the handle, which is checked, is owned from here on.
+    let handle = unsafe {
+        let name = HSTRING::from(path.as_str());
+        let handle = CreateNamedPipeW(&name, mode, PIPE_TYPE_BYTE, 1, space, 0, 0, None);
+        assert!(!handle.is_invalid());
+        OwnedHandle::from_raw_handle(handle.0)
+    };
+    (handle.into(), path)
+}
+
+/// A reader of a video whose pictures come `late` after the rest, or never, given `limit` for each
+/// of its waits: what it says of the video.
+#[cfg(windows)]
+fn of_late_pictures(late: Option<Duration>, limit: Duration) -> VideoFacts {
+    use std::io::Write;
+
+    let file = paths::repo_root().join("core/tests/fixtures/convert/alpha-vp9.webm");
+    let mut bytes = fs::read(file).unwrap();
+    let find = |name: [u8; 4]| bytes.windows(4).position(|w| w == name).unwrap();
+    let (segment, cluster) = (
+        find([0x18, 0x53, 0x80, 0x67]),
+        find([0x1f, 0x43, 0xb6, 0x75]),
+    );
+    // Of no known length, as there will be more in it.
+    bytes[segment + 4..segment + 12].copy_from_slice(&[1, 255, 255, 255, 255, 255, 255, 255]);
+    // What libmpv needs to say that the file is loaded: two blocks of different times, which hold no
+    // picture that can be decoded, and nothing in such an amount that no buffer waits to be filled.
+    let mut first = vec![0x1f, 0x43, 0xb6, 0x75, 0x9d, 0xe7, 0x81, 0];
+    for time in [0, 1] {
+        first.extend([0xa3, 0x8b, 0x81, 0, time, 0x80, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    first.extend([0xec, 0x24, 0, 0]);
+    first.extend([0; 0x4_0000]);
+    let at = cluster + first.len();
+    bytes.splice(cluster..cluster, first);
+    let (mut pipe, name) = pipe(&format!("late-{}", late.is_some()));
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        // Refused until the pipe is opened to be read.
+        while pipe.write_all(&bytes[..at]).is_err() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if let Some(late) = late {
+            std::thread::sleep(late);
+            let _ = pipe.write_all(&bytes[at..]);
+        } else {
+            let _ = wait.recv();
+        }
+    });
+    let (send, facts) = std::sync::mpsc::channel();
+    with_reader(move |reader| {
+        let read = reader.load(&name, 0, &AtomicBool::new(false), limit);
+        send.send(read.unwrap().video_facts).unwrap();
+    });
+    drop(done);
+    writer.join().unwrap();
+    facts.recv().unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_whose_read_blocks_costs_only_its_own_time() {
     let Some(files) = samples(&[SONG]) else {
         return;
     };
-    let name = format!(r"\\.\pipe\lanterna-read-{}", std::process::id());
     with_reader(move |reader| {
-        // SAFETY: the name outlives the call; the handle is closed below.
-        let pipe = unsafe {
-            CreateNamedPipeW(
-                &HSTRING::from(name.as_str()),
-                PIPE_ACCESS_OUTBOUND,
-                PIPE_TYPE_BYTE,
-                1,
-                0,
-                0,
-                0,
-                None,
-            )
-        };
-        assert!(!pipe.is_invalid());
+        let (_pipe, name) = pipe("read");
         let start = Instant::now();
         let limit = Duration::from_millis(500);
         let stuck = reader.load(&name, 0, &AtomicBool::new(false), limit);
@@ -501,8 +560,41 @@ fn a_file_whose_read_blocks_costs_only_its_own_time() {
         let next = Instant::now();
         assert_song(&read(reader, &files[0]).unwrap());
         assert!(next.elapsed() < Duration::from_secs(1));
-        // SAFETY: the handle made above, closed once.
-        let _ = unsafe { CloseHandle(pipe) };
+    });
+}
+
+/// The decoder of a busy computer, or of a slow disk, may take seconds for the first picture.
+#[cfg(windows)]
+#[test]
+fn a_picture_that_comes_late_is_waited_for() {
+    let facts = of_late_pictures(Some(Duration::from_secs(3)), LOAD_LIMIT);
+    assert_eq!(
+        (facts.colour.transfer, facts.unseen),
+        (Some("bt709"), false)
+    );
+}
+
+/// What a picture that never came would have said is not taken for something it does not say.
+#[cfg(windows)]
+#[test]
+fn a_picture_that_never_comes_is_told() {
+    let facts = of_late_pictures(None, Duration::from_secs(1));
+    assert_eq!((facts.colour.transfer, facts.unseen), (None, true));
+}
+
+/// Whether a picture is interlaced is known only once it is shown, which is later than its colours
+/// are.
+#[cfg(windows)]
+#[test]
+fn an_interlaced_picture_is_always_told() {
+    if !on_one_processor("an_interlaced_picture_is_always_told") {
+        return;
+    }
+    let file = paths::repo_root().join("core/tests/fixtures/convert/interlaced.ts");
+    with_reader(move |reader| {
+        for _ in 0..10 {
+            assert!(read(reader, &file).unwrap().video_facts.interlaced);
+        }
     });
 }
 

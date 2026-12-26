@@ -8,7 +8,7 @@ use super::cover::Picture;
 use super::read::MediaFacts;
 use super::video::gif::Gif;
 use super::video::{self, VideoPlan};
-use super::{Capabilities, Choice, Format, Kind, Refusal, audio, picture};
+use super::{Capabilities, Choice, Failure, Format, Kind, Refusal, audio, picture};
 use crate::image::export::{Encoders, PictureFacts};
 use crate::media::encoders::EncoderCaps;
 
@@ -50,6 +50,26 @@ pub struct Work {
     /// that fills up is still handled during the run. `None` when there is nothing to guess from.
     pub bytes: Option<u64>,
     pub task: Task,
+}
+
+impl Plan {
+    /// The plan of a video whose picture did not come in time. One that decodes the picture fails:
+    /// colours that are guessed show, and those the scaler does not know stop `ffmpeg`.
+    pub(super) fn of_unseen(self) -> Result<Plan, Failure> {
+        let decodes = match &self {
+            Plan::Work(work) => match &work.task {
+                Task::Video(plan) => plan.encoded().is_some(),
+                Task::Gif(_) => true,
+                _ => false,
+            },
+            _ => false,
+        };
+        if decodes {
+            Err(Failure::Stalled)
+        } else {
+            Ok(self)
+        }
+    }
 }
 
 /// The length of the sound of a source, to hold against what comes out of it.

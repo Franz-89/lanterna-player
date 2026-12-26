@@ -1346,15 +1346,10 @@ impl Shared {
             false => EncoderCaps::default(),
         };
         let ffmpeg = self.tools.ffmpeg.as_deref();
+        let unseen = facts.video_facts.unseen;
         let facts = Facts::Media(Box::new(facts));
-        Ok(plan_file(
-            &facts,
-            choice,
-            capabilities,
-            &card,
-            heard,
-            ffmpeg,
-        ))
+        let plan = plan_file(&facts, choice, capabilities, &card, heard, ffmpeg);
+        if unseen { plan.of_unseen() } else { Ok(plan) }
     }
 
     /// The plan of a picture, from its headers: those the list has read, else read now.

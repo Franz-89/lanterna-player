@@ -46,8 +46,6 @@ const OPTIONS: [(&str, &str); 15] = [
 ];
 
 const LOAD_LIMIT: Duration = Duration::from_secs(15);
-/// Longest wait for what only a decoder knows.
-const DECODE_LIMIT: Duration = Duration::from_secs(2);
 /// The attachments of a Matroska file that `ffmpeg` takes for pictures, by their codecs.
 const ATTACHED: [&str; 4] = ["mjpeg", "png", "gif", "tiff"];
 
@@ -74,7 +72,6 @@ const PACE_LIMIT: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(20);
 
 const SAMPLE_FORMAT: &str = "audio-params/format";
-const GAMMA: &str = "video-params/gamma";
 
 /// The reply id of the `stop` that ends a load.
 const STOPPED: u64 = 1;
@@ -130,6 +127,9 @@ pub struct VideoFacts {
     /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
     pub pixel_format: Option<String>,
     pub colour: Colour,
+    /// No picture was decoded in time, so what only a picture says is not known, the colours above
+    /// all.
+    pub unseen: bool,
     /// The pictures a second there are, where the header claims more than any encoder takes: of the whole
     /// file when it says how many it has, else counted where it begins. Matroska only.
     pub counted_fps: Option<u32>,
@@ -339,6 +339,7 @@ impl Reader {
         let mut load = Load {
             mpv: &mpv,
             cancel,
+            limit,
             started: false,
             ended: false,
             seeking: false,
@@ -362,6 +363,8 @@ impl Reader {
 struct Load<'a> {
     mpv: &'a Mpv,
     cancel: &'a AtomicBool,
+    /// Longest wait for each thing mpv is to come to.
+    limit: Duration,
     started: bool,
     ended: bool,
     /// A seek was asked for and has not begun.
@@ -438,11 +441,15 @@ impl Load<'_> {
             .mpv
             .get_property_node("chapter-list")
             .map_or_else(|_| Vec::new(), |list| chapters(&list));
-        // The transfer curve, and often the pixel format, show only on a decoded frame.
+        // The transfer curve, and often the pixel format, show only on a decoded frame, and whether
+        // that is interlaced only once it is shown.
+        let shown = picture.is_none() || self.wait_until(|load| load.has_said_all("vid"))?;
         let gamma = match picture {
-            Some(_) => self.decoded(GAMMA, "vid")?,
+            Some(_) => self.mpv.get_property_string("video-params/gamma").ok(),
             None => None,
         };
+        // One may be decoded and wait to be shown for a sound that starts very late.
+        let unseen = !shown && gamma.is_none();
         let decoded_format = self
             .mpv
             .get_property_string("video-params/pixelformat")
@@ -495,6 +502,7 @@ impl Load<'_> {
         let mut video_facts = self.video_facts(tracks, &media, &audio, bytes);
         if media.video.is_some() {
             video_facts.more_pictures = pictures;
+            video_facts.unseen = unseen;
         }
         video_facts.pixel_format = pixel_format
             .filter(|_| media.video.is_some())
@@ -601,7 +609,9 @@ impl Load<'_> {
                 let id = id.to_string();
                 if self.mpv.get_property_string("aid").ok().as_ref() != Some(&id) {
                     // The events of a seek for the track before are not to be taken for those of this.
-                    self.settle()?;
+                    if !self.wait_until(|load| load.settled || load.ended)? {
+                        return Err(Failure::Stalled);
+                    }
                     // Off first, so that the format of the track before is not taken for this one.
                     self.mpv.set_property_string("aid", "no").map_err(tool)?;
                     self.mpv.set_property_string("aid", &id).map_err(tool)?;
@@ -620,64 +630,43 @@ impl Load<'_> {
         Ok(if wide { 24 } else { 16 })
     }
 
-    /// Waits until mpv has started with the selected tracks, or has none left to start with.
-    fn settle(&mut self) -> Result<(), Failure> {
-        let deadline = Instant::now() + LOAD_LIMIT;
-        while !self.settled && !self.ended {
+    /// Waits until `done`; `false` when that does not come in time.
+    fn wait_until(&mut self, done: impl Fn(&Self) -> bool) -> Result<bool, Failure> {
+        let deadline = Instant::now() + self.limit;
+        while !done(self) {
             self.check_cancel()?;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(Failure::Stalled);
+                return Ok(false);
             }
             self.wait(left.min(POLL));
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// Whether nothing more is to come of the track that `selection` chooses: mpv has started with
+    /// it, has left it out as one it cannot decode, or has closed the file, which `keep-open` does
+    /// not let its end do.
+    fn has_said_all(&self, selection: &str) -> bool {
+        self.settled
+            || self.ended
+            || self
+                .mpv
+                .get_property_string(selection)
+                .is_ok_and(|track| track == "no")
     }
 
     /// The sample format of the selected sound track once its decoder gives it; `None` when mpv has
     /// tried and has none. Never a guess: a decoder that does not come to an answer in time fails the
     /// file, whose sound would else lose bits without a word.
     fn sample_format(&mut self) -> Result<Option<String>, Failure> {
-        let deadline = Instant::now() + LOAD_LIMIT;
-        loop {
+        let format = |load: &Self| load.mpv.get_property_string(SAMPLE_FORMAT).ok();
+        // The property is observed, so its arrival is an event too.
+        if self.wait_until(|load| format(load).is_some() || load.has_said_all("aid"))? {
             // Whatever ended the wait, the value is asked for after it.
-            if let Ok(value) = self.mpv.get_property_string(SAMPLE_FORMAT) {
-                return Ok(Some(value));
-            }
-            self.check_cancel()?;
-            let deselected = self
-                .mpv
-                .get_property_string("aid")
-                .is_ok_and(|track| track == "no");
-            if self.settled || self.ended || deselected {
-                return Ok(None);
-            }
-            if Instant::now() >= deadline {
-                return Err(Failure::Stalled);
-            }
-            self.wait(POLL);
-        }
-    }
-
-    /// The value of `property` once a decoder gives it; `None` when none does: at once when
-    /// `selection` has no track left or the file is closed, which `keep-open` does not let its end
-    /// do, else after [`DECODE_LIMIT`].
-    fn decoded(&mut self, property: &str, selection: &str) -> Result<Option<String>, Failure> {
-        let deadline = Instant::now() + DECODE_LIMIT;
-        loop {
-            if let Ok(value) = self.mpv.get_property_string(property) {
-                return Ok(Some(value));
-            }
-            self.check_cancel()?;
-            let deselected = self
-                .mpv
-                .get_property_string(selection)
-                .is_ok_and(|track| track == "no");
-            if self.ended || deselected || Instant::now() >= deadline {
-                return Ok(None);
-            }
-            // The properties are observed, so their arrival is an event too.
-            self.wait(POLL);
+            Ok(format(self))
+        } else {
+            Err(Failure::Stalled)
         }
     }
 
@@ -986,9 +975,8 @@ fn close_aside(mpv: Mpv) {
 fn silent(lib: &Arc<MpvLib>) -> Result<Mpv, Failure> {
     let options = OPTIONS.map(|(name, value)| (name.to_string(), value.to_string()));
     let mpv = Mpv::new(Arc::clone(lib), &options).map_err(tool)?;
-    for property in [SAMPLE_FORMAT, GAMMA] {
-        mpv.observe(property, MpvFormat::String, 0).map_err(tool)?;
-    }
+    mpv.observe(SAMPLE_FORMAT, MpvFormat::String, 0)
+        .map_err(tool)?;
     Ok(mpv)
 }
 
