@@ -1267,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "embed-resource",
  "lanterna-core",
@@ -1285,7 +1285,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "alass-core",
  "avif-serialize",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-kit"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "lanterna-core",
  "log",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-setup"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "embed-resource",
  "lanterna-core",
