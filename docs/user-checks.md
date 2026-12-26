@@ -118,6 +118,7 @@ Tried on 2026-12-26 in the background, on an isolated copy; the open lines are w
 
 - [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.
 - [ ] Convert with an NVIDIA graphics card (NVENC) and send in 4K when the video needs conversion: the test PC has an AMD card.
+- [ ] Cast a WebM and an MKV with WebVTT subtitles to a real TV with the subtitles on: the lines show on the TV.
 - [ ] Google Cast (3.N): requires a Google device (Chromecast with Google TV or similar).
 
 ## Interface (3.O)
