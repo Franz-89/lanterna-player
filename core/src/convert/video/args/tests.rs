@@ -393,7 +393,8 @@ fn a_sphere_is_made_smaller_under_a_piece_of_itself_which_keeps_its_mark() {
             "format=yuv420p,split[large][copy];[copy]\
              scale=w='max(2,round(iw*1920/7680)*2)':h='max(2,round(ih*1920/7680)*2)'\
              :flags=lanczos+accurate_rnd+full_chroma_int[small];\
-             [large]crop=1920:960:0:0[under];[under][small]overlay=format=yuv420,format=nv12"
+             [large]crop=w='max(2,round(iw*1920/7680)*2)':h='max(2,round(ih*1920/7680)*2)':x=0:y=0[under];\
+             [under][small]overlay=format=yuv420,format=nv12"
         ),
         "{said}"
     );
@@ -402,4 +403,18 @@ fn a_sphere_is_made_smaller_under_a_piece_of_itself_which_keeps_its_mark() {
         filters_of(&facts, Size::Uhd, &AMF),
         filters_of(&facts, Size::Original, &AMF)
     );
+}
+
+/// The filters see a turned picture upright, so no side of it is given by the sizes the file holds.
+#[test]
+fn the_piece_a_turned_sphere_is_laid_over_has_the_sides_of_what_the_filters_see() {
+    let mut facts = of_size(3840, 1920);
+    facts.video_facts.spherical = true;
+    let flat = filters_of(&facts, Size::Custom(320), &AMF);
+    for rotation in [90, 270] {
+        facts.video_facts.rotation = rotation;
+        let said = filters_of(&facts, Size::Custom(320), &AMF);
+        let crop = "crop=w='max(2,round(iw*320/7680)*2)':h='max(2,round(ih*320/7680)*2)':x=0:y=0";
+        assert!(said.contains(crop) && flat.contains(crop), "{said}");
+    }
 }

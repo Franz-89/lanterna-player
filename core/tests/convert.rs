@@ -6169,3 +6169,56 @@ fn a_video_is_made_as_small_as_asked() {
         }
     });
 }
+
+/// The filters see a turned picture upright, so the piece the small picture of a sphere is laid over
+/// has its sides the other way round from those the file holds. `sphere-wide.mp4` is three pictures
+/// of 640 x 320 marked as a sphere.
+#[test]
+fn a_turned_sphere_made_smaller_is_the_whole_picture_and_still_a_sphere() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("turned.mp4");
+        let made = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+            .arg(fixture("sphere-wide.mp4"))
+            .args(["-c", "copy", "-strict", "unofficial"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(projection::detect(&source).is_some());
+        let choice = Choice {
+            format: Format::Mp4,
+            quality: Quality::High,
+            size: Size::Custom(320),
+        };
+        let files = std::slice::from_ref(&source);
+        let summary = videos_as(&ffmpeg, &lib, files, choice, dir.path());
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        assert!(projection::detect(&made).is_some());
+        let plain = dir.path().join("plain.mkv");
+        run(
+            &ffmpeg,
+            &source,
+            &["-vf", "scale=160:320", "-c:v", "png"],
+            &plain,
+        );
+        let (width, shown) = first_picture(&ffmpeg, &made);
+        let (plain_width, expected) = first_picture(&ffmpeg, &plain);
+        assert_eq!(
+            (width, plain_width, shown.len()),
+            (160, 160, expected.len())
+        );
+        // Both are encoded and scaled a little differently; a piece of the large picture in the
+        // place of the small one is far off.
+        let off: u64 = shown
+            .iter()
+            .zip(&expected)
+            .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+            .sum();
+        let off = off / shown.len() as u64;
+        assert!(off < 12, "{off}");
+    });
+}

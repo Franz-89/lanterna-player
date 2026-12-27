@@ -269,9 +269,8 @@ fn encoded(
     // The encoders write what the frames say, and AMF makes it up when they say nothing. Before any
     // scaler, which refuses the names it does not know, and marks by itself what it changes.
     filters.extend(set_colours(colour));
-    let small = encode.scale.map(scaling);
-    if let Some(scale) = small.as_ref().filter(|_| !sphere) {
-        filters.push(scale.clone());
+    if let Some(scale) = encode.scale.filter(|_| !sphere) {
+        filters.push(scaling(scale));
         // The scaler writes a shape of the pixels that makes up for the rounding: square ones are
         // left square.
         filters.push("setsar=r='if(lt(abs(sar-1),0.01),1,sar)':max=65535".into());
@@ -285,16 +284,19 @@ fn encoded(
         filters.push(format!("scale=out_color_matrix={matrix}:out_range=tv"));
     }
     // The scaler drops the mark of a sphere. The crop and the overlay keep it: the small picture
-    // is laid over all of a piece of its own size cut from the large one.
-    if let Some(scale) = small.filter(|_| sphere) {
+    // is laid over all of a piece of its own size cut from the large one. The piece is sized as the
+    // scaler sizes it, from the frames, which may be turned by now.
+    if let Some(scale) = encode.scale.filter(|_| sphere) {
         let (pixels, format) = match encode.ten_bit {
             true => ("yuv420p10le", "yuv420p10"),
             false => ("yuv420p", "yuv420"),
         };
-        let (width, height) = (encode.width, encode.height);
+        let small = scaling(scale);
+        let (width, height) = (scaled(scale, "iw"), scaled(scale, "ih"));
         filters.push(format!(
-            "format={pixels},split[large][copy];[copy]{scale}[small];\
-             [large]crop={width}:{height}:0:0[under];[under][small]overlay=format={format}"
+            "format={pixels},split[large][copy];[copy]{small}[small];\
+             [large]crop=w={width}:h={height}:x=0:y=0[under];\
+             [under][small]overlay=format={format}"
         ));
     }
     let pixels = match encode.encoder {
@@ -342,14 +344,18 @@ fn encoded(
 /// The filter that makes the picture smaller. Both sides by the same factor, so that it is the same
 /// whichever way the picture is turned by then. It keeps the matrix, the range and the place of the
 /// chroma.
-fn scaling(Scale { limit, longest }: Scale) -> String {
-    let by = 2 * u64::from(longest);
-    let side = |side| format!("'max(2,round({side}*{limit}/{by})*2)'");
+fn scaling(scale: Scale) -> String {
     format!(
         "scale=w={}:h={}:flags=lanczos+accurate_rnd+full_chroma_int",
-        side("iw"),
-        side("ih")
+        scaled(scale, "iw"),
+        scaled(scale, "ih")
     )
+}
+
+/// A side of the new picture as a filter works it out from `side` of the frames it is given.
+fn scaled(Scale { limit, longest }: Scale, side: &str) -> String {
+    let by = 2 * u64::from(longest);
+    format!("'max(2,round({side}*{limit}/{by})*2)'")
 }
 
 /// The filter that says `colour` of the frames; `None` when nothing is known.
