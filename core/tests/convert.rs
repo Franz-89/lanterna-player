@@ -2778,13 +2778,24 @@ fn videos(
     quality: Quality,
     dest: &Path,
 ) -> Summary {
+    let choice = Choice {
+        format,
+        quality,
+        size: Default::default(),
+    };
+    videos_as(ffmpeg, lib, files, choice, dest)
+}
+
+fn videos_as(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    files: &[PathBuf],
+    video: Choice,
+    dest: &Path,
+) -> Summary {
     let cache = tempfile::tempdir().unwrap();
     let choices = Choices {
-        video: Choice {
-            format,
-            quality,
-            size: Default::default(),
-        },
+        video,
         ..Choices::default()
     };
     let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
@@ -6092,5 +6103,125 @@ fn values_that_cannot_be_joined_are_told_lost() {
         let out = tempfile::tempdir().unwrap();
         let summary = made_from(&ffmpeg, &lib, &source, Format::Flac, out.path());
         assert_eq!(lost(&summary), [Loss::Tags]);
+    });
+}
+
+/// Five pictures of 640 x 360 in an MP4, `before` the input and `after` it given to `ffmpeg`.
+fn clip_of_pictures(ffmpeg: &Path, path: &Path, before: &[&str], after: &[&str]) {
+    let scratch = tempfile::tempdir().unwrap();
+    let frame = scratch.path().join("frame.png");
+    png_of(&frame, 640, 360);
+    let frames = scratch.path().join("frames");
+    fs::write(&frames, fs::read(&frame).unwrap().repeat(5)).unwrap();
+    let still = scratch.path().join("still.mp4");
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-f", "image2pipe"])
+        .args(["-framerate", "10", "-i"])
+        .arg(&frames)
+        .args(["-c:v", "mjpeg"])
+        .args(after)
+        .arg(&still)
+        .status()
+        .unwrap();
+    assert!(made.success(), "{path:?}");
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error"])
+        .args(before)
+        .arg("-i")
+        .arg(&still)
+        .args(["-c", "copy"])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success(), "{path:?}");
+}
+
+#[test]
+fn a_video_is_made_as_small_as_asked() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let turn: &[&str] = &["-display_rotation", "90"];
+        let wide: &[&str] = &["-aspect", "32:9"];
+        // The sizes as the new file holds them, and the width of its pixels.
+        let cases = [
+            ("flat", &[][..], &[][..], (320, 180), None),
+            ("turned", turn, &[][..], (180, 320), None),
+            // Pixels twice as wide as tall: seen as 1280 x 360.
+            ("wide", &[][..], wide, (160, 90), Some(20_000)),
+        ];
+        let choice = Choice {
+            format: Format::Mp4,
+            quality: Quality::High,
+            size: Size::Custom(320),
+        };
+        let mut reader = Reader::new(&lib).unwrap();
+        for (name, before, after, size, aspect) in cases {
+            let source = dir.path().join(format!("{name}.mp4"));
+            clip_of_pictures(&ffmpeg, &source, before, after);
+            let out = dir.path().join(name);
+            fs::create_dir(&out).unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos_as(&ffmpeg, &lib, files, choice, &out);
+            let Some(made) = only_made(&summary, Format::Mp4) else {
+                return;
+            };
+            let facts = reader.media(&made, &AtomicBool::new(false)).unwrap();
+            let picture = facts.media.video.unwrap();
+            assert_eq!((picture.width, picture.height), size, "{name}");
+            assert_eq!(facts.video_facts.pixel_aspect, aspect, "{name}");
+        }
+    });
+}
+
+/// The filters see a turned picture upright, so the piece the small picture of a sphere is laid over
+/// has its sides the other way round from those the file holds. `sphere-wide.mp4` is three pictures
+/// of 640 x 320 marked as a sphere.
+#[test]
+fn a_turned_sphere_made_smaller_is_the_whole_picture_and_still_a_sphere() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("turned.mp4");
+        let made = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+            .arg(fixture("sphere-wide.mp4"))
+            .args(["-c", "copy", "-strict", "unofficial"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(projection::detect(&source).is_some());
+        let choice = Choice {
+            format: Format::Mp4,
+            quality: Quality::High,
+            size: Size::Custom(320),
+        };
+        let files = std::slice::from_ref(&source);
+        let summary = videos_as(&ffmpeg, &lib, files, choice, dir.path());
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        assert!(projection::detect(&made).is_some());
+        let plain = dir.path().join("plain.mkv");
+        run(
+            &ffmpeg,
+            &source,
+            &["-vf", "scale=160:320", "-c:v", "png"],
+            &plain,
+        );
+        let (width, shown) = first_picture(&ffmpeg, &made);
+        let (plain_width, expected) = first_picture(&ffmpeg, &plain);
+        assert_eq!(
+            (width, plain_width, shown.len()),
+            (160, 160, expected.len())
+        );
+        // Both are encoded and scaled a little differently; a piece of the large picture in the
+        // place of the small one is far off.
+        let off: u64 = shown
+            .iter()
+            .zip(&expected)
+            .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+            .sum();
+        let off = off / shown.len() as u64;
+        assert!(off < 12, "{off}");
     });
 }

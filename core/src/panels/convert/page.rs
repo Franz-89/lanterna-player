@@ -155,6 +155,25 @@ impl Page<'_> {
         self.block(id, kind, h, text);
     }
 
+    /// Whether a line of plain text `width` wide shows `text` whole.
+    pub(super) fn line_fits(&mut self, text: &str, width: f32) -> bool {
+        self.button_width(text) - 2.0 * BUTTON_INSET <= width
+    }
+
+    /// A line of plain text; wrapped in the small font when it would be cut.
+    pub(super) fn line_or_note(&mut self, id: BlockId, text: String) {
+        if self.line_fits(&text, self.width) {
+            self.block(id, BlockKind::Line, LINE_H, text);
+        } else {
+            self.note(id, BlockKind::Note, text);
+        }
+    }
+
+    /// How many cells at least `min_w` wide stand on a line.
+    pub(super) fn columns(&self, min_w: f32) -> usize {
+        ((self.width + GAP) / (min_w + GAP)).max(1.0) as usize
+    }
+
     /// `count` cells `h` tall, `columns` to a line.
     pub(super) fn grid(
         &mut self,

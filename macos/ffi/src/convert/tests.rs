@@ -34,11 +34,16 @@ fn settings() -> Settings {
 
 impl Bench {
     fn new(settings: Settings) -> Bench {
+        Bench::with_tools("no-libmpv".to_owned(), None, settings)
+    }
+
+    /// A converter with the libmpv at `mpv` and this `ffmpeg`.
+    fn with_tools(mpv: String, ffmpeg: Option<String>, settings: Settings) -> Bench {
         let dir = tempfile::tempdir().expect("a folder");
         let host = Arc::new(Host::default());
         let converter = Converter::new(
-            "no-libmpv".to_owned(),
-            None,
+            mpv,
+            ffmpeg,
             path_string(dir.path()),
             settings,
             Arc::clone(&host) as Arc<dyn ConvertHost>,
@@ -180,6 +185,53 @@ fn a_screen_reader_presses_a_part_by_its_id() {
         (true, Some(ConvertAction::Close))
     );
     assert!(!bench.converter.press("part Gone".to_owned()).taken);
+}
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// The parts of the size have ids of their own, and a size pressed is kept.
+#[test]
+fn a_size_pressed_is_chosen_and_kept() {
+    let tool = |variable: &str, usual: &str| {
+        let path = std::env::var(variable).unwrap_or_else(|_| usual.to_owned());
+        let there = Path::new(&path).exists();
+        if !there {
+            eprintln!("skipping: nothing at {path} (set {variable})");
+        }
+        there.then_some(path)
+    };
+    let mpv = tool("LANTERNA_MPV_DLL", "/opt/homebrew/lib/libmpv.2.dylib");
+    let ffmpeg = tool("LANTERNA_TEST_FFMPEG", "/opt/homebrew/bin/ffmpeg");
+    let (Some(mpv), Some(ffmpeg)) = (mpv, ffmpeg) else {
+        return;
+    };
+    let bench = Bench::with_tools(mpv, Some(ffmpeg), settings());
+    let picture = bench.file("photo.png");
+    // A picture of one pixel.
+    std::fs::write(&picture, PNG).expect("a picture");
+    bench.converter.open(Some(picture), 700.0, false);
+    bench.until(|scene| part(scene, "part Size(Picture, 0)").is_some());
+    assert!(
+        bench
+            .converter
+            .press("part Size(Picture, 4)".to_owned())
+            .taken
+    );
+    let larger = "part SizeStep(Picture, true)";
+    assert!(bench.converter.focus_part(larger.to_owned()));
+    assert!(bench.converter.press(larger.to_owned()).taken);
+    let scene = bench.scene();
+    assert_eq!(scene.focus, None);
+    assert!(part(&scene, "part SizeStep(Picture, false)").is_some());
+    let kept = bench.converter.keep(settings());
+    assert_eq!(kept.convert_picture_size, "custom:1920");
+    assert_eq!(kept.convert_video_size, "original");
 }
 
 #[test]

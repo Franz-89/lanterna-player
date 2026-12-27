@@ -209,7 +209,7 @@ fn scale_places_of(block: &mut Block, from: (u32, u32), to: (u32, u32)) -> Resul
                 let (start, _) = block.value(&e)?;
                 // A point, a circle (its width comes third) or a rectangle (width, then height).
                 for i in 0..e.count as usize {
-                    let (old, new) = if i % 2 == 0 {
+                    let (old, new) = if i.is_multiple_of(2) {
                         (from.0, to.0)
                     } else {
                         (from.1, to.1)

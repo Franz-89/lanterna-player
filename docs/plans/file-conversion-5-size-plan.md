@@ -96,7 +96,7 @@ Loss::Size                                                 // the file keeps its
 **Produces:** `resize::shrink(pixels: PixelBuf, to: (u32, u32), transfer, cancel: &AtomicBool) -> Result<PixelBuf, Failure>` with `transfer` the curve of the picture's colour space; rows split so that step 3 can use it on a canvas.
 
 - [x] Tests of `shrink`: lines one pixel wide, black and white, halved, give the average in linear light (188 in sRGB, within 1), not 128; opaque red beside transparent green gives red at the edge; an even colour stays exactly the same at 8 and 16 bits; a set cancel ends it with `Failure` as elsewhere
-- [x] Measure the candidates (own separable filter, `image::imageops`) on 12 and 48 megapixels to 1920, in release, one thread; kept the own area average, the fastest (a zone plate shows faint rings; times in the PR)
+- [x] Measure the candidates (own separable filter, `image::imageops`) on 12 and 48 megapixels to 1920, in release, one thread; kept an own Lanczos3 filter: no rings on a zone plate and even near a ratio of 1 (times in the PR)
 - [x] Implement `shrink`; it runs after decoding and after the checks on the source, before `carry`, so EXIF, XMP and the other dimensions say the new size. DPI stays. Pixel values of a panorama (GPano) are scaled with it
 - [x] Planning: skip only when `fit` gives `None`; `fits`, the bytes of BMP and TGA and the writing memory use the new size, the reading memory the size of the source plus what `shrink` holds. An unknown size is never skipped and is settled after decoding
 - [x] Tests of the plan: a 4032 x 3024 JPG at High to JPG FullHd is `Work`; an 800 x 600 one is `Skip(SameFormat)`; a PNG to PNG is `Work` when larger; a picture 20000 wide to WebP FullHd is not refused
@@ -122,14 +122,14 @@ Loss::Size                                                 // the file keeps its
 **Consumes:** `Size::fit`, `Choice::size_for`, `Loss::Size`.
 **Produces:** the encoded size in `VideoEncode`, even sides, used by all that follows.
 
-- [ ] Tests of the plan: 3840 x 2160 HEVC MP4 at High to MP4 FullHd is encoded at 1920 x 1080 with its AAC sound copied; a 1920 x 1080 one is skipped as before; 2160 x 3840 and 3840 x 2160 turned by 90 give 1080 x 1920 as seen; sound formats ignore the size; a video whose pixels are not square is measured as it is seen
-- [ ] Tests of the arguments: `scale` stands after the turns and after the colours are set, and before the pixel format; with Original the arguments are the same as today, byte for byte
-- [ ] Encoder limits, threads, memory, pixels a second and the matrix for RGB use the new size; the choice of decoder and of the lane keep the size of the source
-- [ ] The bitrate cap and the guess of the bytes shrink with the area; tests with exact values
-- [ ] A source that cannot go through the scaler (`colour.unscaled`) keeps its size and says `Loss::Size`
-- [ ] GIF from a video: at most 480 wide and within the size
-- [ ] Real conversions with `samples/`: 1080p to 720p, HDR10 2160p to 1080p (still HDR), turned, 360 degrees (still a sphere, `sphere` read back), an MKV with image subtitles (looked at in a frame). What a sample is missing for is said in the PR
-- [ ] Checks, cards, PR, review, merge
+- [x] Tests of the plan: 3840 x 2160 HEVC MP4 at High to MP4 FullHd is encoded at 1920 x 1080 with its AAC sound copied; a 1920 x 1080 one is skipped as before; 2160 x 3840 and 3840 x 2160 turned by 90 give 1080 x 1920 as seen; sound formats ignore the size; a video whose pixels are not square is measured as it is seen
+- [x] Tests of the arguments: `scale` stands after the turns and after the colours are set, and before the pixel format; with Original the arguments are the same as today, byte for byte
+- [x] Encoder limits, threads, memory, pixels a second and the matrix for RGB use the new size; the choice of decoder and of the lane keep the size of the source
+- [x] The bitrate cap and the guess of the bytes shrink with the area; tests with exact values
+- [x] A source that cannot go through the scaler (`colour.unscaled`) keeps its size and says `Loss::Size`
+- [x] GIF from a video: at most 480 wide and within the size
+- [x] Real conversions with `samples/`: 1080p to 720p, HDR10 2160p to 1080p (still HDR), turned, 360 degrees (still a sphere, `sphere` read back), an MKV with image subtitles (PGS and VobSub made with `ffmpeg`, looked at in a frame of mpv). What a sample is missing for is said in the PR
+- [ ] Checks, cards, PR, review, merge (checks and cards done)
 
 ## Step 5: The panel and the three apps
 
@@ -146,12 +146,12 @@ BlockId::Size(Kind), BlockId::SizeLongest(Kind)
 Session::take(&mut self, outcome: &Outcome) -> bool // Choose, Quality and Size; false for the others
 ```
 
-- [ ] Tests: the row is there for PNG and MP4, for GIF from a video, not for audio nor for a sound format of a video; under it the line of the longest side with any size but Original; the two step buttons only with Custom, each off at its end of the list
-- [ ] Tests of the keys: Left and Right move over the sizes as over the formats; Tab reaches the steps; the focus stays on a step button after a press, also when it becomes unavailable
-- [ ] Tests of the spoken names: heading, "Size" and the button; the step buttons say what they do and the size they leave
-- [ ] Layout as the format grid, so that long words in the ten languages wrap in rows and never clip; test with the widest language at the narrowest panel
-- [ ] `Session::take` replaces the arms of format and quality in the three apps
-- [ ] The Mac app and the Linux app build and their tests pass; the Windows crate passes clippy for its target from the Mac
+- [x] Tests: the row is there for PNG and MP4, for GIF from a video, not for audio nor for a sound format of a video; under it the line of the longest side with any size but Original; the two step buttons only with Custom, each off at its end of the list
+- [x] Tests of the keys: Left and Right move over the sizes as over the formats; Tab reaches the steps; the focus stays on a step button after a press, also when it becomes unavailable
+- [x] Tests of the spoken names: heading, "Size" and the button; the step buttons say what they do and the size they leave
+- [x] Layout as the format grid, so that long words in the ten languages wrap in rows and never clip; test with the widest language at the narrowest panel
+- [x] `Session::take` replaces the arms of format and quality in the three apps
+- [x] The Mac app and the Linux app build and their tests pass; the Windows crate passes clippy for its target from the Mac
 - [ ] Checks, cards, `docs/agent/domain/parity-matrix.md` if a difference stays, PR, review, merge
 
 ## Step 6: Everything together

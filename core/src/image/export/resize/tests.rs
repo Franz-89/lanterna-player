@@ -103,7 +103,7 @@ fn rings_too_fine_for_the_new_pixels_leave_none() {
         .collect();
     let got = eight(made(size, size, 3, Samples::Eight(samples), (200, 200)));
     let mut worst = 0.0f32;
-    for (i, pixel) in got.chunks_exact(3).enumerate() {
+    for (i, pixel) in got.as_chunks::<3>().0.iter().enumerate() {
         // Across or down, from half again as fine as the new pixels can show to the finest of the
         // source. A filter of one side after the other lets through part of what is finer only
         // aslant.

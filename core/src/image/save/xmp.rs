@@ -551,7 +551,7 @@ fn scaled_point(text: &str, first: usize, from: (u32, u32), to: (u32, u32)) -> O
     let mut at = first;
     for piece in text.split_inclusive([',', ' ']) {
         let number = piece.trim_end_matches([',', ' ']);
-        let (old, new) = if at % 2 == 0 {
+        let (old, new) = if at.is_multiple_of(2) {
             (from.0, to.0)
         } else {
             (from.1, to.1)
