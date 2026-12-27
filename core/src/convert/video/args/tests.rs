@@ -64,14 +64,12 @@ fn a_copy_takes_every_stream_by_its_number() {
         &line,
         &[
             "-map 0:t? -c:t copy",
+            "-c:v:0 copy -tag:v:0 hvc1",
             "-c:s:0 copy -c:s:1 copy",
             "-f matroska",
         ],
     );
-    assert!(
-        !line.contains("hvc1") && !line.contains("faststart"),
-        "{line}"
-    );
+    assert!(!line.contains("faststart"), "{line}");
     has(
         &output(&facts, Format::Mov, Quality::High, &AMF),
         &["-tag:v:0 hvc1", "-movflags +faststart -f mov"],

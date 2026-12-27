@@ -3193,6 +3193,33 @@ fn a_copied_sphere_is_still_a_sphere() {
     });
 }
 
+/// Dolby Vision with no other base is `dvh1` in MP4, which FFmpeg writes into no Matroska.
+#[test]
+fn hevc_marked_as_dolby_vision_is_copied_into_mkv() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("dolby.mp4");
+        let args = ["-map", "0:v", "-c", "copy", "-tag:v", "hvc1"];
+        run(&ffmpeg, &fixture("upright-bframes.mov"), &args, &source);
+        let mut bytes = fs::read(&source).unwrap();
+        let entries = bytes.windows(4).position(|b| b == b"stsd").unwrap();
+        let tag = bytes[entries..].windows(4).position(|b| b == b"hvc1");
+        let at = entries + tag.unwrap();
+        bytes[at..at + 4].copy_from_slice(b"dvh1");
+        fs::write(&source, bytes).unwrap();
+        assert!(header(&ffmpeg, &source).contains("dvh1"));
+
+        let out = dir.path().join("out");
+        fs::create_dir(&out).unwrap();
+        let files = std::slice::from_ref(&source);
+        let summary = videos(&ffmpeg, &lib, files, Format::Mkv, Quality::High, &out);
+        assert_eq!((&summary.failed[..], &summary.lost[..]), (&[][..], &[][..]));
+        // A copy that fails is encoded again, never as HEVC for a picture of this size.
+        let made = header(&ffmpeg, &summary.made[0]);
+        assert!(made.contains("Video: hevc"), "{made}");
+    });
+}
+
 #[test]
 fn a_late_sound_stays_late_in_a_ts_that_starts_at_ten_hours() {
     with_tools(move |ffmpeg, lib| {
