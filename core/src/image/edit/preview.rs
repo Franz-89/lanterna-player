@@ -21,6 +21,7 @@ use super::chain::{CURVE_TABLE_SIZE, Chain};
 use super::colour::{ColorSpace, Transfer};
 use super::geometry::{Affine, Geometry, IDENTITY, compose};
 use super::glsl::glsl;
+use crate::image::orientation::swaps_sides;
 
 /// A position in a turned picture (0 to 1) to the one before the clockwise turn of `quarters`.
 fn unturn(quarters: u32) -> Affine {
@@ -78,7 +79,7 @@ pub(crate) struct Decoded {
 impl Decoded {
     /// The size of the upright picture.
     pub(crate) fn upright(&self) -> (u32, u32) {
-        swapped(self.size, self.orientation >= 5)
+        swapped(self.size, swaps_sides(self.orientation))
     }
 }
 

@@ -30,6 +30,12 @@ pub fn rotation(orientation: u8) -> u32 {
     }
 }
 
+/// Whether width and height change places when a picture stored with `orientation` is turned
+/// upright.
+pub(crate) const fn swaps_sides(orientation: u8) -> bool {
+    matches!(orientation, 5..=8)
+}
+
 /// Whether a picture stored with `orientation` is a mirror image. What [`rotation`] leaves to do for
 /// it is always the same: its stored rows from the last to the first, before the turn.
 pub(crate) const fn is_mirrored(orientation: u8) -> bool {
@@ -217,6 +223,14 @@ mod tests {
         }
         assert_eq!(rotation(0), 0);
         assert_eq!(rotation(9), 0);
+    }
+
+    #[test]
+    fn sides_swap_where_the_turn_is_a_quarter() {
+        for orientation in 0..=9 {
+            let quarter = matches!(rotation(orientation), 90 | 270);
+            assert_eq!(swaps_sides(orientation), quarter, "{orientation}");
+        }
     }
 
     #[test]

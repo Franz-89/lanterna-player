@@ -13,6 +13,8 @@ use rawler::imgop::develop::{ProcessingStep, RawDevelop};
 
 use super::{Camera, color, rawler_error};
 use crate::error::{CoreError, Result};
+use crate::image::orientation::swaps_sides;
+use crate::image::save::turn_here;
 
 /// Longest side of the reduced pictures the tones are measured on, before their fields of view are
 /// made equal.
@@ -181,28 +183,20 @@ fn span(index: usize, count: usize, source: usize) -> (usize, usize) {
 impl Small {
     /// The picture turned upright by EXIF `orientation` (`1..=8`; other values leave it).
     fn turned(&self, orientation: u8) -> Small {
-        let (w, h) = (self.width, self.height);
-        let swapped = (5..=8).contains(&orientation);
-        let (out_w, out_h) = if swapped { (h, w) } else { (w, h) };
-        let mut pixels = Vec::with_capacity(w * h);
-        for y in 0..out_h {
-            for x in 0..out_w {
-                let (sx, sy) = match orientation {
-                    2 => (w - 1 - x, y),
-                    3 => (w - 1 - x, h - 1 - y),
-                    4 => (x, h - 1 - y),
-                    5 => (y, x),
-                    6 => (y, h - 1 - x),
-                    7 => (w - 1 - y, h - 1 - x),
-                    8 => (w - 1 - y, x),
-                    _ => (x, y),
-                };
-                pixels.push(self.pixels[sy * w + sx]);
-            }
+        if !(2..=8).contains(&orientation) {
+            return self.clone();
         }
+        let (width, height) = if swaps_sides(orientation) {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        };
+        let mut pixels = vec![[0.0; 3]; self.pixels.len()];
+        let stored = (self.width, self.height);
+        turn_here(&self.pixels, 1, orientation, stored, &mut pixels);
         Small {
-            width: out_w,
-            height: out_h,
+            width,
+            height,
             pixels,
         }
     }

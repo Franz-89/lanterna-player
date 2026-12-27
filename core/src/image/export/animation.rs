@@ -13,6 +13,7 @@ use crate::convert::{Choice, Failure, Format, Kind, Loss, Refusal};
 use crate::image::convert::check_dimensions;
 use crate::image::edit::{Samples, Transfer};
 use crate::image::format::ImageFormat;
+use crate::image::orientation::swaps_sides;
 use crate::image::save::{
     Carried, Followed, Found, OutputFormat, carry, follow, icc_of, light_exif, rescale,
     round_to_eight, turn_here,
@@ -20,8 +21,10 @@ use crate::image::save::{
 
 use super::metadata::{self, losses};
 use super::read::failure_of;
-use super::resize::Shrinker;
-use super::write::{Indexed, ToSrgb, holds_profile, index, lzw, webp_frame};
+use super::resize::{Shrinker, curve_of};
+use super::write::{
+    Indexed, MOST_SIDE, MOST_WEBP_SIDE, ToSrgb, holds_profile, index, lzw, webp_frame,
+};
 use super::{Looked, look, picture_facts};
 
 mod source;
@@ -106,23 +109,15 @@ pub(crate) fn convert_animation(
         || !followed && !holds_profile(choice.format, &profile);
     let turned = (2..=8).contains(&orientation);
     let seen = |(width, height): (u32, u32)| {
-        if orientation >= 5 && turned {
+        if swaps_sides(orientation) {
             (height, width)
         } else {
             (width, height)
         }
     };
     let size = seen(made);
-    // The curve the colours are averaged with; one that is not followed is not known here.
     let shrunk = smaller
-        .map(|to| {
-            let transfer = if followed {
-                space.transfer()
-            } else {
-                Transfer::Srgb
-            };
-            Shrunk::new((width, height), to, transfer)
-        })
+        .map(|to| Shrunk::new((width, height), to, curve_of(&space, followed)))
         .transpose()?;
     let gif = choice.format == Format::Gif;
     // A GIF says nothing of its colours.
@@ -241,9 +236,9 @@ fn cut() -> Failure {
 fn fits(format: Format, (width, height): (u32, u32), made: (u32, u32)) -> Result<(), Failure> {
     check_dimensions(width, height).map_err(|e| unreadable(e.to_string()))?;
     let side = if format == Format::WebP {
-        16_383
+        MOST_WEBP_SIDE
     } else {
-        65_535
+        MOST_SIDE
     };
     if made.0.max(made.1) > side {
         return Err(Failure::Refused(Refusal::TooLarge));

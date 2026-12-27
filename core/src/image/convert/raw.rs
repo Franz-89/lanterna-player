@@ -13,7 +13,7 @@ use rawler::rawsource::RawSource;
 use super::png_out::{ColorProfile, PngSpec, PngWriter};
 use super::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
 use crate::error::{CoreError, Result};
-use crate::image::orientation::exif_tiff;
+use crate::image::orientation::{exif_tiff, swaps_sides};
 
 mod color;
 mod develop;
@@ -160,7 +160,7 @@ pub(super) fn size(source: &Path) -> Result<(u32, u32)> {
     let (width, height) = area.map_or((shape.width, shape.height), |a| (a.d.w, a.d.h));
     let side = |v: usize| u32::try_from(v).map_err(|_| CoreError::Io("image too large".into()));
     let (width, height) = (side(width)?, side(height)?);
-    Ok(if matches!(shape.orientation.to_u16(), 5..=8) {
+    Ok(if swaps_sides(shape.orientation.to_u16() as u8) {
         (height, width)
     } else {
         (width, height)
