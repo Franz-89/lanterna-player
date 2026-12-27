@@ -14,7 +14,7 @@ fn room(processors: usize, total: u64, free: u64) -> Room {
 }
 
 fn level(size: (u32, u32), ten_bit: bool, room: Room) -> Option<Option<u8>> {
-    threads(size, ten_bit, room).map(|threads| threads.level)
+    threads(size, ten_bit, 0, room).map(|threads| threads.level)
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn what_it_takes_is_no_less_than_what_was_measured() {
     // GiB of a run of the bundled `ffmpeg` with ten bits, reading HEVC of the same size: 1 thread and full.
     for (size, least, full) in [(HD, 0.67, 1.99), (UHD, 2.46, 7.09), (EIGHT_K, 7.71, 24.4)] {
         for (free, measured) in [(0, least), (64, full)] {
-            let taken = threads(size, true, room(12, 64, free)).unwrap().memory as f64;
+            let taken = threads(size, true, 0, room(12, 64, free)).unwrap().memory as f64;
             let taken = taken / GIB as f64;
             assert!(
                 taken >= measured && taken < measured * if size == HD { 1.3 } else { 1.05 },
@@ -88,4 +88,17 @@ fn what_it_takes_is_no_less_than_what_was_measured() {
             );
         }
     }
+}
+
+#[test]
+fn reading_a_larger_picture_than_is_encoded_takes_more() {
+    let of = |size, source, deep| reading(source, size, deep);
+    let small = (1920, 1080);
+    assert_eq!(of(small, small, true), 0);
+    assert_eq!(of(small, (3840, 2160), false), 3 * 1920 * 1080 * 80);
+    assert_eq!(of(small, (3840, 2160), true), 3 * 1920 * 1080 * 112);
+    let room = room(12, 64, 1);
+    let alone = threads(small, true, 0, room).unwrap();
+    let read = threads(small, true, 1_000_000_000, room).unwrap();
+    assert!(read.memory > alone.memory || read.level < alone.level);
 }

@@ -921,6 +921,8 @@ fn into_av1() -> VideoPlan {
         pixels_per_second: 640 * 360 * 30,
         width: 640,
         height: 360,
+        decoded: (640, 360),
+        scale: None,
         rotation: 0,
         deinterlace: Deinterlace::No,
         hdr: Hdr::Sdr,
@@ -995,6 +997,7 @@ fn a_gif() -> Task {
         fast: true,
         width: 1920,
         height: 1080,
+        longest: None,
         memory: 0,
         length_ms: 10_000,
         choosing_secs: 20,
@@ -1068,6 +1071,7 @@ fn a_hang_says_whether_the_card_was_decoding() {
         encode.encoder = Encoder::Hardware(HwEncoder::Amf);
         encode.source_codec = VideoCodec::Hevc;
         (encode.width, encode.height) = (3840, 2160);
+        encode.decoded = (3840, 2160);
     }
     let (ffmpeg, _) = ending_with(Err(STALLED));
     for spares in [false, true] {
@@ -1568,6 +1572,7 @@ fn the_memory_of_a_gif_is_counted() {
         fast: true,
         width: 3840,
         height: 2160,
+        longest: None,
         memory: 900_000_000,
         length_ms: 60_000,
         choosing_secs: 0,

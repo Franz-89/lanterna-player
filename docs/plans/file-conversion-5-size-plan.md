@@ -122,14 +122,14 @@ Loss::Size                                                 // the file keeps its
 **Consumes:** `Size::fit`, `Choice::size_for`, `Loss::Size`.
 **Produces:** the encoded size in `VideoEncode`, even sides, used by all that follows.
 
-- [ ] Tests of the plan: 3840 x 2160 HEVC MP4 at High to MP4 FullHd is encoded at 1920 x 1080 with its AAC sound copied; a 1920 x 1080 one is skipped as before; 2160 x 3840 and 3840 x 2160 turned by 90 give 1080 x 1920 as seen; sound formats ignore the size; a video whose pixels are not square is measured as it is seen
-- [ ] Tests of the arguments: `scale` stands after the turns and after the colours are set, and before the pixel format; with Original the arguments are the same as today, byte for byte
-- [ ] Encoder limits, threads, memory, pixels a second and the matrix for RGB use the new size; the choice of decoder and of the lane keep the size of the source
-- [ ] The bitrate cap and the guess of the bytes shrink with the area; tests with exact values
-- [ ] A source that cannot go through the scaler (`colour.unscaled`) keeps its size and says `Loss::Size`
-- [ ] GIF from a video: at most 480 wide and within the size
-- [ ] Real conversions with `samples/`: 1080p to 720p, HDR10 2160p to 1080p (still HDR), turned, 360 degrees (still a sphere, `sphere` read back), an MKV with image subtitles (looked at in a frame). What a sample is missing for is said in the PR
-- [ ] Checks, cards, PR, review, merge
+- [x] Tests of the plan: 3840 x 2160 HEVC MP4 at High to MP4 FullHd is encoded at 1920 x 1080 with its AAC sound copied; a 1920 x 1080 one is skipped as before; 2160 x 3840 and 3840 x 2160 turned by 90 give 1080 x 1920 as seen; sound formats ignore the size; a video whose pixels are not square is measured as it is seen
+- [x] Tests of the arguments: `scale` stands after the turns and after the colours are set, and before the pixel format; with Original the arguments are the same as today, byte for byte
+- [x] Encoder limits, threads, memory, pixels a second and the matrix for RGB use the new size; the choice of decoder and of the lane keep the size of the source
+- [x] The bitrate cap and the guess of the bytes shrink with the area; tests with exact values
+- [x] A source that cannot go through the scaler (`colour.unscaled`) keeps its size and says `Loss::Size`
+- [x] GIF from a video: at most 480 wide and within the size
+- [x] Real conversions with `samples/`: 1080p to 720p, HDR10 2160p to 1080p (still HDR), turned, 360 degrees (still a sphere, `sphere` read back), an MKV with image subtitles (PGS and VobSub made with `ffmpeg`, looked at in a frame of mpv). What a sample is missing for is said in the PR
+- [ ] Checks, cards, PR, review, merge (checks and cards done)
 
 ## Step 5: The panel and the three apps
 

@@ -4,7 +4,7 @@ use super::audio::{UNHELD, is_alac, loses_tags, no_decoder, sound_args};
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
 use super::read::{Colour, Cover, DolbyVision, MediaFacts, is_lossless};
-use super::{Capabilities, Choice, Format, Quality, Refusal};
+use super::{Capabilities, Choice, Format, Kind, Quality, Refusal, Size};
 use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
 use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
 
@@ -180,13 +180,18 @@ pub(crate) struct VideoEncode {
     pub codec: OutVideo,
     pub ten_bit: bool,
     pub quality: Quality,
-    /// Bits a second of the source's picture, which caps the new one.
+    /// Bits a second of the source's picture, which caps the new one: of a picture made smaller,
+    /// those [`VideoEncode::of_area`] leaves of them.
     pub source_bitrate: Option<u64>,
     pub pixels_per_second: u64,
-    /// The size as the file holds the picture, before it is turned, with an odd side cut by one.
-    /// Neither is ever 0.
+    /// The size encoded, as the file holds the picture, before it is turned. Both are even and
+    /// neither is 0.
     pub width: u32,
     pub height: u32,
+    /// The size decoded: that of the source, with an odd side cut by one.
+    pub decoded: (u32, u32),
+    /// How the decoded picture is made smaller, when it is.
+    pub scale: Option<Scale>,
     /// Degrees clockwise to turn the pixels by.
     pub rotation: u16,
     pub deinterlace: Deinterlace,
@@ -230,9 +235,25 @@ pub(crate) enum AudioAction {
 }
 
 impl VideoEncode {
+    /// Whether reading the source is the work of a large picture.
     pub(super) fn above_1080p(&self) -> bool {
         // 1088 lines are how some files hold 1080.
-        u64::from(self.width) * u64::from(self.height) > 1920 * 1088
+        u64::from(self.decoded.0) * u64::from(self.decoded.1) > 1920 * 1088
+    }
+
+    /// The part of `value`, a number of bits or bytes of the source, that the smaller picture
+    /// is given: as the area to the power of 3/4, since each of fewer pixels needs more bits to
+    /// look as good.
+    fn of_area(&self, value: u64) -> u64 {
+        if self.scale.is_none() {
+            return value;
+        }
+        let area = |(width, height): (u32, u32)| f64::from(width) * f64::from(height);
+        let share = area((self.width, self.height)) / area(self.decoded);
+        // A side raised to 2 may make a sliver larger than it was.
+        let share = share.min(1.0);
+        // Square roots, which every computer rounds alike.
+        (value as f64 * (share * share.sqrt()).sqrt()).round() as u64
     }
 }
 
@@ -244,7 +265,7 @@ pub(crate) fn plan_video(
     encoders: &EncoderCaps,
 ) -> Plan {
     match choice.format {
-        Format::Gif => gif::plan(facts, caps),
+        Format::Gif => gif::plan(facts, choice.size_for(Kind::Video), caps),
         _ if stays(facts, choice, caps, encoders) => Plan::Skip(Skip::SameFormat),
         _ => plan_on(facts, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY),
     }
@@ -368,6 +389,10 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         return Plan::Refuse(Refusal::Camera360);
     }
     let not_offered = Plan::Refuse(Refusal::NotOffered(format));
+    let asked_smaller = facts.media.video.as_ref().is_some_and(|picture| {
+        let seen = seen(facts, (picture.width, picture.height));
+        choice.size_for(Kind::Video).fit(seen).is_some()
+    });
     let muxer = match format {
         Format::Mp4 => "mp4",
         Format::Mkv => "matroska",
@@ -386,12 +411,14 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                 return Plan::Refuse(Refusal::Unreadable("no stream number".into()));
             };
             let pixels = facts.video_facts.pixel_format.as_deref();
+            let smaller = asked_smaller && !keeps_its_size(facts);
             // MOV writes no record of Dolby Vision, without which a picture with no base shows
             // wrong colours.
             let unreadable_copy = format == Format::Mov
                 && facts.video_facts.dolby_vision.is_some_and(|d| !d.has_base);
             if copy
                 && choice.quality == Quality::High
+                && !smaller
                 && !facts.video_facts.copy_shows_more(stream, format)
                 && copies_video(format, picture, pixels)
                 && !says_no_order(&facts.media.container, &picture.codec)
@@ -411,10 +438,14 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                 let sdr_base = facts.video_facts.dolby_vision.is_some_and(|d| d.sdr_base);
                 let range = if sdr_base { Hdr::Sdr } else { picture.hdr };
                 // 4:2:0 takes even sides only, and the limits are of what is encoded.
-                let size = (picture.width & !1, picture.height & !1);
-                if size.0 == 0 || size.1 == 0 {
+                let cut = (picture.width & !1, picture.height & !1);
+                if cut.0 == 0 || cut.1 == 0 {
                     return Plan::Refuse(Refusal::Unreadable("no picture size".into()));
                 }
+                let scale = smaller
+                    .then(|| Scale::of(facts, cut, choice.size_for(Kind::Video)))
+                    .flatten();
+                let size = scale.map_or(cut, |scale| (scale.side(cut.0), scale.side(cut.1)));
                 let machine = Machine {
                     caps,
                     encoders,
@@ -434,10 +465,13 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                     Err(refusal) => return Plan::Refuse(refusal),
                 };
                 let threads = match chosen.encoder {
-                    Encoder::SvtAv1 => match memory::threads(size, chosen.ten_bit, caps.room) {
-                        None => return Plan::Refuse(Refusal::NoMemory),
-                        threads => threads,
-                    },
+                    Encoder::SvtAv1 => {
+                        let read = memory::reading(cut, size, picture.bit_depth > 8);
+                        match memory::threads(size, chosen.ten_bit, read, caps.room) {
+                            None => return Plan::Refuse(Refusal::NoMemory),
+                            threads => threads,
+                        }
+                    }
                     Encoder::Hardware(_) => None,
                 };
                 let told = told(chosen.encoder, picture.fps, facts.video_facts.counted_fps);
@@ -446,13 +480,16 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                     colour: colour_of(facts, range),
                     threads,
                     told,
-                    ..encode(facts, picture, stream, size, chosen, choice.quality)
+                    ..encode(facts, picture, stream, cut, scale, chosen, choice.quality)
                 }))
             }
         }
     };
 
     let mut lost = Vec::new();
+    if video.is_some() && asked_smaller && keeps_its_size(facts) {
+        lost.push(Loss::Size);
+    }
     if facts.video_facts.other_videos > 0 {
         lost.push(Loss::OtherVideos);
     }
@@ -588,6 +625,49 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
     })
 }
 
+/// Whether the picture of this video cannot be made smaller: its pixels cannot go through the
+/// scaler, or it has no base under Dolby Vision, which only a copy keeps.
+fn keeps_its_size(facts: &MediaFacts) -> bool {
+    facts.video_facts.colour.unscaled || facts.video_facts.dolby_vision.is_some_and(|d| !d.has_base)
+}
+
+/// The size a picture of `size` is seen at, before any turn, which does not change its longest side.
+fn seen(facts: &MediaFacts, (width, height): (u32, u32)) -> (u32, u32) {
+    let wide = facts.video_facts.pixel_aspect.map_or(width, |aspect| {
+        let wide = (u64::from(width) * u64::from(aspect) + 5_000) / 10_000;
+        u32::try_from(wide).unwrap_or(u32::MAX)
+    });
+    (wide, height)
+}
+
+/// How much smaller the picture is made: each side by `limit` / `longest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Scale {
+    /// The longest side asked for.
+    pub limit: u32,
+    /// The longest side of the source as it is seen.
+    pub longest: u32,
+}
+
+impl Scale {
+    /// `None` when a picture of `cut` is within `size`.
+    fn of(facts: &MediaFacts, cut: (u32, u32), size: Size) -> Option<Scale> {
+        let limit = size.longest()?;
+        let (width, height) = seen(facts, cut);
+        let longest = width.max(height);
+        (longest > limit).then_some(Scale { limit, longest })
+    }
+
+    /// A side of the new picture: even, as 4:2:0 takes it, and never 0. The filter of
+    /// [`args`](args::args) rounds in the same way.
+    pub(super) fn side(self, side: u32) -> u32 {
+        let (limit, longest) = (u64::from(self.limit), u64::from(self.longest));
+        let half = (u64::from(side) * limit + longest) / (2 * longest);
+        // No side grows, so it fits.
+        (half as u32 * 2).max(2)
+    }
+}
+
 /// The colours set on a new picture of `range`: those of the source where it is SDR and has no Dolby
 /// Vision. Else the frames keep what `ffmpeg` reads of them: HDR says its own, and mpv says of Dolby
 /// Vision how it maps the picture, not what its base is. Over a base of normal colours, which some
@@ -640,6 +720,7 @@ fn encoded_bytes(facts: &MediaFacts, encode: &VideoEncode) -> u64 {
         Quality::Small => 35,
     };
     let share = facts.bytes / 100 * percent + facts.bytes % 100 * percent / 100;
+    let share = encode.of_area(share);
     let ceiling = quality::ceiling(
         encode.encoder,
         encode.told_bitrate(),
@@ -827,15 +908,20 @@ fn encode(
     facts: &MediaFacts,
     picture: &VideoStream,
     stream: i64,
-    (width, height): (u32, u32),
+    cut: (u32, u32),
+    scale: Option<Scale>,
     chosen: Chosen,
     quality: Quality,
 ) -> VideoEncode {
-    let pixels = u64::from(picture.width) * u64::from(picture.height);
+    let (width, height) = scale.map_or(cut, |scale| (scale.side(cut.0), scale.side(cut.1)));
+    let pixels = match scale {
+        Some(_) => u64::from(width) * u64::from(height),
+        None => u64::from(picture.width) * u64::from(picture.height),
+    };
     let counted = facts.video_facts.counted_fps.map(f64::from);
     let counted = counted.map(|fps| fps.max(USUAL_FPS));
     let fps = counted.or(picture.fps).unwrap_or(USUAL_FPS).min(MOST_FPS);
-    VideoEncode {
+    let mut encode = VideoEncode {
         stream,
         source_codec: picture.codec.clone(),
         encoder: chosen.encoder,
@@ -845,6 +931,8 @@ fn encode(
         ten_bit: chosen.ten_bit,
         quality,
         source_bitrate: facts.video_facts.bitrate,
+        decoded: cut,
+        scale,
         pixels_per_second: (pixels as f64 * fps).round() as u64,
         width,
         height,
@@ -852,7 +940,9 @@ fn encode(
         deinterlace: Deinterlace::of(facts, &picture.codec),
         hdr: picture.hdr,
         colour: Colour::default(),
-    }
+    };
+    encode.source_bitrate = encode.source_bitrate.map(|rate| encode.of_area(rate));
+    encode
 }
 
 /// See [`VideoEncode::told`]: `fps` is what the file says of itself, `counted` what was found where that is
