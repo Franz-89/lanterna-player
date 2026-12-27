@@ -171,6 +171,54 @@ pub(super) fn for_same_geometry(original: &[u8], size: (u32, u32)) -> Result<Vec
     build(original, size, true)
 }
 
+/// Where the subject is, brought from a picture of `from` to the same picture made `to`, in a
+/// block that [`for_same_geometry`] made. What is not as it should be is left as it was.
+pub(super) fn scale_subject(block: &mut Vec<u8>, from: (u32, u32), to: (u32, u32)) {
+    let Some(order) = Endian::of_tiff(block) else {
+        return;
+    };
+    let mut made = Block {
+        bytes: std::mem::take(block),
+        order,
+    };
+    let _ = scale_subject_of(&mut made, from, to);
+    *block = made.bytes;
+}
+
+fn scale_subject_of(block: &mut Block, from: (u32, u32), to: (u32, u32)) -> Result<()> {
+    let ifd0 = usize::try_from(block.u32_at(4)?).map_err(|_| Problem::Damaged)?;
+    let Some(pointer) = block
+        .ifd(ifd0)?
+        .0
+        .into_iter()
+        .find(|e| e.tag == TAG_EXIF_IFD)
+    else {
+        return Ok(());
+    };
+    let at = usize::try_from(block.single(&pointer)?.0).map_err(|_| Problem::Damaged)?;
+    for e in block.ifd(at)?.0 {
+        if !matches!(e.tag, TAG_SUBJECT_AREA | TAG_SUBJECT_LOCATION)
+            || e.kind != TYPE_SHORT
+            || e.count > 4
+        {
+            continue;
+        }
+        let (start, _) = block.value(&e)?;
+        // A point, a circle (its width comes third) or a rectangle (width, then height).
+        for i in 0..e.count as usize {
+            let (old, new) = if i % 2 == 0 {
+                (from.0, to.0)
+            } else {
+                (from.1, to.1)
+            };
+            let value = u64::from(block.u16_at(start + 2 * i)?);
+            let value = (value * u64::from(new) + u64::from(old) / 2) / u64::from(old);
+            block.put_u16(start + 2 * i, value.min(u64::from(u16::MAX)) as u16)?;
+        }
+    }
+    Ok(())
+}
+
 fn build(original: &[u8], size: (u32, u32), same_geometry: bool) -> Result<Vec<u8>> {
     let tiff = original.strip_prefix(b"Exif\0\0").unwrap_or(original);
     if tiff.len() < 8 || tiff.len() > MAX_BLOCK {

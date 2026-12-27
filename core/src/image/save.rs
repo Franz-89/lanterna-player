@@ -503,6 +503,26 @@ pub(in crate::image) fn carry(
     Carried { dropped, exif, xmp }
 }
 
+/// Brings the places that the metadata of `carried` gives in pixels from a picture of `from` to the
+/// same picture made `to`: the subject, the panorama and the size face regions were marked on. What
+/// cannot be brought is taken out and told.
+pub(in crate::image) fn rescale(carried: &mut Carried, from: (u32, u32), to: (u32, u32)) {
+    if let Some(block) = &mut carried.exif {
+        exif::scale_subject(block, from, to);
+    }
+    if let Some(packet) = carried.xmp.take() {
+        match xmp::scaled(&packet, from, to) {
+            Ok((packet, left_out)) => {
+                if left_out {
+                    note(&mut carried.dropped, Dropped::Regions);
+                }
+                carried.xmp = Some(packet);
+            }
+            Err(_) => note(&mut carried.dropped, Dropped::Xmp),
+        }
+    }
+}
+
 /// What the picture at `path` will lack when it is saved with `adjustments`, from what the file
 /// says before the picture is decoded: the same decisions as [`Saved::dropped`], so that an app can
 /// warn before it replaces a file. Texts of a PNG that do not fit the budget, and what only a

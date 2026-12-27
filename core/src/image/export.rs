@@ -17,6 +17,7 @@ mod animation;
 mod header;
 mod metadata;
 mod read;
+mod resize;
 mod whole;
 mod write;
 

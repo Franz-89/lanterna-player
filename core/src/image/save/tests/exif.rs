@@ -188,3 +188,17 @@ fn where_the_subject_is_goes_with_a_new_geometry_and_stays_with_the_same_one() {
     let same = for_same_geometry(&original, (30, 20)).unwrap();
     assert_eq!(tags_of_the_exif_ifd(&same), [0x9214, 0xA002, 0xA003]);
 }
+
+#[test]
+fn the_place_of_the_subject_follows_a_picture_made_smaller() {
+    use crate::image::save::exif::{for_same_geometry, scale_subject};
+    let mut block = for_same_geometry(&with_a_subject(), (30, 20)).unwrap();
+    scale_subject(&mut block, (300, 200), (30, 20));
+    assert_eq!(tags_of_the_exif_ifd(&block), [0x9214, 0xA002, 0xA003]);
+    // The point (100, 200), in the entry itself.
+    assert_eq!(&block[36..40], &[10, 0, 20, 0]);
+    // What is damaged is left as it is.
+    let mut damaged = b"II*\0\xff\xff\0\0".to_vec();
+    scale_subject(&mut damaged, (300, 200), (30, 20));
+    assert_eq!(damaged, b"II*\0\xff\xff\0\0");
+}

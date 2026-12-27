@@ -13,17 +13,19 @@ use std::time::{Duration, Instant};
 
 use crate::common::priority;
 use crate::common::util::free_space;
-use crate::convert::{Failure, Refusal};
+use crate::convert::{Failure, Refusal, Size};
 use crate::engine::mpv::MpvLib;
 use crate::error::CoreError;
 use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER, check_dimensions};
 use crate::image::decoder::{BROKEN_FRAME, Decoder, NOT_DECODED, TIMED_OUT};
-use crate::image::edit::{ColorSpace, PixelBuf, Samples};
+use crate::image::edit::{ColorSpace, PixelBuf, Samples, Transfer};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
     Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, read_source_file,
-    read_still_webp,
+    read_still_webp, rescale,
 };
+
+use super::resize::shrink;
 
 /// How often a read looks whether it was cancelled.
 const LOOK: Duration = Duration::from_millis(20);
@@ -204,9 +206,20 @@ impl PictureReader {
         Ok(Worker { pool, kept })
     }
 
-    /// The picture at `path`, the first one of an animation. A set `cancel` ends the call within a
-    /// second.
+    /// The picture at `path`, the first one of an animation, at its own size.
+    #[cfg(test)]
     pub fn read(&mut self, path: &Path, cancel: &AtomicBool) -> Result<Picture, Failure> {
+        self.read_sized(path, Size::Original, cancel)
+    }
+
+    /// The picture at `path`, the first one of an animation, made smaller where `size` asks for
+    /// it; its metadata says the size it has here. A set `cancel` ends the call within a second.
+    pub fn read_sized(
+        &mut self,
+        path: &Path,
+        size: Size,
+        cancel: &AtomicBool,
+    ) -> Result<Picture, Failure> {
         if cancel.load(Ordering::Relaxed) {
             return Err(Failure::Cancelled);
         }
@@ -221,7 +234,7 @@ impl PictureReader {
             let free_space = self.free_space;
             move || {
                 let read = catch_unwind(AssertUnwindSafe(|| {
-                    read_picture(&path, lib.as_ref(), &kept, &stop, free_space)
+                    read_picture(&path, size, lib.as_ref(), &kept, &stop, free_space)
                 }))
                 .unwrap_or_else(|_| {
                     // Whatever libmpv was doing is not to be built on.
@@ -262,6 +275,7 @@ impl PictureReader {
 /// The read itself, on the reader's thread.
 fn read_picture(
     path: &Path,
+    size: Size,
     lib: Option<&Arc<MpvLib>>,
     kept: &Kept,
     cancel: &AtomicBool,
@@ -351,16 +365,36 @@ fn read_picture(
             unit: png::Unit::Meter,
         });
     }
+    // Once the source has passed its checks, and before the metadata, which says the new size.
+    let whole = (pixels.width(), pixels.height());
+    let new_size = size.fit(whole);
+    let pixels = match new_size {
+        // A profile that is not followed has no curve known here: that of sRGB averages well.
+        Some(to) => {
+            let transfer = if followed {
+                space.transfer()
+            } else {
+                Transfer::Srgb
+            };
+            shrink(pixels, to, transfer, cancel)?
+        }
+        None => pixels,
+    };
     let size = (pixels.width(), pixels.height());
     let same_geometry = facts.sniffed.orientation == 1;
     // No limit of one format: what a new file cannot hold is for its writer.
-    let Carried { dropped, exif, xmp } = carry(
+    let mut carried = carry(
         path,
         &facts,
         OutputFormat::Png,
         (size, same_geometry),
         found,
     );
+    // What is told as a place in the picture stays where it is, at the new scale.
+    if new_size.is_some() && same_geometry {
+        rescale(&mut carried, whole, size);
+    }
+    let Carried { dropped, exif, xmp } = carried;
     let sixteen = header.sixteen || matches!(pixels.samples(), Samples::Sixteen(_));
     Ok(Picture {
         sixteen,

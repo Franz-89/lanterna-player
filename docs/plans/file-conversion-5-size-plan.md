@@ -95,13 +95,13 @@ Loss::Size                                                 // the file keeps its
 **Consumes:** `Size::fit`, `Choice::size_for`.
 **Produces:** `resize::shrink(pixels: PixelBuf, to: (u32, u32), transfer, cancel: &AtomicBool) -> Result<PixelBuf, Failure>` with `transfer` the curve of the picture's colour space; rows split so that step 3 can use it on a canvas.
 
-- [ ] Tests of `shrink`: lines one pixel wide, black and white, halved, give the average in linear light (188 in sRGB, within 1), not 128; opaque red beside transparent green gives red at the edge; an even colour stays exactly the same at 8 and 16 bits; a set cancel ends it with `Failure` as elsewhere
-- [ ] Measure the candidates (own separable filter, `image::imageops`) on 12 and 48 megapixels to 1920, in release, one thread; keep the fastest with no visible aliasing and write the times in the PR
-- [ ] Implement `shrink`; it runs after decoding and after the checks on the source, before `carry`, so EXIF, XMP and the other dimensions say the new size. DPI stays. Pixel values of a panorama (GPano) are scaled with it
-- [ ] Planning: skip only when `fit` gives `None`; `fits`, the bytes of BMP and TGA and the writing memory use the new size, the reading memory the size of the source plus what `shrink` holds. An unknown size is never skipped and is settled after decoding
-- [ ] Tests of the plan: a 4032 x 3024 JPG at High to JPG FullHd is `Work`; an 800 x 600 one is `Skip(SameFormat)`; a PNG to PNG is `Work` when larger; a picture 20000 wide to WebP FullHd is not refused
-- [ ] Round trips: each format, 8 and 16 bits, transparent, Display P3, turned by EXIF: size, orientation 1 and dimensions in the metadata read back
-- [ ] The ignored memory test of `convert_limits` run in release with a size; the figures in the PR
+- [x] Tests of `shrink`: lines one pixel wide, black and white, halved, give the average in linear light (188 in sRGB, within 1), not 128; opaque red beside transparent green gives red at the edge; an even colour stays exactly the same at 8 and 16 bits; a set cancel ends it with `Failure` as elsewhere
+- [x] Measure the candidates (own separable filter, `image::imageops`) on 12 and 48 megapixels to 1920, in release, one thread; kept the own area average, the fastest (a zone plate shows faint rings; times in the PR)
+- [x] Implement `shrink`; it runs after decoding and after the checks on the source, before `carry`, so EXIF, XMP and the other dimensions say the new size. DPI stays. Pixel values of a panorama (GPano) are scaled with it
+- [x] Planning: skip only when `fit` gives `None`; `fits`, the bytes of BMP and TGA and the writing memory use the new size, the reading memory the size of the source plus what `shrink` holds. An unknown size is never skipped and is settled after decoding
+- [x] Tests of the plan: a 4032 x 3024 JPG at High to JPG FullHd is `Work`; an 800 x 600 one is `Skip(SameFormat)`; a PNG to PNG is `Work` when larger; a picture 20000 wide to WebP FullHd is not refused
+- [x] Round trips: each format, 8 and 16 bits, transparent, Display P3, turned by EXIF: size, orientation 1 and dimensions in the metadata read back
+- The memory test of `convert_limits` runs on Windows only: peaks measured on macOS instead, with `one_picture_to_measure` and `PEAK_SIZE` (figures in the PR)
 - [ ] Checks, cards, PR, review, merge
 
 ## Step 3: Animated pictures
