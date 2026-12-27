@@ -128,7 +128,9 @@ pub(in crate::convert) fn args(
     match &plan.video {
         Some(VideoAction::Copy { codec, .. }) => {
             add(&mut output, &["-c:v:0", "copy"]);
-            if quicktime && *codec == VideoCodec::Hevc {
+            // MP4 and MOV want this tag. Matroska writes none, but FFmpeg refuses to copy the `dvh1`
+            // of Dolby Vision into it.
+            if *codec == VideoCodec::Hevc {
                 add(&mut output, &["-tag:v:0", "hvc1"]);
             }
         }
