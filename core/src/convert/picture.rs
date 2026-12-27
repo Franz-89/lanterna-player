@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use super::plan::{Lane, Plan, Skip, Task, Work};
-use super::{Choice, Failure, Format, Kind, Loss, Refusal};
+use super::{Choice, Failure, Format, Kind, Loss, Refusal, Size};
 use crate::common::util::lock;
 use crate::engine::mpv::MpvLib;
 use crate::image::export::{self, Encoders, PictureFacts, PictureReader};
@@ -29,24 +29,30 @@ pub(crate) fn plan_picture(facts: &PictureFacts, choice: Choice, encoders: &Enco
     if !Format::all_for(Kind::Picture).contains(&format) {
         return Plan::Refuse(Refusal::NotOffered(format));
     }
+    // An animation says how far it is, from 0 to 1.
+    let animation = facts.frames > 1 && export::keeps(facts.format, format);
+    // The size the new file is made smaller to.
+    let asked = choice.size_for(Kind::Picture);
+    let smaller = facts.size.and_then(|size| asked.fit(size));
+    // Not known, it may well have to be: that is settled once the picture is decoded.
+    let may_shrink = smaller.is_some() || facts.size.is_none() && asked != Size::Original;
     // Made again only to be smaller.
     if format_of(facts.format) == Some(format)
         && (choice.quality == super::Quality::High || !format.has_quality(Kind::Picture))
+        && !may_shrink
     {
         return Plan::Skip(Skip::SameFormat);
     }
-    if let Some(size) = facts.size
+    let size = smaller.or(facts.size);
+    if let Some(size) = size
         && let Err(refusal) = export::fits(format, size, encoders)
     {
         return Plan::Refuse(refusal);
     }
     // Uncompressed files have a size known from the start.
-    let bytes = facts
-        .size
+    let bytes = size
         .filter(|_| matches!(format, Format::Bmp | Format::Tga))
         .map(|(width, height)| u64::from(width) * u64::from(height) * 3);
-    // An animation says how far it is, from 0 to 1.
-    let animation = facts.frames > 1 && export::keeps(facts.format, format);
     Plan::Work(Work {
         lane: Lane::Light,
         lost: export::will_lose(facts, format),
@@ -56,7 +62,7 @@ pub(crate) fn plan_picture(facts: &PictureFacts, choice: Choice, encoders: &Enco
         bytes,
         task: Task::Picture {
             choice,
-            memory: memory(facts, format, encoders),
+            memory: memory(facts, format, smaller, encoders),
             encoders: encoders.clone(),
         },
     })
@@ -80,12 +86,18 @@ fn format_of(source: ImageFormat) -> Option<Format> {
 
 /// The bytes the conversion holds at its peak, of this program and of the ones it starts; `None`
 /// when the headers do not give the size. The figures for each pixel are a little above what was
-/// measured on pictures of 12 and 48 megapixels.
-fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u64> {
+/// measured on pictures of 12 and 48 megapixels. `smaller` is the size the picture is made before
+/// it is written: it is read at its own.
+fn memory(
+    facts: &PictureFacts,
+    format: Format,
+    smaller: Option<(u32, u32)>,
+    encoders: &Encoders,
+) -> Option<u64> {
     let (width, height) = facts.size?;
     let pixels = u64::from(width) * u64::from(height);
     if facts.frames > 1 && export::keeps(facts.format, format) {
-        return Some(animation_memory(facts, format, pixels));
+        return Some(animation_memory(facts, format, smaller));
     }
     let depth = if facts.sixteen { 2 } else { 1 };
     let webp = facts.format == ImageFormat::Webp && facts.frames == 1;
@@ -111,7 +123,14 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
         };
         (per_sample + if clear { 5 } else { 0 }) * depth
     };
-    let svt = format == Format::Avif && encoders.takes_svt((width, height));
+    let (new_width, new_height) = smaller.unwrap_or((width, height));
+    let new_pixels = u64::from(new_width) * u64::from(new_height);
+    // The decoded picture stays until the smaller one is made of it, beside what the filter works
+    // in.
+    let shrinking = smaller.map_or(0, |new| {
+        (pixels + new_pixels) * held + export::shrink_memory((width, height), new)
+    });
+    let svt = format == Format::Avif && encoders.takes_svt((new_width, new_height));
     // What the writing takes besides the decoded picture.
     let writing = match format {
         Format::Jpg | Format::Png => 4,
@@ -128,16 +147,24 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
     };
     let base = if by_core { BUFFERS } else { MPV } + if svt { FFMPEG } else { 0 };
     let file = if webp { facts.bytes } else { 0 };
-    Some(base + file + pixels * reading.max(held + writing))
+    let peak = (pixels * reading)
+        .max(shrinking)
+        .max(new_pixels * (held + writing));
+    Some(base + file + peak)
 }
 
 /// An animation is converted a frame at a time: whatever their number, what is held is the canvas
 /// of the source (and the one libwebp keeps to go back to), two frames, what the new file shows
-/// so far, and the writing of one frame. A WebP is read whole.
-fn animation_memory(facts: &PictureFacts, format: Format, pixels: u64) -> u64 {
+/// so far, and the writing of one frame. A WebP is read whole. Made `smaller`, the frames and what
+/// is shown are of the new size, beside one more canvas of it and what the filter works in.
+fn animation_memory(facts: &PictureFacts, format: Format, smaller: Option<(u32, u32)>) -> u64 {
+    let (width, height) = facts.size.unwrap_or_default();
+    let pixels = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
     // The canvas drawn on; two more, those libwebp keeps, or a decoded frame and the canvas as
-    // it was before it; two frames; and what the new file shows.
-    let held = 6 * 4;
+    // it was before it.
+    let drawn = 3 * 4;
+    // Two frames, and what the new file shows.
+    let made = 3 * 4;
     let writing = match format {
         // The changed part and its indices.
         Format::Gif => 6,
@@ -150,7 +177,16 @@ fn animation_memory(facts: &PictureFacts, format: Format, pixels: u64) -> u64 {
     } else {
         0
     };
-    BUFFERS + file + pixels * (held + writing)
+    let source = pixels((width, height));
+    let held = match smaller {
+        None => source * (drawn + made + writing),
+        Some(new) => {
+            source * drawn
+                + pixels(new) * (made + 4 + writing)
+                + export::shrink_memory((width, height), new)
+        }
+    };
+    BUFFERS + file + held
 }
 
 /// The picture readers of a batch: each worker takes one for a file and gives it back, so that
@@ -188,7 +224,7 @@ impl Readers {
         let mut reader = lock(&self.idle)
             .pop()
             .unwrap_or_else(|| PictureReader::new(self.mpv.clone(), &self.cache_dir));
-        let picture = reader.read(source, cancel);
+        let picture = reader.read_sized(source, choice.size_for(Kind::Picture), cancel);
         lock(&self.idle).push(reader);
         export::write(&picture?, choice, encoders, output, cancel)
     }

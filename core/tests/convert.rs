@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use lanterna_core::cast::{Container, Hdr};
 use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits, Loss,
-    MediaFacts, Notice, Phase, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
+    MediaFacts, Notice, Phase, Quality, Reader, Refusal, Saved, Session, Size, Start, Summary,
+    Tools,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
@@ -195,6 +196,7 @@ fn convert(
     let high = Choice {
         format: Format::Wav,
         quality: Quality::High,
+        size: Default::default(),
     };
     convert_to(high, ffmpeg, lib, cache, files, dest)
 }
@@ -303,6 +305,7 @@ fn every_format_from_every_kind_of_sound() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
@@ -514,6 +517,7 @@ fn each_channel_stays_at_its_speaker_or_is_reported() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
@@ -573,6 +577,7 @@ fn a_sound_that_names_no_speakers_is_converted() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
@@ -648,6 +653,7 @@ fn a_sound_that_fits_is_copied() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let files = [source.clone()];
@@ -690,6 +696,7 @@ fn an_m4b_keeps_its_chapters() {
             let choice = Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let files = [book.clone()];
@@ -749,6 +756,7 @@ fn chapter_times_and_the_language_of_the_track_are_kept() {
             let choice = Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let files = [book.clone()];
@@ -1586,6 +1594,7 @@ fn made_from(ffmpeg: &Path, lib: &Arc<MpvLib>, file: &Path, format: Format, out:
     let choice = Choice {
         format,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     let dest = Destination::Folder(out.to_path_buf());
     let cache = tempfile::tempdir().unwrap();
@@ -2129,6 +2138,7 @@ fn speed_of_an_album_to_opus_with_and_without_its_cover() {
             let choice = Choice {
                 format: Format::Opus,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut times: Vec<f64> = (0..3)
                 .map(|_| {
@@ -2196,6 +2206,7 @@ fn against_by_hand(
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let workers = Limits::of_this_computer().light;
     let (mut batch, mut hand) = (Vec::new(), Vec::new());
@@ -2379,6 +2390,7 @@ fn a_sound_that_starts_late_begins_where_the_film_does() {
                 let choice = Choice {
                     format,
                     quality: Quality::Medium,
+                    size: Default::default(),
                 };
                 let mut panel = Panel::new(&ffmpeg, &lib);
                 let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2413,6 +2425,7 @@ fn a_sound_that_starts_very_late_is_found() {
             let choice = Choice {
                 format: Format::Wav,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2497,6 +2510,7 @@ fn the_late_sound_of_every_file_of_a_batch_is_found() {
             video: Choice {
                 format: Format::Wav,
                 quality: Quality::High,
+                size: Default::default(),
             },
             ..Choices::default()
         };
@@ -2576,6 +2590,7 @@ fn the_chapters_of_a_copy_follow_its_sound() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2658,6 +2673,7 @@ fn a_lossless_sound_that_starts_late_keeps_every_sample() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2692,6 +2708,7 @@ fn a_late_flac_of_32_bits_is_copied() {
         let choice = Choice {
             format: Format::Flac,
             quality: Quality::High,
+            size: Default::default(),
         };
         let mut panel = Panel::new(&ffmpeg, &lib);
         let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2761,9 +2778,24 @@ fn videos(
     quality: Quality,
     dest: &Path,
 ) -> Summary {
+    let choice = Choice {
+        format,
+        quality,
+        size: Default::default(),
+    };
+    videos_as(ffmpeg, lib, files, choice, dest)
+}
+
+fn videos_as(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    files: &[PathBuf],
+    video: Choice,
+    dest: &Path,
+) -> Summary {
     let cache = tempfile::tempdir().unwrap();
     let choices = Choices {
-        video: Choice { format, quality },
+        video,
         ..Choices::default()
     };
     let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
@@ -5506,6 +5538,7 @@ fn thirty_mixed_pictures_go_to_every_format() {
                 let choice = Choice {
                     format,
                     quality: Quality::High,
+                    size: Default::default(),
                 };
                 let dest = originals.join(format.id());
                 let summary = convert_pictures(choice, &tools, &cache, &pngs, &dest);
@@ -5545,6 +5578,7 @@ fn thirty_mixed_pictures_go_to_every_format() {
             let choice = Choice {
                 format: target,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = folder.join("out");
             let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
@@ -5583,6 +5617,7 @@ fn time_of_thirty_pictures() {
         let choice = |format| Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         };
         let sources = match &file {
             Some(_) => vec![None],
@@ -5627,6 +5662,7 @@ fn time_of_thirty_pictures() {
                 let choice = Choice {
                     format: target,
                     quality,
+                    size: Default::default(),
                 };
                 let started = Instant::now();
                 let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
@@ -5639,7 +5675,7 @@ fn time_of_thirty_pictures() {
 }
 
 /// One conversion, for a measure of its memory from outside: the file in `PEAK_SOURCE` to the
-/// format of `PEAK_FORMAT`.
+/// format of `PEAK_FORMAT`, at the size of `PEAK_SIZE` (an id as saved in the settings) when set.
 #[test]
 #[ignore = "measures"]
 fn one_picture_to_measure() {
@@ -5652,6 +5688,10 @@ fn one_picture_to_measure() {
         let choice = Choice {
             format: Format::from_id(&format).unwrap(),
             quality: Quality::High,
+            size: std::env::var("PEAK_SIZE")
+                .ok()
+                .and_then(|id| Size::from_id(&id))
+                .unwrap_or_default(),
         };
         let files = [PathBuf::from(source)];
         // Kept there, when asked, to be the source of another measure.
@@ -5704,6 +5744,7 @@ fn an_animated_gif_becomes_a_webp_and_back() {
             let choice = Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             };
             let out = dir.path().join(folder);
             let summary = convert_pictures(choice, &tools, &cache, &[source], &out);
@@ -5752,6 +5793,7 @@ fn a_song_a_photo_an_animation_and_a_clip_go_through_one_batch() {
         let choice = |format| Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         };
         let batch = |audio, picture, video| {
             let out = tempfile::tempdir().unwrap();
@@ -6061,5 +6103,125 @@ fn values_that_cannot_be_joined_are_told_lost() {
         let out = tempfile::tempdir().unwrap();
         let summary = made_from(&ffmpeg, &lib, &source, Format::Flac, out.path());
         assert_eq!(lost(&summary), [Loss::Tags]);
+    });
+}
+
+/// Five pictures of 640 x 360 in an MP4, `before` the input and `after` it given to `ffmpeg`.
+fn clip_of_pictures(ffmpeg: &Path, path: &Path, before: &[&str], after: &[&str]) {
+    let scratch = tempfile::tempdir().unwrap();
+    let frame = scratch.path().join("frame.png");
+    png_of(&frame, 640, 360);
+    let frames = scratch.path().join("frames");
+    fs::write(&frames, fs::read(&frame).unwrap().repeat(5)).unwrap();
+    let still = scratch.path().join("still.mp4");
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-f", "image2pipe"])
+        .args(["-framerate", "10", "-i"])
+        .arg(&frames)
+        .args(["-c:v", "mjpeg"])
+        .args(after)
+        .arg(&still)
+        .status()
+        .unwrap();
+    assert!(made.success(), "{path:?}");
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error"])
+        .args(before)
+        .arg("-i")
+        .arg(&still)
+        .args(["-c", "copy"])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success(), "{path:?}");
+}
+
+#[test]
+fn a_video_is_made_as_small_as_asked() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let turn: &[&str] = &["-display_rotation", "90"];
+        let wide: &[&str] = &["-aspect", "32:9"];
+        // The sizes as the new file holds them, and the width of its pixels.
+        let cases = [
+            ("flat", &[][..], &[][..], (320, 180), None),
+            ("turned", turn, &[][..], (180, 320), None),
+            // Pixels twice as wide as tall: seen as 1280 x 360.
+            ("wide", &[][..], wide, (160, 90), Some(20_000)),
+        ];
+        let choice = Choice {
+            format: Format::Mp4,
+            quality: Quality::High,
+            size: Size::Custom(320),
+        };
+        let mut reader = Reader::new(&lib).unwrap();
+        for (name, before, after, size, aspect) in cases {
+            let source = dir.path().join(format!("{name}.mp4"));
+            clip_of_pictures(&ffmpeg, &source, before, after);
+            let out = dir.path().join(name);
+            fs::create_dir(&out).unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos_as(&ffmpeg, &lib, files, choice, &out);
+            let Some(made) = only_made(&summary, Format::Mp4) else {
+                return;
+            };
+            let facts = reader.media(&made, &AtomicBool::new(false)).unwrap();
+            let picture = facts.media.video.unwrap();
+            assert_eq!((picture.width, picture.height), size, "{name}");
+            assert_eq!(facts.video_facts.pixel_aspect, aspect, "{name}");
+        }
+    });
+}
+
+/// The filters see a turned picture upright, so the piece the small picture of a sphere is laid over
+/// has its sides the other way round from those the file holds. `sphere-wide.mp4` is three pictures
+/// of 640 x 320 marked as a sphere.
+#[test]
+fn a_turned_sphere_made_smaller_is_the_whole_picture_and_still_a_sphere() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("turned.mp4");
+        let made = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+            .arg(fixture("sphere-wide.mp4"))
+            .args(["-c", "copy", "-strict", "unofficial"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(projection::detect(&source).is_some());
+        let choice = Choice {
+            format: Format::Mp4,
+            quality: Quality::High,
+            size: Size::Custom(320),
+        };
+        let files = std::slice::from_ref(&source);
+        let summary = videos_as(&ffmpeg, &lib, files, choice, dir.path());
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        assert!(projection::detect(&made).is_some());
+        let plain = dir.path().join("plain.mkv");
+        run(
+            &ffmpeg,
+            &source,
+            &["-vf", "scale=160:320", "-c:v", "png"],
+            &plain,
+        );
+        let (width, shown) = first_picture(&ffmpeg, &made);
+        let (plain_width, expected) = first_picture(&ffmpeg, &plain);
+        assert_eq!(
+            (width, plain_width, shown.len()),
+            (160, 160, expected.len())
+        );
+        // Both are encoded and scaled a little differently; a piece of the large picture in the
+        // place of the small one is far off.
+        let off: u64 = shown
+            .iter()
+            .zip(&expected)
+            .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+            .sum();
+        let off = off / shown.len() as u64;
+        assert!(off < 12, "{off}");
     });
 }

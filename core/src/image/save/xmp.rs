@@ -7,6 +7,8 @@
 //!   pixels: they are taken out when the new picture is not the old one with the same geometry.
 //! - Camera Raw develop settings (`crs:`) are taken out: the pixels already carry them, and a second
 //!   program would apply them again. So is the embedded thumbnail (`xmp:Thumbnails`).
+//! - A picture that is only made smaller keeps the places: what is in pixels (the panorama, the size
+//!   the regions were marked on, the subject) is brought to the new size. A region given in pixels is taken out.
 //! - A packet that speaks of a gain map, a motion clip, a container directory or an extended part
 //!   is not kept at all, nor one that uses a namespace under another prefix than the usual one
 //!   (an edit by name would miss it), nor one that is not well formed.
@@ -403,6 +405,195 @@ pub(super) fn has_places(packet: &str) -> bool {
             _ => false,
         })
     })
+}
+
+/// The packet that [`for_same_geometry`] made, for the same picture brought from `from` to `to`,
+/// and whether regions that cannot be brought there were taken out.
+pub(super) fn scaled(packet: &str, from: (u32, u32), to: (u32, u32)) -> Result<(String, bool)> {
+    let tokens = parse(packet)?;
+    // Regions are told as parts of the picture, but for the ones that say they are in pixels.
+    let in_pixels = |wanted: &str| {
+        tokens.iter().enumerate().any(|(i, t)| match &t.kind {
+            Kind::Start { name, attrs, .. } => {
+                attrs.iter().any(|a| a.name == wanted && a.value == "pixel")
+                    || *name == wanted && tokens.get(i + 1).is_some_and(|t| t.raw.trim() == "pixel")
+            }
+            _ => false,
+        })
+    };
+    let mut gone = Vec::new();
+    if in_pixels("stArea:unit") {
+        gone.push("mwg-rs:Regions");
+    }
+    if in_pixels("Iptc4xmpExt:rbUnit") {
+        gone.push("Iptc4xmpExt:ImageRegion");
+    }
+    let mut out = String::with_capacity(packet.len());
+    let mut left_out = false;
+    // Where the size the regions were marked on ends.
+    let mut dimensions_end = 0;
+    // Where the list that places the subject ends, and how many of its numbers have passed.
+    let (mut subject_end, mut numbers) = (0, 0);
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        let Kind::Start { name, attrs, empty } = &token.kind else {
+            out.push_str(token.raw);
+            i += 1;
+            continue;
+        };
+        if gone.contains(name) {
+            left_out = true;
+            i = after_element(&tokens, i)?;
+            continue;
+        }
+        if *name == "mwg-rs:AppliedToDimensions" {
+            dimensions_end = after_element(&tokens, i)?;
+        }
+        if is_subject(name) {
+            (subject_end, numbers) = (after_element(&tokens, i)?, 0);
+        }
+        let marked = i < dimensions_end;
+        let value = |name: &str, old: &str| scaled_value(name, old, marked, from, to);
+        if attrs.iter().any(|a| value(a.name, a.value).is_some()) {
+            out.push('<');
+            out.push_str(name);
+            for a in attrs {
+                let new = value(a.name, a.value);
+                out.push_str(&format!(
+                    " {}={q}{}{q}",
+                    a.name,
+                    new.as_deref().unwrap_or(a.value),
+                    q = a.quote
+                ));
+            }
+            out.push_str(if *empty { "/>" } else { ">" });
+        } else {
+            out.push_str(token.raw);
+        }
+        // The element form: one text between the tags.
+        if !empty
+            && let Some(text) = tokens.get(i + 1)
+            && matches!(text.kind, Kind::Text)
+        {
+            let new = if i < subject_end && *name == "rdf:li" {
+                numbers += 1;
+                scaled_point(text.raw, numbers - 1, from, to)
+            } else {
+                value(name, text.raw)
+            };
+            if let Some(new) = new {
+                out.push_str(&new);
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    parse(&out)?;
+    Ok((out, left_out))
+}
+
+/// The number `old` of the field `name` in the smaller picture, `None` when the field is not one
+/// that counts pixels. `marked` is set inside the size the regions were marked on.
+fn scaled_value(
+    name: &str,
+    old: &str,
+    marked: bool,
+    from: (u32, u32),
+    to: (u32, u32),
+) -> Option<String> {
+    // The numbers of the subject written as one text.
+    if is_subject(name) {
+        return scaled_point(old, 0, from, to);
+    }
+    let across = match name.split_once(':')? {
+        ("GPano", field) => match field {
+            "CroppedAreaImageWidthPixels"
+            | "FullPanoWidthPixels"
+            | "CroppedAreaLeftPixels"
+            | "LargestValidInteriorRectLeft"
+            | "LargestValidInteriorRectWidth" => true,
+            "CroppedAreaImageHeightPixels"
+            | "FullPanoHeightPixels"
+            | "CroppedAreaTopPixels"
+            | "LargestValidInteriorRectTop"
+            | "LargestValidInteriorRectHeight" => false,
+            _ => return None,
+        },
+        ("xmlns", _) => return None,
+        (_, "w") if marked => true,
+        (_, "h") if marked => false,
+        _ => return None,
+    };
+    let (old_side, new_side) = if across {
+        (from.0, to.0)
+    } else {
+        (from.1, to.1)
+    };
+    scaled_number(old, old_side, new_side)
+}
+
+fn scaled_number(old: &str, from: u32, to: u32) -> Option<String> {
+    let number: f64 = old.trim().parse().ok().filter(|n: &f64| n.is_finite())?;
+    let scaled = (number * f64::from(to) / f64::from(from)).round();
+    Some(format!("{}", scaled as i64))
+}
+
+/// Whether `name` places the subject, in pixels.
+fn is_subject(name: &str) -> bool {
+    matches!(name, "exif:SubjectArea" | "exif:SubjectLocation")
+}
+
+/// The numbers of a place, apart by commas or spaces, the first one being number `first` of it:
+/// those across and those down take turns. `None` when there is none.
+fn scaled_point(text: &str, first: usize, from: (u32, u32), to: (u32, u32)) -> Option<String> {
+    let mut out = String::new();
+    let mut at = first;
+    for piece in text.split_inclusive([',', ' ']) {
+        let number = piece.trim_end_matches([',', ' ']);
+        let (old, new) = if at.is_multiple_of(2) {
+            (from.0, to.0)
+        } else {
+            (from.1, to.1)
+        };
+        match scaled_number(number, old, new) {
+            Some(scaled) => {
+                out.push_str(&scaled);
+                out.push_str(&piece[number.len()..]);
+                at += 1;
+            }
+            None => out.push_str(piece),
+        }
+    }
+    (at > first).then_some(out)
+}
+
+/// The packet without the place of the subject: for a picture that was turned, where the old
+/// numbers say nothing and the EXIF block has lost them too.
+pub(super) fn without_subject(packet: &str) -> Result<String> {
+    let tokens = parse(packet)?;
+    let mut out = String::with_capacity(packet.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        match &tokens[i].kind {
+            Kind::Start { name, .. } if is_subject(name) => {
+                i = after_element(&tokens, i)?;
+                continue;
+            }
+            Kind::Start { name, attrs, empty } if attrs.iter().any(|a| is_subject(a.name)) => {
+                out.push('<');
+                out.push_str(name);
+                for a in attrs.iter().filter(|a| !is_subject(a.name)) {
+                    out.push_str(&format!(" {}={q}{}{q}", a.name, a.value, q = a.quote));
+                }
+                out.push_str(if *empty { "/>" } else { ">" });
+            }
+            _ => out.push_str(tokens[i].raw),
+        }
+        i += 1;
+    }
+    parse(&out)?;
+    Ok(out)
 }
 
 fn rewrite(packet: &str, edit: Edit) -> Result<String> {

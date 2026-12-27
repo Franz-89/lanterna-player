@@ -776,14 +776,17 @@ fn saved_choices_come_back() {
     saved.choices.audio = Choice {
         format: Format::Flac,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     saved.choices.picture = Choice {
         format: Format::WebP,
         quality: Quality::Small,
+        size: Default::default(),
     };
     saved.choices.video = Choice {
         format: Format::Opus,
         quality: Quality::High,
+        size: Default::default(),
     };
     saved.folder = Some(dir.path().join("out"));
     s.keep_convert(&saved);
@@ -852,4 +855,65 @@ fn a_folder_that_is_not_text_does_not_stop_the_save() {
     s.save(dir.path()).unwrap();
     let loaded = Settings::load(dir.path()).unwrap();
     assert_eq!((loaded.volume, loaded.convert_folder), (40, None));
+}
+
+#[test]
+fn saved_sizes_come_back() {
+    use crate::convert::{Saved, Size};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Settings::default();
+    assert_eq!(
+        [&s.convert_picture_size, &s.convert_video_size],
+        ["original", "original"]
+    );
+    let mut saved = Saved::default();
+    saved.choices.picture.size = Size::FullHd;
+    saved.choices.video.size = Size::Custom(800);
+    s.keep_convert(&saved);
+    s.save(dir.path()).unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!(loaded.convert_picture_size, "1080p");
+    assert_eq!(loaded.convert_video_size, "custom:800");
+    assert_eq!(loaded.convert_saved(), saved);
+    // The keys of an older version stay as that version reads them.
+    assert_eq!(loaded.convert_picture, "jpg:high");
+    assert_eq!(loaded.convert_video, "mp4:high");
+}
+
+#[test]
+fn settings_with_no_sizes_keep_the_original_one() {
+    use crate::convert::{Quality, Size};
+    let text = "convert_picture = \"png:small\"\nconvert_video = \"mkv:medium\"\n";
+    let (s, _) = Settings::parse_lenient(text, None).unwrap();
+    let choices = s.convert_saved().choices;
+    assert_eq!(
+        [choices.audio.size, choices.picture.size, choices.video.size],
+        [Size::Original; 3]
+    );
+    assert_eq!(choices.picture.quality, Quality::Small);
+}
+
+#[test]
+fn an_unreadable_size_is_the_original_one_and_is_kept() {
+    use crate::convert::{Format, Quality, Size};
+    let text = "convert_picture = \"jxl:high\"\nconvert_video = \"mkv:small\"\n\
+                convert_picture_size = \"custom:0\"\nconvert_video_size = \"custom:abc\"\n";
+    let (mut s, _) = Settings::parse_lenient(text, None).unwrap();
+    let mut saved = s.convert_saved();
+    assert_eq!(saved.choices.picture.size, Size::Original);
+    assert_eq!(saved.choices.video.size, Size::Original);
+    assert_eq!(saved.choices.video.format, Format::Mkv);
+    assert_eq!(saved.choices.video.quality, Quality::Small);
+    // A size changed rewrites its own key only: not the other size, nor a format it cannot read.
+    saved.choices.picture.size = Size::Hd;
+    s.keep_convert(&saved);
+    assert_eq!(s.convert_picture_size, "720p");
+    assert_eq!(s.convert_video_size, "custom:abc");
+    assert_eq!(s.convert_picture, "jxl:high");
+    assert_eq!(s.convert_video, "mkv:small");
+    // And a format changed leaves the sizes as they are written.
+    saved.choices.video.format = Format::Mp4;
+    s.keep_convert(&saved);
+    assert_eq!(s.convert_video, "mp4:small");
+    assert_eq!(s.convert_video_size, "custom:abc");
 }

@@ -1,5 +1,7 @@
 //! The formats a file can be converted to, and what is chosen for each kind of file.
 
+use super::size::Size;
+
 /// The kind of a file, which decides the formats it is offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -134,6 +136,16 @@ impl Format {
         !(self.lossless() || matches!((kind, self), (Kind::Picture | Kind::Video, Format::Gif)))
     }
 
+    /// Whether there is a size to choose when a file of `kind` becomes one of this format.
+    pub const fn has_size(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Audio => false,
+            Kind::Picture => true,
+            // The audio formats give only the sound of the video.
+            Kind::Video => self.is_video() || matches!(self, Format::Gif),
+        }
+    }
+
     /// The formats a file of `kind` can be converted to, in the order they are listed.
     pub const fn all_for(kind: Kind) -> &'static [Format] {
         use Format::*;
@@ -179,6 +191,17 @@ impl Quality {
 pub struct Choice {
     pub format: Format,
     pub quality: Quality,
+    pub size: Size,
+}
+
+impl Choice {
+    /// The size for files of `kind`: the original one where the format has none to choose.
+    pub const fn size_for(self, kind: Kind) -> Size {
+        match self.format.has_size(kind) {
+            true => self.size,
+            false => Size::Original,
+        }
+    }
 }
 
 /// One [`Choice`] for each kind of file.
@@ -213,6 +236,7 @@ impl Default for Choices {
         let choice = |format| Choice {
             format,
             quality: Quality::default(),
+            size: Size::default(),
         };
         Choices {
             audio: choice(Format::Mp3),

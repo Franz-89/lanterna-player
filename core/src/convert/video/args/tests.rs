@@ -1,11 +1,11 @@
 use super::*;
 use crate::cast::media::{AudioCodec, Container, Hdr, SubCodec, VideoCodec};
-use crate::convert::Quality;
-use crate::convert::plan::{Lane, Task, Work};
+use crate::convert::plan::{Lane, Plan, Task, Work, plan_media};
 use crate::convert::read::{Cover, DolbyVision, MediaFacts};
 use crate::convert::video::tests::{
-    AMF, MF, NONE, add_sound, add_subtitles, film, of_codec, of_size, picture, streams, work,
+    AMF, MF, NONE, add_sound, add_subtitles, caps, film, of_codec, of_size, picture, streams, work,
 };
+use crate::convert::{Choice, Quality, Size};
 use crate::media::encoders::{EncoderCaps, HwSupport};
 
 fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &EncoderCaps) -> VideoPlan {
@@ -330,4 +330,91 @@ fn what_reads_on_the_card_is_said_before_the_input() {
     let plan = plan(&film(), Format::Mp4, Quality::Medium, &AMF);
     assert_eq!(lines(&plan, Host::Windows, true).0, " -hwaccel d3d11va ");
     assert_eq!(lines(&plan, Host::Windows, false).0, "  ");
+}
+
+fn filters_of(facts: &MediaFacts, size: Size, encoders: &EncoderCaps) -> String {
+    let choice = Choice {
+        format: Format::Mp4,
+        quality: Quality::Medium,
+        size,
+    };
+    let Plan::Work(work) = plan_media(facts, choice, &caps(), encoders, None) else {
+        panic!("no work");
+    };
+    let line = lines(streams(&work), Host::Windows, false).1;
+    let filters = line.split(" -filter:v:0 ").nth(1).expect("filters");
+    filters.split(' ').next().unwrap().to_owned()
+}
+
+#[test]
+fn the_picture_is_scaled_after_its_colours_and_before_its_pixels() {
+    let mut facts = of_size(3840, 2160);
+    facts.video_facts.interlaced = true;
+    facts.video_facts.rotation = 90;
+    facts.video_facts.colour.range = Some("tv");
+    assert_eq!(
+        filters_of(&facts, Size::FullHd, &MF),
+        "bwdif=mode=send_frame,transpose=clock,crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,\
+         setparams=range=tv,\
+         scale=w='max(2,round(iw*1920/7680)*2)':h='max(2,round(ih*1920/7680)*2)'\
+         :flags=lanczos+accurate_rnd+full_chroma_int,\
+         setsar=r='if(lt(abs(sar-1),0.01),1,sar)':max=65535,\
+         scale=out_range=limited,format=nv12"
+    );
+}
+
+#[test]
+fn without_a_smaller_size_the_arguments_are_those_of_the_source() {
+    let mut facts = film();
+    facts.video_facts.colour.range = Some("tv");
+    for encoders in [&AMF, &MF, &NONE] {
+        let original = filters_of(&facts, Size::Original, encoders);
+        assert!(!original.contains("scale=w"), "{original}");
+        assert_eq!(filters_of(&facts, Size::FullHd, encoders), original);
+    }
+}
+
+#[test]
+fn the_matrix_of_rgb_is_that_of_the_new_size() {
+    let mut facts = film();
+    facts.video_facts.colour.rgb = true;
+    let said = |size| filters_of(&facts, size, &AMF);
+    assert!(said(Size::Original).contains("out_color_matrix=bt709"));
+    assert!(said(Size::Custom(640)).contains("out_color_matrix=smpte170m"));
+}
+
+#[test]
+fn a_sphere_is_made_smaller_under_a_piece_of_itself_which_keeps_its_mark() {
+    let mut facts = of_size(3840, 1920);
+    facts.video_facts.spherical = true;
+    let said = filters_of(&facts, Size::FullHd, &AMF);
+    assert!(
+        said.ends_with(
+            "format=yuv420p,split[large][copy];[copy]\
+             scale=w='max(2,round(iw*1920/7680)*2)':h='max(2,round(ih*1920/7680)*2)'\
+             :flags=lanczos+accurate_rnd+full_chroma_int[small];\
+             [large]crop=w='max(2,round(iw*1920/7680)*2)':h='max(2,round(ih*1920/7680)*2)':x=0:y=0[under];\
+             [under][small]overlay=format=yuv420,format=nv12"
+        ),
+        "{said}"
+    );
+    // Not made smaller, it is as before.
+    assert_eq!(
+        filters_of(&facts, Size::Uhd, &AMF),
+        filters_of(&facts, Size::Original, &AMF)
+    );
+}
+
+/// The filters see a turned picture upright, so no side of it is given by the sizes the file holds.
+#[test]
+fn the_piece_a_turned_sphere_is_laid_over_has_the_sides_of_what_the_filters_see() {
+    let mut facts = of_size(3840, 1920);
+    facts.video_facts.spherical = true;
+    let flat = filters_of(&facts, Size::Custom(320), &AMF);
+    for rotation in [90, 270] {
+        facts.video_facts.rotation = rotation;
+        let said = filters_of(&facts, Size::Custom(320), &AMF);
+        let crop = "crop=w='max(2,round(iw*320/7680)*2)':h='max(2,round(ih*320/7680)*2)':x=0:y=0";
+        assert!(said.contains(crop) && flat.contains(crop), "{said}");
+    }
 }

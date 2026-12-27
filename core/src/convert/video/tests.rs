@@ -5,7 +5,7 @@ use crate::cast::media::SubCodec;
 use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
 use crate::convert::plan::plan_media;
 use crate::convert::read::{AudioFacts, Cover, DolbyVision, Reader, VideoFacts};
-use crate::convert::{Capabilities, Failure, Quality, libmpv, paths};
+use crate::convert::{Capabilities, Failure, Quality, Size, libmpv, paths};
 use crate::engine::mpv::MpvLib;
 use crate::media::encoders::{Host, HwSupport};
 
@@ -142,7 +142,16 @@ pub(super) fn of_size(width: u32, height: u32) -> MediaFacts {
 }
 
 fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &EncoderCaps) -> Plan {
-    plan_video(facts, Choice { format, quality }, &caps(), encoders)
+    plan_video(
+        facts,
+        Choice {
+            format,
+            quality,
+            size: Default::default(),
+        },
+        &caps(),
+        encoders,
+    )
 }
 
 pub(super) fn work(
@@ -289,6 +298,7 @@ fn video_toolbox_is_left_alone_where_it_takes_no_level_of_quality() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::High,
+        size: Default::default(),
     };
     let mac = NONE.with(HwEncoder::VideoToolbox, HwSupport::FULL);
     let on_intel = plan_on(&facts, choice, &caps(), &mac, false);
@@ -405,6 +415,7 @@ fn the_reason_is_given_for_each_refusal() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     for left_out in ["mp4", "aac"] {
         assert_eq!(
@@ -500,6 +511,8 @@ fn the_encoder_is_told_what_it_needs_of_the_picture() {
             pixels_per_second: 1921 * 1079 * 24,
             width: 1920,
             height: 1078,
+            decoded: (1920, 1078),
+            scale: None,
             rotation: 90,
             deinterlace: Deinterlace::Every,
             hdr: Hdr::Sdr,
@@ -541,6 +554,7 @@ fn a_video_whose_picture_was_not_seen_is_only_copied() {
     let choice = Choice {
         format: Format::Flac,
         quality: Quality::High,
+        size: Default::default(),
     };
     let caps = Capabilities::from_lists(" A....D flac  FLAC\n", "  E flac  FLAC\n");
     let sound = plan_media(&facts, choice, &caps, &AMF, None).of_unseen();
@@ -1185,6 +1199,7 @@ fn pixels_that_cannot_be_changed_go_to_an_encoder_that_takes_them() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     assert_eq!(
         plan_video(&facts, choice, &caps_without("libsvtav1"), &AMF),
@@ -1271,7 +1286,16 @@ fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
         phone.video_facts.extension = extension.into();
         for encoders in [&AMF, &NONE] {
             for (quality, stays) in [(Quality::High, true), (Quality::Medium, false)] {
-                let plan = plan_video(&phone, Choice { format, quality }, &caps(), encoders);
+                let plan = plan_video(
+                    &phone,
+                    Choice {
+                        format,
+                        quality,
+                        size: Default::default(),
+                    },
+                    &caps(),
+                    encoders,
+                );
                 let skipped = plan == Plan::Skip(Skip::SameFormat);
                 assert_eq!(skipped, stays, "{format:?} {quality:?}");
             }
@@ -1312,7 +1336,16 @@ fn svt_av1_works_as_much_at_once_as_the_memory_allows() {
     };
     let plan = |format, encoders, caps: &Capabilities| {
         let quality = Quality::Medium;
-        plan_video(&facts, Choice { format, quality }, caps, encoders)
+        plan_video(
+            &facts,
+            Choice {
+                format,
+                quality,
+                size: Default::default(),
+            },
+            caps,
+            encoders,
+        )
     };
     let level = |caps: &Capabilities| match plan(Format::WebM, &NONE, caps) {
         Plan::Work(work) => {
@@ -1421,7 +1454,16 @@ fn a_sound_track_nothing_reads_is_left_out() {
     let mut caps = caps();
     caps.decoders = ["aac", "h264"].map(String::from).into();
     let plan = |facts: &MediaFacts, format, quality| {
-        plan_video(facts, Choice { format, quality }, &caps, &AMF)
+        plan_video(
+            facts,
+            Choice {
+                format,
+                quality,
+                size: Default::default(),
+            },
+            &caps,
+            &AMF,
+        )
     };
     let mut two = film();
     add_sound(&mut two, Other("ac4".into()), "ac4");
@@ -1456,4 +1498,216 @@ fn a_sound_track_nothing_reads_is_left_out() {
         kept(plan(&matroska, Format::Mp4, Quality::High)),
         (2, vec![])
     );
+}
+
+/// The plan of `facts` into `format` at `quality`, asked in `size`.
+fn sized(
+    facts: &MediaFacts,
+    format: Format,
+    quality: Quality,
+    size: Size,
+    encoders: &EncoderCaps,
+) -> Plan {
+    let choice = Choice {
+        format,
+        quality,
+        size,
+    };
+    plan_media(facts, choice, &caps(), encoders, None)
+}
+
+#[track_caller]
+fn sized_work(
+    facts: &MediaFacts,
+    format: Format,
+    quality: Quality,
+    size: Size,
+    encoders: &EncoderCaps,
+) -> Work {
+    match sized(facts, format, quality, size, encoders) {
+        Plan::Work(work) => work,
+        other => panic!("{size:?}: no work: {other:?}"),
+    }
+}
+
+#[track_caller]
+fn encoded_to(facts: &MediaFacts, size: Size) -> (u32, u32) {
+    let work = sized_work(facts, Format::Mp4, Quality::High, size, &AMF);
+    let encode = streams(&work).encoded().expect("encoded").clone();
+    (encode.width, encode.height)
+}
+
+/// An MP4 with a picture of `width` x `height` in HEVC, which High copies, and AAC sound.
+fn phone(width: u32, height: u32) -> MediaFacts {
+    let mut facts = of_codec(VideoCodec::Hevc);
+    facts.media.container = Container::Mp4;
+    facts.video_facts.extension = "mp4".into();
+    picture(&mut facts).width = width;
+    picture(&mut facts).height = height;
+    facts
+}
+
+#[test]
+fn a_video_larger_than_the_size_is_encoded_at_high_and_keeps_its_sound() {
+    let facts = phone(3840, 2160);
+    let work = sized_work(&facts, Format::Mp4, Quality::High, Size::FullHd, &AMF);
+    let plan = streams(&work);
+    let encode = plan.encoded().unwrap();
+    assert_eq!((encode.width, encode.height), (1920, 1080));
+    assert!(matches!(plan.audio[..], [AudioAction::Copy { .. }]));
+    // Within the size already: as with the original one.
+    let within = phone(1920, 1080);
+    let skipped = Plan::Skip(Skip::SameFormat);
+    assert_eq!(
+        sized(&within, Format::Mp4, Quality::High, Size::FullHd, &AMF),
+        skipped
+    );
+    assert_eq!(
+        sized(&facts, Format::Mp4, Quality::High, Size::Original, &AMF),
+        skipped
+    );
+    assert_eq!(
+        sized(&facts, Format::Mp4, Quality::High, Size::Uhd, &AMF),
+        skipped
+    );
+}
+
+#[test]
+fn the_size_is_of_the_longest_side_as_seen() {
+    assert_eq!(encoded_to(&phone(2160, 3840), Size::FullHd), (1080, 1920));
+    let upright = phone(1080, 1920);
+    assert_eq!(
+        sized(&upright, Format::Mp4, Quality::High, Size::FullHd, &AMF),
+        Plan::Skip(Skip::SameFormat)
+    );
+    // Sizes are those the file holds, before the picture is turned.
+    let mut turned = phone(3840, 2160);
+    turned.video_facts.rotation = 90;
+    assert_eq!(encoded_to(&turned, Size::FullHd), (1920, 1080));
+}
+
+#[test]
+fn a_picture_whose_pixels_are_not_square_is_measured_as_seen() {
+    // 1440 x 1080 shown as 1920 x 1080.
+    let mut facts = phone(1440, 1080);
+    facts.video_facts.pixel_aspect = Some(13_333);
+    assert_eq!(
+        sized(&facts, Format::Mp4, Quality::High, Size::FullHd, &AMF),
+        Plan::Skip(Skip::SameFormat)
+    );
+    assert_eq!(encoded_to(&facts, Size::Hd), (960, 720));
+    // 720 x 576 shown as 1024 x 576.
+    let mut facts = phone(720, 576);
+    facts.video_facts.pixel_aspect = Some(14_222);
+    assert_eq!(encoded_to(&facts, Size::Custom(640)), (450, 360));
+}
+
+#[test]
+fn a_side_that_is_odd_is_cut_and_one_that_would_vanish_is_two() {
+    assert_eq!(encoded_to(&phone(1921, 1081), Size::FullHd), (1920, 1080));
+    assert_eq!(encoded_to(&phone(1001, 563), Size::Custom(640)), (640, 360));
+    let work = sized_work(
+        &phone(4000, 4),
+        Format::Mp4,
+        Quality::High,
+        Size::Custom(320),
+        &NONE,
+    );
+    let encode = streams(&work).encoded().unwrap();
+    assert_eq!((encode.width, encode.height), (320, 2));
+}
+
+#[test]
+fn sound_formats_take_no_notice_of_the_size() {
+    let facts = phone(3840, 2160);
+    for format in [Format::M4a, Format::Flac, Format::Wav] {
+        let of = |size| sized(&facts, format, Quality::High, size, &NONE);
+        assert_eq!(of(Size::Hd), of(Size::Original), "{format:?}");
+    }
+}
+
+#[test]
+fn what_follows_the_encoder_goes_by_the_new_size() {
+    // Too large for H.264 until it is made smaller.
+    let facts = phone(7680, 4320);
+    let of = |size| sized_work(&facts, Format::Mp4, Quality::Medium, size, &AMF);
+    let whole = of(Size::Original);
+    let small = of(Size::FullHd);
+    assert_eq!(word(&Plan::Work(whole)), "hevc_amf");
+    let encode = streams(&small).encoded().unwrap();
+    assert_eq!(word(&Plan::Work(small.clone())), "h264_amf");
+    assert_eq!(encode.pixels_per_second, 1920 * 1080 * 24);
+    // Reading it is what it was: the decoder of the card and the lane.
+    assert!(encode.above_1080p());
+    // The same without the card: the memory is that of a small picture, and of reading a large one.
+    let memory = |facts: &MediaFacts, size| {
+        let work = sized_work(facts, Format::Mp4, Quality::Medium, size, &NONE);
+        streams(&work).encoded().unwrap().threads.unwrap().memory
+    };
+    let small = memory(&facts, Size::FullHd);
+    assert!(small < memory(&facts, Size::Original), "{small}");
+    assert!(
+        small > memory(&phone(1920, 1080), Size::Original),
+        "{small}"
+    );
+}
+
+#[test]
+fn the_cap_and_the_guess_of_the_bytes_shrink_with_the_area() {
+    // A quarter of the side is a sixteenth of the area, whose power of 3/4 is an eighth.
+    let mut facts = phone(7680, 4320);
+    facts.video_facts.bitrate = Some(16_000_000);
+    facts.bytes = 80_000_000;
+    let work = sized_work(&facts, Format::Mp4, Quality::High, Size::FullHd, &NONE);
+    let encode = streams(&work).encoded().unwrap();
+    assert_eq!(encode.source_bitrate, Some(2_000_000));
+    assert_eq!(work.bytes, Some(3_750_000));
+    // Where the cap says nothing, the share of the source shrinks too.
+    facts.media.duration = None;
+    let work = sized_work(&facts, Format::Mp4, Quality::High, Size::FullHd, &NONE);
+    assert_eq!(work.bytes, Some(10_000_000));
+}
+
+#[test]
+fn a_picture_the_scaler_cannot_take_keeps_its_size_and_says_so() {
+    let mut facts = phone(3840, 2160);
+    facts.video_facts.colour.unscaled = true;
+    facts.video_facts.pixel_format = Some("yuv420p10".into());
+    let asked = |format, quality| sized_work(&facts, format, quality, Size::FullHd, &NONE);
+    let copied = asked(Format::Mkv, Quality::High);
+    assert_eq!(word(&Plan::Work(copied.clone())), "copy");
+    assert!(copied.lost.contains(&Loss::Size));
+    let encoded = asked(Format::Mkv, Quality::Medium);
+    let encode = streams(&encoded).encoded().unwrap();
+    assert_eq!((encode.width, encode.height), (3840, 2160));
+    assert!(encoded.lost.contains(&Loss::Size));
+    // Already within the size, nothing is lost.
+    let within = sized_work(&facts, Format::Mkv, Quality::High, Size::Uhd, &NONE);
+    assert!(!within.lost.contains(&Loss::Size));
+    // One whose odd side alone is past the size would not be made smaller either.
+    let mut odd = phone(1921, 1080);
+    odd.video_facts.colour.unscaled = true;
+    odd.video_facts.pixel_format = Some("yuv420p10".into());
+    let cut = sized_work(&odd, Format::Mkv, Quality::Medium, Size::FullHd, &NONE);
+    assert!(!cut.lost.contains(&Loss::Size));
+    // Nor can one that has no base under Dolby Vision, which only a copy keeps.
+    let mut facts = dolby(5, false);
+    picture(&mut facts).width = 3840;
+    picture(&mut facts).height = 2160;
+    let work = sized_work(&facts, Format::Mkv, Quality::High, Size::FullHd, &NONE);
+    assert_eq!(word(&Plan::Work(work.clone())), "copy");
+    assert!(work.lost.contains(&Loss::Size));
+}
+
+#[test]
+fn a_picture_of_no_known_size_is_as_before() {
+    let facts = phone(0, 0);
+    for size in [Size::Original, Size::FullHd] {
+        assert_eq!(
+            sized(&facts, Format::Mp4, Quality::High, size, &AMF),
+            Plan::Skip(Skip::SameFormat)
+        );
+        let refused = sized(&facts, Format::Mp4, Quality::Medium, size, &AMF);
+        assert!(matches!(refused, Plan::Refuse(Refusal::Unreadable(_))));
+    }
 }

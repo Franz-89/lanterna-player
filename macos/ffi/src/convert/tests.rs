@@ -34,11 +34,16 @@ fn settings() -> Settings {
 
 impl Bench {
     fn new(settings: Settings) -> Bench {
+        Bench::with_tools("no-libmpv".to_owned(), None, settings)
+    }
+
+    /// A converter with the libmpv at `mpv` and this `ffmpeg`.
+    fn with_tools(mpv: String, ffmpeg: Option<String>, settings: Settings) -> Bench {
         let dir = tempfile::tempdir().expect("a folder");
         let host = Arc::new(Host::default());
         let converter = Converter::new(
-            "no-libmpv".to_owned(),
-            None,
+            mpv,
+            ffmpeg,
             path_string(dir.path()),
             settings,
             Arc::clone(&host) as Arc<dyn ConvertHost>,
@@ -182,12 +187,79 @@ fn a_screen_reader_presses_a_part_by_its_id() {
     assert!(!bench.converter.press("part Gone".to_owned()).taken);
 }
 
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// The parts of the size have ids of their own, and a size pressed is kept.
+#[test]
+fn a_size_pressed_is_chosen_and_kept() {
+    let tool = |variable: &str, usual: &str| {
+        let path = std::env::var(variable).unwrap_or_else(|_| usual.to_owned());
+        let there = Path::new(&path).exists();
+        if !there {
+            eprintln!("skipping: nothing at {path} (set {variable})");
+        }
+        there.then_some(path)
+    };
+    let mpv = tool("LANTERNA_MPV_DLL", "/opt/homebrew/lib/libmpv.2.dylib");
+    let ffmpeg = tool("LANTERNA_TEST_FFMPEG", "/opt/homebrew/bin/ffmpeg");
+    let (Some(mpv), Some(ffmpeg)) = (mpv, ffmpeg) else {
+        return;
+    };
+    let bench = Bench::with_tools(mpv, Some(ffmpeg), settings());
+    let picture = bench.file("photo.png");
+    // A picture of one pixel.
+    std::fs::write(&picture, PNG).expect("a picture");
+    bench.converter.open(Some(picture), 700.0, false);
+    bench.until(|scene| part(scene, "part Size(Picture, 0)").is_some());
+    assert!(
+        bench
+            .converter
+            .press("part Size(Picture, 4)".to_owned())
+            .taken
+    );
+    let larger = "part SizeStep(Picture, true)";
+    assert!(bench.converter.focus_part(larger.to_owned()));
+    assert!(bench.converter.press(larger.to_owned()).taken);
+    let scene = bench.scene();
+    assert_eq!(scene.focus, None);
+    assert!(part(&scene, "part SizeStep(Picture, false)").is_some());
+    // The line a step moves, by the block that writes it. No texts are handed over here: it
+    // reads as its id.
+    let side = ConvertSide {
+        id: "block SizeLongest(Picture)".to_owned(),
+        text: "convert_size_longest".to_owned(),
+    };
+    assert_eq!(scene.custom_sides, [side]);
+    let kept = bench.converter.keep(settings());
+    assert_eq!(kept.convert_picture_size, "custom:1920");
+    assert_eq!(kept.convert_video_size, "original");
+}
+
+#[test]
+fn only_a_line_that_moved_is_said() {
+    let side = |id: &str, text: &str| ConvertSide {
+        id: id.to_owned(),
+        text: text.to_owned(),
+    };
+    let before = vec![side("a", "1600"), side("b", "800")];
+    let after = vec![side("a", "1920"), side("b", "800"), side("c", "320")];
+    assert_eq!(convert_newly_said(before, after), ["1920"]);
+}
+
 #[test]
 fn every_saved_choice_reaches_the_session_and_comes_back() {
     let mut kept = settings();
     kept.convert_audio = "wav:small".to_owned();
     kept.convert_picture = "png:medium".to_owned();
     kept.convert_video = "mkv:small".to_owned();
+    kept.convert_picture_size = "1080p".to_owned();
+    kept.convert_video_size = "custom:800".to_owned();
     kept.convert_folder = Some("/music/out".to_owned());
     let bench = Bench::new(kept.clone());
     let back = bench.converter.keep(kept.clone());
@@ -209,6 +281,10 @@ fn every_saved_choice_reaches_the_session_and_comes_back() {
             &kept.convert_picture,
             &kept.convert_video
         )
+    );
+    assert_eq!(
+        (&back.convert_picture_size, &back.convert_video_size),
+        (&kept.convert_picture_size, &kept.convert_video_size)
     );
 }
 

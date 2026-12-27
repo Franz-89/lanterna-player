@@ -87,7 +87,11 @@ impl Bench {
 }
 
 fn choice(format: Format, quality: Quality) -> Choice {
-    Choice { format, quality }
+    Choice {
+        format,
+        quality,
+        size: Default::default(),
+    }
 }
 
 fn running() -> AtomicBool {

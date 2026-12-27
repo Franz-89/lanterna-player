@@ -112,6 +112,9 @@ pub struct VideoFacts {
     pub interlaced: bool,
     /// Degrees clockwise the picture is turned by to be shown: 0, 90, 180 or 270.
     pub rotation: u16,
+    /// The width of a pixel of the main video in ten-thousandths of its height, before any turn;
+    /// `None` when its pixels are square or nothing says.
+    pub pixel_aspect: Option<u32>,
     /// Fonts attached to a Matroska file.
     pub attachments: usize,
     /// The file says its picture is a sphere.
@@ -520,6 +523,11 @@ impl Load<'_> {
                 let side = |name| param(name).parse().unwrap_or(0);
                 (picture.width, picture.height) = (side("w"), side("h"));
             }
+            // What the track says, else what the decoded picture does.
+            let par = picture
+                .and_then(|t| t.get("demux-par"))
+                .and_then(MpvNode::as_f64);
+            video_facts.pixel_aspect = pixel_aspect(par.or_else(|| param("par").parse().ok()));
             video_facts.peak_nits = param("max-luma")
                 .parse::<f64>()
                 .ok()
@@ -669,6 +677,13 @@ impl Load<'_> {
         while self.mpv.wait_event(Duration::ZERO) != MpvEvent::None {}
         self.mpv.set_property_string("aid", "auto").is_ok()
     }
+}
+
+/// See [`VideoFacts::pixel_aspect`].
+fn pixel_aspect(par: Option<f64>) -> Option<u32> {
+    let par = par.filter(|par| par.is_finite() && *par > 0.0)?;
+    // A cast from `f64` stops at the largest number instead of wrapping.
+    Some((par * 10_000.0).round() as u32).filter(|&par| par != 0 && par != 10_000)
 }
 
 /// What the name of the file and its container say beyond what mpv does.

@@ -29,6 +29,8 @@ pub(crate) fn part_code(part: Part) -> i32 {
         Part::Again => 8,
         Part::Format(kind, i) => 100 + group(kind) * 100 + at(i),
         Part::Quality(kind, i) => 500 + group(kind) * 100 + at(i),
+        Part::Size(kind, i) => 800 + group(kind) * 10 + at(i),
+        Part::SizeStep(kind, larger) => 850 + group(kind) * 10 + i32::from(larger),
         Part::Failure(i) => 1000 + at(i),
     }
 }
@@ -62,6 +64,8 @@ pub(crate) fn block_code(id: BlockId) -> i32 {
         BlockId::GroupNote(kind) => 30 + group(kind),
         BlockId::SoundOnly(kind) => 40 + group(kind),
         BlockId::Quality(kind) => 50 + group(kind),
+        BlockId::Size(kind) => 60 + group(kind),
+        BlockId::SizeLongest(kind) => 70 + group(kind),
         BlockId::Warning(loss) => 100 + loss as i32,
         BlockId::Lost(loss) => 200 + loss as i32,
     }
@@ -86,6 +90,11 @@ fn part_id(part: Part) -> String {
     match part {
         Part::Format(kind, i) => format!("ConvertFormat{}{i}", group(kind)),
         Part::Quality(kind, i) => format!("ConvertQuality{}{i}", group(kind)),
+        Part::Size(kind, i) => format!("ConvertSize{}{i}", group(kind)),
+        Part::SizeStep(kind, larger) => {
+            let way = if larger { "Larger" } else { "Smaller" };
+            format!("ConvertSize{way}{}", group(kind))
+        }
         Part::Failure(i) => format!("ConvertFailure{i}"),
         other => format!("Convert{other:?}"),
     }

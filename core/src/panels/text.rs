@@ -74,6 +74,7 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         Loss::SoundTracks => "convert_lost_sound_tracks",
         Loss::Alpha => "convert_lost_alpha",
         Loss::Damaged => "convert_lost_damaged",
+        Loss::Size => "convert_lost_size",
     }
 }
 
@@ -141,6 +142,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_lost_metadata",
         "convert_lost_other_videos",
         "convert_lost_picture_subtitles",
+        "convert_lost_size",
         "convert_lost_sound_tracks",
         "convert_lost_subtitle_style",
         "convert_lost_subtitles",
@@ -161,6 +163,12 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_quality",
         "convert_save_in",
         "convert_show_folder",
+        "convert_size",
+        "convert_size_custom",
+        "convert_size_larger",
+        "convert_size_longest",
+        "convert_size_original",
+        "convert_size_smaller",
         "convert_skipped",
         "convert_small",
         "convert_sound_only",

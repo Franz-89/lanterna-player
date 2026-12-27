@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::convert::{
     Choice, Destination, Failure, Format, Group, Kind, Loss, Phase, Progress, Quality, Refusal,
-    Summary, View, Warning,
+    Size, Summary, View, Warning,
 };
 use crate::panels::tests::{set_language, setting, t, t_in};
 use crate::panels::text::text_ids;
@@ -39,6 +39,7 @@ fn group(kind: Kind, count: usize, format: Format) -> Group {
         choice: Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         },
         waiting: false,
         copied: 0,
@@ -845,7 +846,8 @@ fn loss_after(loss: Option<Loss>) -> Option<Loss> {
         Data => Some(SoundTracks),
         SoundTracks => Some(Alpha),
         Alpha => Some(Damaged),
-        Damaged => None,
+        Damaged => Some(Size),
+        Size => None,
     }
 }
 
@@ -1204,5 +1206,265 @@ fn a_folder_lent_by_the_portal_is_shown_by_its_name() {
         ("/home/anna/Music", "/home/anna/Music"),
     ] {
         assert_eq!(sections::shown_folder(Path::new(path)), shown);
+    }
+}
+
+#[test]
+fn a_file_that_keeps_its_size_is_said_in_words() {
+    let mut view = choosing();
+    view.warnings = vec![Warning {
+        loss: Loss::Size,
+        files: 2,
+    }];
+    assert_eq!(says(&panel(view), "Kept at their own size: 2"), 1);
+}
+
+/// A panel of one group of this kind, format and size.
+fn sized(kind: Kind, format: Format, size: Size) -> View {
+    let mut group = group(kind, 1, format);
+    group.choice.size = size;
+    View {
+        groups: vec![group],
+        warnings: Vec::new(),
+        ..choosing()
+    }
+}
+
+fn pictures(size: Size) -> View {
+    sized(Kind::Picture, Format::Png, size)
+}
+
+fn size_buttons(panel: &ConvertPanel) -> Vec<PartView> {
+    panel
+        .parts()
+        .into_iter()
+        .filter(|p| matches!(p.part, Part::Size(..)))
+        .collect()
+}
+
+fn size_steps(panel: &ConvertPanel) -> Vec<PartView> {
+    panel
+        .parts()
+        .into_iter()
+        .filter(|p| matches!(p.part, Part::SizeStep(..)))
+        .collect()
+}
+
+fn longest_line(panel: &ConvertPanel) -> Option<Block> {
+    panel
+        .blocks()
+        .into_iter()
+        .find(|b| matches!(b.id, BlockId::SizeLongest(_)))
+}
+
+#[test]
+fn pictures_and_videos_have_a_row_of_sizes() {
+    for (kind, format) in [
+        (Kind::Picture, Format::Png),
+        (Kind::Picture, Format::Jpg),
+        (Kind::Video, Format::Mp4),
+        (Kind::Video, Format::Gif),
+    ] {
+        let panel = panel(sized(kind, format, Size::Original));
+        let texts: Vec<_> = size_buttons(&panel).into_iter().map(|p| p.text).collect();
+        assert_eq!(texts, ["Original", "4K", "1080p", "720p", "Custom"]);
+        assert_eq!(says(&panel, "Size"), 1);
+        assert_eq!(longest_line(&panel), None);
+        assert_eq!(size_steps(&panel), []);
+    }
+    for (kind, format) in [(Kind::Audio, Format::Mp3), (Kind::Video, Format::Mp3)] {
+        let panel = panel(sized(kind, format, Size::Hd));
+        assert_eq!(size_buttons(&panel), [], "{kind:?} {format:?}");
+        assert_eq!(says(&panel, "Size"), 0);
+        assert_eq!(longest_line(&panel), None);
+    }
+}
+
+#[test]
+fn the_size_chosen_says_its_longest_side() {
+    for (size, chosen, line) in [
+        (Size::Original, 0, None),
+        (Size::Uhd, 1, Some("Longest side: 3840 px")),
+        (Size::FullHd, 2, Some("Longest side: 1920 px")),
+        (Size::Hd, 3, Some("Longest side: 1280 px")),
+        // The same pixels as 1080p, but asked for as Custom.
+        (Size::Custom(1920), 4, Some("Longest side: 1920 px")),
+    ] {
+        let panel = panel(pictures(size));
+        for (i, p) in size_buttons(&panel).iter().enumerate() {
+            assert_eq!(p.selected, Some(i == chosen), "{size:?} {p:?}");
+        }
+        assert_eq!(longest_line(&panel).map(|b| b.text).as_deref(), line);
+        let custom = matches!(size, Size::Custom(_));
+        assert_eq!(size_steps(&panel).len(), if custom { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn the_steps_of_custom_stand_beside_its_line_and_stop_at_its_ends() {
+    for (longest, smaller, larger) in [(320, false, true), (1600, true, true), (7680, true, false)]
+    {
+        let panel = panel(pictures(Size::Custom(longest)));
+        let steps = size_steps(&panel);
+        assert_eq!(steps[0].part, Part::SizeStep(Kind::Picture, false));
+        assert_eq!(steps[1].part, Part::SizeStep(Kind::Picture, true));
+        assert_eq!([&steps[0].text, &steps[1].text], ["−", "+"]);
+        assert_eq!([steps[0].enabled, steps[1].enabled], [smaller, larger]);
+        assert_eq!(steps[0].selected, None);
+        let line = longest_line(&panel).unwrap();
+        assert_eq!(line.rect.y, steps[0].rect.y);
+        assert!(steps[0].rect.right() <= line.rect.x);
+        assert!(line.rect.right() <= steps[1].rect.x);
+    }
+}
+
+#[test]
+fn a_size_clicked_gives_its_outcome() {
+    let kind = Kind::Picture;
+    let mut panel = panel(pictures(Size::Original));
+    for (i, size) in [
+        Size::Original,
+        Size::Uhd,
+        Size::FullHd,
+        Size::Hd,
+        Size::Custom(1600),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(panel.click(Part::Size(kind, i)), Outcome::Size(kind, size));
+    }
+    // Custom starts from the size of now, and pressed again changes nothing.
+    for (now, custom) in [(Size::Uhd, 3840), (Size::Custom(800), 800)] {
+        panel.update(pictures(now));
+        let outcome = panel.click(Part::Size(kind, 4));
+        assert_eq!(outcome, Outcome::Size(kind, Size::Custom(custom)));
+    }
+    let smaller = panel.click(Part::SizeStep(kind, false));
+    assert_eq!(smaller, Outcome::Size(kind, Size::Custom(640)));
+    let larger = panel.click(Part::SizeStep(kind, true));
+    assert_eq!(larger, Outcome::Size(kind, Size::Custom(1024)));
+}
+
+#[test]
+fn arrows_move_between_sizes_and_tab_reaches_the_steps() {
+    let kind = Kind::Picture;
+    let mut panel = panel(pictures(Size::Hd));
+    assert!(panel.focus_part(Part::Size(kind, 3)));
+    assert_eq!(panel.key(PanelKey::Left), Outcome::Size(kind, Size::FullHd));
+    assert_eq!(panel.focus, Part::Size(kind, 2));
+    panel.key(PanelKey::Right);
+    assert_eq!(
+        panel.key(PanelKey::Right),
+        Outcome::Size(kind, Size::Custom(1280))
+    );
+    assert_eq!(panel.key(PanelKey::Right), Outcome::None);
+    assert_eq!(panel.focus, Part::Size(kind, 4));
+    panel.update(pictures(Size::Custom(1280)));
+    tab(&mut panel);
+    assert_eq!(panel.focus, Part::SizeStep(kind, false));
+    tab(&mut panel);
+    assert_eq!(panel.focus, Part::SizeStep(kind, true));
+}
+
+#[test]
+fn a_step_keeps_the_focus_when_it_reaches_the_end_of_the_list() {
+    let kind = Kind::Picture;
+    for (from, larger, end) in [(5120, true, 7680), (480, false, 320)] {
+        let step = Part::SizeStep(kind, larger);
+        let mut panel = panel(pictures(Size::Custom(from)));
+        assert!(panel.focus_part(step));
+        let outcome = panel.key(PanelKey::Activate);
+        assert_eq!(outcome, Outcome::Size(kind, Size::Custom(end)));
+        panel.update(pictures(Size::Custom(end)));
+        assert_eq!(panel.focus, step);
+        assert_eq!(panel.key(PanelKey::Activate), Outcome::None);
+        // From there Tab goes on.
+        tab(&mut panel);
+        assert_ne!(panel.focus, step);
+    }
+}
+
+#[test]
+fn the_sizes_are_named_with_their_group() {
+    let panel = panel(sized(Kind::Video, Format::Mp4, Size::Custom(1600)));
+    let size = part(&panel, Part::Size(Kind::Video, 2));
+    assert_eq!(size.name, "Video (1), Size, 1080p");
+    let step = |larger| part(&panel, Part::SizeStep(Kind::Video, larger)).name;
+    let smaller = "Video (1), Size, Smaller, Longest side: 1280 px";
+    assert_eq!(step(false), smaller);
+    let larger = "Video (1), Size, Larger, Longest side: 1920 px";
+    assert_eq!(step(true), larger);
+    // At an end there is no side to lead to: the one of now is said.
+    let panel = self::panel(sized(Kind::Video, Format::Mp4, Size::Custom(7680)));
+    let name = part(&panel, Part::SizeStep(Kind::Video, true)).name;
+    assert_eq!(name, "Video (1), Size, Larger, Longest side: 7680 px");
+}
+
+#[test]
+fn a_step_of_custom_has_its_new_side_said_once() {
+    let kind = Kind::Picture;
+    let mut panel = panel(pictures(Size::Custom(1920)));
+    let mut said = |view: View| {
+        let before = panel.custom_sides();
+        panel.update(view);
+        newly_said(&before, &panel.custom_sides())
+    };
+    let smaller = vec!["Longest side: 1600 px".to_owned()];
+    assert_eq!(said(pictures(Size::Custom(1600))), smaller);
+    // The same view again says nothing, and neither does anything that leaves the side as it was.
+    assert_eq!(said(pictures(Size::Custom(1600))), Vec::<String>::new());
+    // Another choice says itself: its button is the one that is pressed.
+    for size in [Size::FullHd, Size::Custom(1920), Size::Original] {
+        assert_eq!(said(pictures(size)), Vec::<String>::new(), "{size:?}");
+    }
+    assert_eq!(
+        panel.custom_sides(),
+        Vec::<(BlockId, String)>::new(),
+        "{kind:?}"
+    );
+}
+
+#[test]
+fn the_sizes_fit_in_every_language() {
+    let narrowest = PlaylistPanel::width_for(200.0);
+    for (code, _) in UI_LANGUAGES {
+        for width in [SETTINGS_W, narrowest] {
+            let texts = texts();
+            set_language(code);
+            let view = pictures(Size::Custom(7680));
+            let panel = ConvertPanel::new(view, width, HEIGHT, texts);
+            let mut parts = size_buttons(&panel);
+            for p in &parts {
+                assert!(p.rect.w >= natural(&p.text), "{code} {width} {p:?}");
+            }
+            parts.extend(size_steps(&panel));
+            let mut rects: Vec<_> = parts.iter().map(|p| p.rect).collect();
+            let line = longest_line(&panel).unwrap();
+            rects.push(line.rect);
+            for (i, a) in rects.iter().enumerate() {
+                assert!(a.x >= SETTINGS_PAD, "{code} {width} {a:?}");
+                assert!(a.right() <= width - SETTINGS_PAD + 0.01, "{code} {a:?}");
+                for b in &rects[i + 1..] {
+                    let apart = a.right() <= b.x + 0.01
+                        || b.right() <= a.x + 0.01
+                        || a.bottom() <= b.y + 0.01
+                        || b.bottom() <= a.y + 0.01;
+                    assert!(apart, "{code} {width} {a:?} {b:?}");
+                }
+            }
+            // A line is cut where it does not fit: else it is wrapped, as tall as it needs.
+            match line.kind {
+                BlockKind::Line => assert!(
+                    line.rect.w >= natural(&line.text),
+                    "{code} {width} {line:?}"
+                ),
+                BlockKind::Note => assert!(
+                    line.rect.h >= note_height(&line.text, line.rect.w),
+                    "{code} {width} {line:?}"
+                ),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 }

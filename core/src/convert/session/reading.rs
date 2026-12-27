@@ -18,7 +18,7 @@ use crate::common::util::lock;
 use crate::convert::batch::{Event, Tools};
 use crate::convert::plan::{Facts, Plan, plan_file};
 use crate::convert::read::Reader;
-use crate::convert::{Capabilities, Choice, Kind, Quality};
+use crate::convert::{Capabilities, Choice, Kind, Quality, Size};
 use crate::image::export::picture_facts;
 use crate::image::{clip_belongs_to, photos_beside};
 use crate::media::encoders::EncoderCaps;
@@ -280,7 +280,11 @@ fn may_lose(facts: &Facts, kind: Kind, capabilities: &Capabilities, ffmpeg: Opti
         [Quality::High, Quality::Medium, Quality::Small]
             .into_iter()
             .any(|quality| {
-                let choice = Choice { format, quality };
+                let choice = Choice {
+                    format,
+                    quality,
+                    size: Size::Original,
+                };
                 let loses = |heard| {
                     matches!(plan_file(facts, choice, capabilities, &EncoderCaps::default(), heard, ffmpeg),
                         Plan::Work(work) if !work.lost.is_empty())

@@ -6,7 +6,7 @@ use std::path::Path;
 use super::super::Format;
 use super::super::read::Colour;
 use super::quality::{Encoder, quality_args};
-use super::{AudioAction, Deinterlace, VideoAction, VideoEncode, VideoPlan};
+use super::{AudioAction, Deinterlace, Scale, VideoAction, VideoEncode, VideoPlan};
 use crate::cast::media::{Container, VideoCodec};
 use crate::media::encoders::{Host, HwEncoder, OutVideo, VAAPI_DEVICE, decode_args, pixel_format};
 
@@ -132,7 +132,9 @@ pub(in crate::convert) fn args(
                 add(&mut output, &["-tag:v:0", "hvc1"]);
             }
         }
-        Some(VideoAction::Encode(encode)) => encoded(&mut output, encode, matrix, quicktime),
+        Some(VideoAction::Encode(encode)) => {
+            encoded(&mut output, encode, matrix, plan.spherical, quicktime)
+        }
         None => {}
     }
     if cover.is_some() {
@@ -213,8 +215,14 @@ pub(super) fn turning(deinterlace: Deinterlace, rotation: u16) -> Option<&'stati
     }
 }
 
-/// The arguments of the encoded picture.
-fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quicktime: bool) {
+/// The arguments of the encoded picture, which is to stay a `sphere`.
+fn encoded(
+    output: &mut Vec<OsString>,
+    encode: &VideoEncode,
+    matrix: bool,
+    sphere: bool,
+    quicktime: bool,
+) {
     let name = match encode.encoder {
         Encoder::Hardware(hardware) => hardware.ffmpeg_name(encode.codec),
         Encoder::SvtAv1 => "libsvtav1",
@@ -261,6 +269,12 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
     // The encoders write what the frames say, and AMF makes it up when they say nothing. Before any
     // scaler, which refuses the names it does not know, and marks by itself what it changes.
     filters.extend(set_colours(colour));
+    if let Some(scale) = encode.scale.filter(|_| !sphere) {
+        filters.push(scaling(scale));
+        // The scaler writes a shape of the pixels that makes up for the rounding: square ones are
+        // left square.
+        filters.push("setsar=r='if(lt(abs(sar-1),0.01),1,sar)':max=65535".into());
+    }
     // Red, green and blue become luma and chroma by the matrix a player takes for this size.
     if colour.rgb {
         let small = encode.width < 1280 && encode.height <= 576;
@@ -268,6 +282,22 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
         colour.range = Some("tv");
         let matrix = colour.matrix.unwrap_or_default();
         filters.push(format!("scale=out_color_matrix={matrix}:out_range=tv"));
+    }
+    // The scaler drops the mark of a sphere. The crop and the overlay keep it: the small picture
+    // is laid over all of a piece of its own size cut from the large one. The piece is sized as the
+    // scaler sizes it, from the frames, which may be turned by now.
+    if let Some(scale) = encode.scale.filter(|_| sphere) {
+        let (pixels, format) = match encode.ten_bit {
+            true => ("yuv420p10le", "yuv420p10"),
+            false => ("yuv420p", "yuv420"),
+        };
+        let small = scaling(scale);
+        let (width, height) = (scaled(scale, "iw"), scaled(scale, "ih"));
+        filters.push(format!(
+            "format={pixels},split[large][copy];[copy]{small}[small];\
+             [large]crop=w={width}:h={height}:x=0:y=0[under];\
+             [under][small]overlay=format={format}"
+        ));
     }
     let pixels = match encode.encoder {
         Encoder::Hardware(hardware) => pixel_format(hardware, encode.ten_bit),
@@ -309,6 +339,23 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
     if quicktime && encode.encoder != Encoder::SvtAv1 && encode.codec == OutVideo::Hevc {
         add(output, &["-tag:v:0", "hvc1"]);
     }
+}
+
+/// The filter that makes the picture smaller. Both sides by the same factor, so that it is the same
+/// whichever way the picture is turned by then. It keeps the matrix, the range and the place of the
+/// chroma.
+fn scaling(scale: Scale) -> String {
+    format!(
+        "scale=w={}:h={}:flags=lanczos+accurate_rnd+full_chroma_int",
+        scaled(scale, "iw"),
+        scaled(scale, "ih")
+    )
+}
+
+/// A side of the new picture as a filter works it out from `side` of the frames it is given.
+fn scaled(Scale { limit, longest }: Scale, side: &str) -> String {
+    let by = 2 * u64::from(longest);
+    format!("'max(2,round({side}*{limit}/{by})*2)'")
 }
 
 /// The filter that says `colour` of the frames; `None` when nothing is known.

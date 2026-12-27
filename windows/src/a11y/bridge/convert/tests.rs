@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use lanterna_core::convert::{
-    Choice, Destination, Failure, Format, Group, Loss, Phase, Quality, Summary, View, Warning,
+    Choice, Destination, Failure, Format, Group, Loss, Phase, Quality, Size, Summary, View, Warning,
 };
 
 use super::*;
@@ -16,6 +16,8 @@ fn group(kind: Kind, format: Format) -> Group {
         choice: Choice {
             format,
             quality: Quality::High,
+            // Custom, so that the steps and the line under the sizes are there too.
+            size: Size::Custom(1600),
         },
         waiting: false,
         copied: 0,

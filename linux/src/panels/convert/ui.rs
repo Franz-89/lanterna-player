@@ -17,7 +17,7 @@ use lanterna_core::panels::Scroll;
 
 use super::{
     BlockId, CloseStep, ConvertPanel, Outcome, Reveal, close_step, finished_notice, frame_wait,
-    picker_types, reveal_target,
+    newly_said, picker_types, reveal_target,
 };
 use crate::app::state::{ACTIVE, Inner, alive};
 use crate::cast::SleepGuard;
@@ -200,11 +200,17 @@ impl Inner {
             })
         };
         let refused_before = refused();
-        self.layer.with(|m| {
-            if let Some(Panel::Convert(panel)) = &mut m.panel {
+        let said = self.layer.with(|m| match &mut m.panel {
+            Some(Panel::Convert(panel)) => {
+                let before = panel.custom_sides();
                 panel.update(view);
+                newly_said(&before, &panel.custom_sides())
             }
+            _ => Vec::new(),
         });
+        for text in said {
+            self.convert_announce(&text);
+        }
         if !refused_before && refused() {
             self.convert_announce(text_of("convert_cannot_write"));
         }
@@ -307,13 +313,10 @@ impl Inner {
                     i18n::error_open,
                 );
             }
-            Outcome::Choose(kind, format) => {
-                self.with_session(|s| s.choose(kind, format));
-                self.convert_keep();
-            }
-            Outcome::Quality(kind, quality) => {
-                self.with_session(|s| s.set_quality(kind, quality));
-                self.convert_keep();
+            outcome @ (Outcome::Choose(..) | Outcome::Quality(..) | Outcome::Size(..)) => {
+                if self.with_session(|s| s.take(&outcome)) {
+                    self.convert_keep();
+                }
             }
             Outcome::Beside => {
                 self.with_session(|s| s.set_destination(Destination::Beside));
