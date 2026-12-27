@@ -307,13 +307,10 @@ impl Inner {
                     i18n::error_open,
                 );
             }
-            Outcome::Choose(kind, format) => {
-                self.with_session(|s| s.choose(kind, format));
-                self.convert_keep();
-            }
-            Outcome::Quality(kind, quality) => {
-                self.with_session(|s| s.set_quality(kind, quality));
-                self.convert_keep();
+            outcome @ (Outcome::Choose(..) | Outcome::Quality(..) | Outcome::Size(..)) => {
+                if self.with_session(|s| s.take(&outcome)) {
+                    self.convert_keep();
+                }
             }
             Outcome::Beside => {
                 self.with_session(|s| s.set_destination(Destination::Beside));
