@@ -422,8 +422,8 @@
       <div class="group">
       <div class="section-head">
         <h2 id="convert-h">Convert to other formats</h2>
-        <p>Choose <b>Convert…</b> in the menu or on the start screen, add files or a whole folder, pick a format and a quality for video, audio and photos, and Lanterna makes new files beside the originals or in a folder you choose. The originals are only read, and no existing file is replaced.</p>
-        <p>There are no other settings: a quality is High, Medium or Small file, where the format has that choice. At High, video and sound that already fit the new format are copied without encoding, so their quality does not change.</p>
+        <p>Choose <b>Convert…</b> in the menu or on the start screen, add files or a whole folder, pick a format and a quality for video, audio and photos, and a size for video and photos, and Lanterna makes new files beside the originals or in a folder you choose. The originals are only read, and no existing file is replaced.</p>
+        <p>There are no other settings: a quality is High, Medium or Small file, where the format has that choice. At High, video and sound that already fit the new format are copied without encoding, so their quality does not change; a video that is made smaller is always encoded.</p>
       </div>
       <div class="grid grid--top fm-lists">
         <div class="span-4">
@@ -439,18 +439,19 @@
         <div class="span-4">
           <h3>Photos to</h3>
           <p class="fm-ext"><span>jpg</span><span>png</span><span>webp</span><span>avif</span><span>tiff</span><span>bmp</span><span>gif</span><span>tga</span><span>qoi</span></p>
-          <p class="t-small muted">Full size and upright, with date and place in JPG, PNG, WebP, AVIF and TIFF.</p>
+          <p class="t-small muted">Upright, at full size or the smaller one you choose, with date and place in JPG, PNG, WebP, AVIF and TIFF.</p>
         </div>
       </div>
       </div>
       <div class="group">
       <ul class="rows fm-rows" aria-label="How conversion works and where it stops">
         <li><span class="rows__name">Many at once</span><span class="rows__value">Several files at a time, while you go on watching; a file that fails does not stop the others, and Cancel keeps the files already made</span></li>
+        <li><span class="rows__name">Size</span><span class="rows__value">Original, 4K (3840 pixels), 1080p (1920), 720p (1280) or Custom, one of 15 sizes from 320 to 7680: the number is the longest side of the picture as you see it. One choice for photos and one for videos. Proportions stay, and nothing is made larger; the few videos that cannot be made smaller keep their size, and the panel says so before the start</span></li>
         <li><span class="rows__name">What is lost</span><span class="rows__value">HDR light and motion clips of photos, transparency in JPG and BMP, some subtitles, tags or covers: what the new file cannot keep is told before the start where it can be known, and counted at the end; an animation stays one only in GIF and WebP, elsewhere its first frame is kept</span></li>
         <li><span class="rows__name">Video encoding</span><span class="rows__value">On the graphics card. With no card that can do it, MP4 and MKV are made as AV1 by the processor, which is slower, and a MOV that needs encoding cannot be made; a WebM that needs encoding is always AV1, made by the processor. HDR video is not turned into normal colours, except in a GIF</span></li>
-        <li><span class="rows__name">Graphics cards</span><span class="rows__value">Only AMD cards on Windows were tried by hand; NVIDIA, Intel and Apple encoders, and every card on Linux, are supported but untested. On Windows, Intel graphics encode H.264 only; an Intel Mac always uses the processor, and so does an NVIDIA card with the Linux Flatpak</span></li>
-        <li><span class="rows__name">GIF from video</span><span class="rows__value">Videos of 60 seconds at most, 480 pixels wide at most, without sound</span></li>
-        <li><span class="rows__name">No editing</span><span class="rows__value">No codec, bitrate, resolution or frame rate settings, no cutting or joining, no burned-in subtitles</span></li>
+        <li><span class="rows__name">Graphics cards</span><span class="rows__value">Only one AMD card on Windows (Radeon RX 6700 XT) was tried by hand; NVIDIA, Intel and Apple encoders, and every card on Linux, are supported but untested. On Windows, Intel graphics encode H.264 only; an Intel Mac always uses the processor, and so does an NVIDIA card with the Linux Flatpak</span></li>
+        <li><span class="rows__name">GIF from video</span><span class="rows__value">Videos of 60 seconds at most, 480 pixels wide at most, or less if you choose a smaller size, without sound</span></li>
+        <li><span class="rows__name">No editing</span><span class="rows__value">No codec, bitrate or frame rate settings, no cutting or joining, no burned-in subtitles</span></li>
         <li><span class="rows__name">Not converted</span><span class="rows__value">Web addresses, subtitle files and 3D models; OpenEXR, Radiance HDR, DPX, PFM, CMYK JPEG and PQ or HLG HDR pictures; JPEG XR outside Windows. Raw 360° camera recordings (.insv, .osv, .360) give only their sound</span></li>
         <li><span class="rows__name">Linux</span><span class="rows__value">The Flatpak may only read your folders, so it asks where to save the new files</span></li>
       </ul>
