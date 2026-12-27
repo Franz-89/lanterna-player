@@ -1,6 +1,8 @@
 //! The XMP packet of a saved picture.
 
-use crate::image::save::xmp::{Unsafe, for_new_picture, for_same_geometry, has_places};
+use crate::image::save::xmp::{
+    Unsafe, for_new_picture, for_same_geometry, has_places, scaled, without_subject,
+};
 
 const SIZE: (u32, u32) = (300, 200);
 
@@ -301,4 +303,72 @@ fn a_tag_with_a_thousand_attributes_is_not_trusted() {
     assert_eq!(for_new_picture(&described(&many, ""), SIZE), Err(Unsafe));
     let some: String = (0..100).map(|i| format!(" a{i}=\"x\"")).collect();
     assert!(for_new_picture(&described(&some, ""), SIZE).is_ok());
+}
+
+#[test]
+fn what_is_in_pixels_follows_a_picture_made_smaller() {
+    let whole = described(
+        "xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" \
+         xmlns:mwg-rs=\"http://www.metadataworkinggroup.com/schemas/regions/\" \
+         xmlns:stDim=\"http://ns.adobe.com/xap/1.0/sType/Dimensions#\" \
+         GPano:FullPanoWidthPixels=\"8000\" GPano:CroppedAreaTopPixels=\"100\" \
+         GPano:PoseHeadingDegrees=\"90\"",
+        "<GPano:CroppedAreaImageHeightPixels>3000</GPano:CroppedAreaImageHeightPixels>\
+         <mwg-rs:Regions><mwg-rs:AppliedToDimensions stDim:w=\"4000\" stDim:h=\"3000\" \
+         stDim:unit=\"pixel\"/><mwg-rs:Area>0.25</mwg-rs:Area></mwg-rs:Regions>",
+    );
+    let (out, left_out) = scaled(&whole, (4000, 3000), (1000, 750)).unwrap();
+    assert!(!left_out);
+    for said in [
+        "GPano:FullPanoWidthPixels=\"2000\"",
+        "GPano:CroppedAreaTopPixels=\"25\"",
+        "GPano:PoseHeadingDegrees=\"90\"",
+        ">750</GPano:CroppedAreaImageHeightPixels>",
+        "stDim:w=\"1000\" stDim:h=\"750\"",
+        "<mwg-rs:Area>0.25</mwg-rs:Area>",
+    ] {
+        assert!(out.contains(said), "{said} in {out}");
+    }
+}
+
+#[test]
+fn a_region_given_in_pixels_is_taken_out_and_told() {
+    let whole = described(
+        "xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"",
+        "<Iptc4xmpExt:ImageRegion><Iptc4xmpExt:rbUnit>pixel</Iptc4xmpExt:rbUnit>\
+         </Iptc4xmpExt:ImageRegion>",
+    );
+    let (out, left_out) = scaled(&whole, (4000, 3000), (1000, 750)).unwrap();
+    assert!(left_out);
+    assert!(!out.contains("ImageRegion"), "{out}");
+    assert!(out.contains("xmp:Rating=\"4\""));
+}
+
+#[test]
+fn the_subject_told_in_pixels_follows_a_picture_made_smaller() {
+    let whole = described(
+        "exif:SubjectLocation=\"301 200\"",
+        "<exif:SubjectArea><rdf:Seq><rdf:li>300</rdf:li><rdf:li>200</rdf:li>\
+         <rdf:li>40</rdf:li><rdf:li>30</rdf:li></rdf:Seq></exif:SubjectArea>",
+    );
+    let (out, left_out) = scaled(&whole, (400, 300), (200, 150)).unwrap();
+    assert!(!left_out);
+    for said in [
+        "exif:SubjectLocation=\"151 100\"",
+        "<rdf:li>150</rdf:li><rdf:li>100</rdf:li>",
+        "<rdf:li>20</rdf:li><rdf:li>15</rdf:li>",
+    ] {
+        assert!(out.contains(said), "{said} in {out}");
+    }
+}
+
+#[test]
+fn a_turned_picture_made_smaller_loses_the_place_of_the_subject() {
+    let whole = described(
+        "exif:SubjectLocation=\"301 200\"",
+        "<exif:SubjectArea><rdf:Seq><rdf:li>300</rdf:li></rdf:Seq></exif:SubjectArea>",
+    );
+    let out = without_subject(&whole).unwrap();
+    assert!(!out.contains("Subject"), "{out}");
+    assert!(out.contains("xmp:Rating=\"4\""));
 }

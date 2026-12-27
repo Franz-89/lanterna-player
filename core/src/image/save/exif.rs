@@ -24,12 +24,18 @@ const TAG_PIXEL_Y: u16 = 0xA003;
 const TAG_MAKER_NOTE: u16 = 0x927C;
 const TAG_SUBJECT_AREA: u16 = 0x9214;
 const TAG_SUBJECT_LOCATION: u16 = 0xA214;
+const TAG_FOCAL_X: u16 = 0xA20E;
+const TAG_FOCAL_Y: u16 = 0xA20F;
+const TAG_INTEROP_IFD: u16 = 0xA005;
+const TAG_RELATED_WIDTH: u16 = 0x1001;
+const TAG_RELATED_LENGTH: u16 = 0x1002;
 const TAG_STRIP_OFFSETS: u16 = 0x0111;
 const TAG_STRIP_BYTES: u16 = 0x0117;
 const TAG_THUMBNAIL_OFFSET: u16 = 0x0201;
 const TAG_THUMBNAIL_LENGTH: u16 = 0x0202;
 const TYPE_SHORT: u16 = 3;
 const TYPE_LONG: u16 = 4;
+const TYPE_RATIONAL: u16 = 5;
 const APPLE_NOTE: &[u8] = b"Apple iOS\0";
 const APPLE_CONTENT_ID: u16 = 0x0011;
 /// The most an EXIF segment of a JPEG can hold after its header.
@@ -169,6 +175,89 @@ pub(super) fn for_new_picture(original: &[u8], size: (u32, u32)) -> Result<Vec<u
 /// subject stays.
 pub(super) fn for_same_geometry(original: &[u8], size: (u32, u32)) -> Result<Vec<u8>> {
     build(original, size, true)
+}
+
+/// What the EXIF IFD says in pixels, brought from a picture of `from` to the same picture made
+/// `to`: where the subject is, how many pixels go in a unit of the sensor and the size the
+/// interoperability IFD relates to. What is not as it should be is left as it was.
+pub(super) fn scale_places(block: &mut Vec<u8>, from: (u32, u32), to: (u32, u32)) {
+    let Some(order) = Endian::of_tiff(block) else {
+        return;
+    };
+    let mut made = Block {
+        bytes: std::mem::take(block),
+        order,
+    };
+    let _ = scale_places_of(&mut made, from, to);
+    *block = made.bytes;
+}
+
+fn scale_places_of(block: &mut Block, from: (u32, u32), to: (u32, u32)) -> Result<()> {
+    let ifd0 = usize::try_from(block.u32_at(4)?).map_err(|_| Problem::Damaged)?;
+    let Some(pointer) = block
+        .ifd(ifd0)?
+        .0
+        .into_iter()
+        .find(|e| e.tag == TAG_EXIF_IFD)
+    else {
+        return Ok(());
+    };
+    let at = usize::try_from(block.single(&pointer)?.0).map_err(|_| Problem::Damaged)?;
+    for e in block.ifd(at)?.0 {
+        match e.tag {
+            TAG_SUBJECT_AREA | TAG_SUBJECT_LOCATION if e.kind == TYPE_SHORT && e.count <= 4 => {
+                let (start, _) = block.value(&e)?;
+                // A point, a circle (its width comes third) or a rectangle (width, then height).
+                for i in 0..e.count as usize {
+                    let (old, new) = if i.is_multiple_of(2) {
+                        (from.0, to.0)
+                    } else {
+                        (from.1, to.1)
+                    };
+                    let value = u64::from(block.u16_at(start + 2 * i)?);
+                    let value = (value * u64::from(new) + u64::from(old) / 2) / u64::from(old);
+                    block.put_u16(start + 2 * i, value.min(u64::from(u16::MAX)) as u16)?;
+                }
+            }
+            TAG_FOCAL_X => scale_rational(block, &e, from.0, to.0)?,
+            TAG_FOCAL_Y => scale_rational(block, &e, from.1, to.1)?,
+            TAG_INTEROP_IFD => {
+                let at = usize::try_from(block.single(&e)?.0).map_err(|_| Problem::Damaged)?;
+                for e in block.ifd(at)?.0 {
+                    match e.tag {
+                        TAG_RELATED_WIDTH => block.set_single(&e, to.0)?,
+                        TAG_RELATED_LENGTH => block.set_single(&e, to.1)?,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The fraction of the entry times `new / old`, in the same two numbers of 32 bits.
+fn scale_rational(block: &mut Block, e: &Entry, old: u32, new: u32) -> Result<()> {
+    if e.kind != TYPE_RATIONAL || e.count != 1 {
+        return Ok(());
+    }
+    let (at, _) = block.value(e)?;
+    let mut above = u64::from(block.u32_at(at)?) * u64::from(new);
+    let mut below = u64::from(block.u32_at(at + 4)?) * u64::from(old);
+    let (mut a, mut b) = (above, below);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    if a > 1 {
+        (above, below) = (above / a, below / a);
+    }
+    // Still too long: both lose their last bits, which the fraction does not miss.
+    while above.max(below) > u64::from(u32::MAX) {
+        (above, below) = (above >> 1, below >> 1);
+    }
+    block.put_u32(at, above as u32)?;
+    block.put_u32(at + 4, below as u32)
 }
 
 fn build(original: &[u8], size: (u32, u32), same_geometry: bool) -> Result<Vec<u8>> {

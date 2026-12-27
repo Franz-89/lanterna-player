@@ -5675,7 +5675,7 @@ fn time_of_thirty_pictures() {
 }
 
 /// One conversion, for a measure of its memory from outside: the file in `PEAK_SOURCE` to the
-/// format of `PEAK_FORMAT`.
+/// format of `PEAK_FORMAT`, at the size of `PEAK_SIZE` (an id as saved in the settings) when set.
 #[test]
 #[ignore = "measures"]
 fn one_picture_to_measure() {
@@ -5688,7 +5688,10 @@ fn one_picture_to_measure() {
         let choice = Choice {
             format: Format::from_id(&format).unwrap(),
             quality: Quality::High,
-            size: Default::default(),
+            size: std::env::var("PEAK_SIZE")
+                .ok()
+                .and_then(|id| Size::from_id(&id))
+                .unwrap_or_default(),
         };
         let files = [PathBuf::from(source)];
         // Kept there, when asked, to be the source of another measure.

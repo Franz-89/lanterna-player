@@ -20,6 +20,7 @@ mod heif_files;
 #[path = "../../../tests/common/icc.rs"]
 #[allow(dead_code, clippy::duplicate_mod)]
 pub(super) mod icc;
+mod sizes;
 mod tiff;
 
 use heif_files::{Codec, Turned, heif};
