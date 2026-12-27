@@ -303,6 +303,11 @@
   </provides>
 
   <releases>
+    <release version="1.2.0" date="2026-12-27">
+      <description>
+        <p>Lets you choose the size of the photos and videos you convert: 4K, 1080p, 720p or one of your own. Nothing is made larger than the original.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-26">
       <description>
         <p>Converts video, audio and photos to other formats, writes out the text of audio files, takes much faster screenshots of large pictures and brings the Linux app closer to the Windows one.</p>
