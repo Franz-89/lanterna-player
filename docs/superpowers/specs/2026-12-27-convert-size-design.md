@@ -46,12 +46,12 @@ Size, with Custom chosen
 
 1. **The size is the longest side of the picture as it is seen**, after its rotation: 4K is 3840, 1080p is 1920, 720p is 1280. Portrait files need no other rule.
 2. Proportions stay. Nothing is ever enlarged: a file already within the size keeps its own.
-3. A file that must become smaller is never skipped as "already in this format", not even at High or in a lossless format. A file already within the size follows today's rules, so it can still be skipped.
+3. A file that must become smaller is never skipped as "already in this format", not even at High or in a lossless format. A file already within the size follows today's rules, so it can still be skipped. The one exception is a video that keeps its own size (rule 8): asked in its own format at High, it is skipped as it would be with Original.
 4. A video that must become smaller is always encoded, also at High. Its sound is still copied where it is today. Its sides are even numbers.
 5. Animated GIF and WebP files that stay animated are made smaller frame by frame. A GIF made from a video keeps its limit of 480 pixels in width, or less if the size asks for it.
 6. Format limits are checked on the new size: a picture too large for WebP can be converted when the size brings it within the limit.
 7. Originals are only read and no existing file is replaced, as today.
-8. A video whose colours cannot go through the scaler is converted at its own size, and the panel says so before the start.
+8. A video whose colours cannot go through the scaler is converted at its own size, and the panel says so before the start. The same holds for Dolby Vision with no base, which only a copy keeps; in its own format at High such a file is skipped as "already in this format".
 
 ## How it is built
 
