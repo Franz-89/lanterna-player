@@ -28,23 +28,23 @@ Branch `release-1.2.0` pushed, with the version at 1.2.0 everywhere, the release
 
 ### Version
 
-- [ ] Check that there is no tag `v1.2.0` and no branch `release-1.2.0` yet, and that `origin/main` is contained in `origin/initial-development`; then create `release-1.2.0` from `origin/initial-development`.
-- [ ] Set 1.2.0 as commit `bcad6f63` ("Version 1.1.0") did: `Cargo.toml` of `core`, `windows`, `windows/setup`, `windows/kit`, `linux` and `macos/ffi`, `macos/Info.plist`, and a new `<release version="1.2.0">` on top in `linux/data/io.github.franz_89.lanterna-player.metainfo.xml` with a short text for Linux users.
-- [ ] Update the three lock files (`Cargo.lock`, `linux/Cargo.lock`, `macos/ffi/Cargo.lock`): only the versions of the Lanterna crates change, no dependency moves. `bash tools/check-versions.sh` prints 1.2.0.
+- [x] Check that there is no tag `v1.2.0` and no branch `release-1.2.0` yet, and that `origin/main` is contained in `origin/initial-development`; then create `release-1.2.0` from `origin/initial-development`.
+- [x] Set 1.2.0 as commit `bcad6f63` ("Version 1.1.0") did: `Cargo.toml` of `core`, `windows`, `windows/setup`, `windows/kit`, `linux` and `macos/ffi`, `macos/Info.plist`, and a new `<release version="1.2.0">` on top in `linux/data/io.github.franz_89.lanterna-player.metainfo.xml` with a short text for Linux users.
+- [x] Update the three lock files (`Cargo.lock`, `linux/Cargo.lock`, `macos/ffi/Cargo.lock`): only the versions of the Lanterna crates change, no dependency moves. `bash tools/check-versions.sh` prints 1.2.0.
 
 ### Texts
 
-- [ ] `docs/release-notes/v1.2.0.md`, on the model of `v1.1.0.md`.
-- [ ] `site/formats.html`: "Full size and upright…" under Photos (about line 442), "No codec, bitrate, resolution or frame rate settings…" (about line 453), and a line that says what sizes there are.
-- [ ] `site/compare.html` (about line 174): "Lanterna converts files with a format and a quality only" is no longer true.
-- [ ] Look for other texts left behind in `site/`, `README.md`, the metainfo, `docs/*-spec.md` and `docs/vlc-comparison.md`. `docs/release-notes/v1.1.0.md` stays as it is.
-- [ ] `docs/agent/features/file-conversion.md`: "No panel shows it yet", said of `Summary::without_card`, looks outdated, as the panel has `BlockId::WithoutCard`. Check in the code and correct it.
+- [x] `docs/release-notes/v1.2.0.md`, on the model of `v1.1.0.md`.
+- [x] `site/formats.html`: "Full size and upright…" under Photos (about line 442), "No codec, bitrate, resolution or frame rate settings…" (about line 453), and a line that says what sizes there are.
+- [x] `site/compare.html` (about line 174): "Lanterna converts files with a format and a quality only" is no longer true.
+- [x] Look for other texts left behind in `site/`, `README.md`, the metainfo, `docs/*-spec.md` and `docs/vlc-comparison.md`. `docs/release-notes/v1.1.0.md` stays as it is.
+- [x] `docs/agent/features/file-conversion.md`: "No panel shows it yet", said of `Summary::without_card`, looks outdated, as the panel has `BlockId::WithoutCard`. Check in the code and correct it.
 
 ### Checks and push
 
-- [ ] Stamp the cards whose files changed and run `python3 tools/agent_docs.py index` and `python3 tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github`: no errors.
-- [ ] Run `tools/site_news.py` as `.github/workflows/pages.yml` does, without committing what it generates unless the repository already keeps it.
-- [ ] Push `release-1.2.0`, tick these steps on this branch, and report: commits, what was changed, what was checked, what is in doubt.
+- [x] Stamp the cards whose files changed and run `python3 tools/agent_docs.py index` and `python3 tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github`: no errors.
+- [x] Run `tools/site_news.py` as `.github/workflows/pages.yml` does, without committing what it generates unless the repository already keeps it.
+- [x] Push `release-1.2.0`, tick these steps on this branch, and report: commits, what was changed, what was checked, what is in doubt.
 
 ### On the Mac only, if there is time
 
