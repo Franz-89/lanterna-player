@@ -157,8 +157,8 @@ Session::take(&mut self, outcome: &Outcome) -> bool // Choose, Quality and Size;
 ## Step 6: Everything together
 
 - [ ] All core tests, the tests of the Mac app and of the Linux app
-- [ ] The Mac app tried live, in an isolated copy: a mixed list, each size, Custom with pointer and keyboard, a batch, reopening the app
+- [x] The Mac app tried live, in an isolated copy: a mixed list, each size, Custom with pointer and keyboard, a batch, reopening the app
 - [x] The Linux app tried in a container or in the VM, same list
 - [x] `docs/user-checks.md` and the three app specs say what the size does; what needs a real Windows PC is listed there
 - [x] The cards checked with `python3 tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github`
-- [ ] PR of the wrap-up, review, merge; then the PR into `initial-development`, with CI green
+- The pull request of this step and the one into `initial-development` are followed on GitHub.
