@@ -1,5 +1,7 @@
 //! Animated GIF, PNG and WebP made into GIF and WebP a frame at a time. What is held is what the
 //! reader draws on, two frames and what the new file shows so far, however many frames there are.
+//! Where the size asks, each canvas is made smaller as soon as it is drawn, with the same weights
+//! all along, so that what does not change in the source does not change in the new file.
 //! Everything is done on the calling thread.
 
 use std::fs::File;
@@ -7,17 +9,18 @@ use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::convert::{Choice, Failure, Format, Loss, Refusal};
+use crate::convert::{Choice, Failure, Format, Kind, Loss, Refusal};
 use crate::image::convert::check_dimensions;
-use crate::image::edit::Samples;
+use crate::image::edit::{Samples, Transfer};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
-    Carried, Followed, Found, OutputFormat, carry, follow, icc_of, light_exif, round_to_eight,
-    turn_here,
+    Carried, Followed, Found, OutputFormat, carry, follow, icc_of, light_exif, rescale,
+    round_to_eight, turn_here,
 };
 
 use super::metadata::{self, losses};
 use super::read::failure_of;
+use super::resize::Shrinker;
 use super::write::{Indexed, ToSrgb, holds_profile, index, lzw, webp_frame};
 use super::{Looked, look, picture_facts};
 
@@ -75,9 +78,10 @@ pub(crate) fn convert_animation(
     let (format, orientation) = (facts.sniffed.format, facts.sniffed.orientation);
     let plays = facts.sniffed.loop_count.unwrap_or(0);
     let count = facts.sniffed.frame_count;
+    let asked = choice.size_for(Kind::Picture);
     // Before anything is taken for the canvas.
-    if let Some((width, height)) = what.size {
-        fits(choice.format, width, height)?;
+    if let Some(size) = what.size {
+        fits(choice.format, size, asked.fit(size).unwrap_or(size))?;
     }
     let mut source = match format {
         ImageFormat::Gif => Source::gif(file)?,
@@ -86,7 +90,10 @@ pub(crate) fn convert_animation(
         _ => return Err(Failure::Refused(Refusal::NotOffered(choice.format))),
     };
     let (width, height) = source.size;
-    fits(choice.format, width, height)?;
+    // As the canvas is stored, which the longest side does not tell from how it is seen.
+    let smaller = asked.fit((width, height));
+    let made = smaller.unwrap_or((width, height));
+    fits(choice.format, (width, height), made)?;
     let (icc, cicp) = std::mem::take(&mut source.profile);
     let Followed {
         space,
@@ -98,11 +105,25 @@ pub(crate) fn convert_animation(
         || source.other_colours
         || !followed && !holds_profile(choice.format, &profile);
     let turned = (2..=8).contains(&orientation);
-    let (new_width, new_height) = if orientation >= 5 && turned {
-        (height, width)
-    } else {
-        (width, height)
+    let seen = |(width, height): (u32, u32)| {
+        if orientation >= 5 && turned {
+            (height, width)
+        } else {
+            (width, height)
+        }
     };
+    let size = seen(made);
+    // The curve the colours are averaged with; one that is not followed is not known here.
+    let shrunk = smaller
+        .map(|to| {
+            let transfer = if followed {
+                space.transfer()
+            } else {
+                Transfer::Srgb
+            };
+            Shrunk::new((width, height), to, transfer)
+        })
+        .transpose()?;
     let gif = choice.format == Format::Gif;
     // A GIF says nothing of its colours.
     let colours = if gif {
@@ -113,16 +134,24 @@ pub(crate) fn convert_animation(
 
     let (exif, mut lost) = light_exif(from, &facts);
     lost.extend(what.lost.iter().copied());
-    let Carried { exif, xmp, .. } = carry(
+    let mut carried = carry(
         from,
         &facts,
         OutputFormat::Png,
-        ((new_width, new_height), !turned),
+        (size, !turned),
         Found {
             exif,
             lost: Vec::new(),
         },
     );
+    // What the metadata says in pixels, and what of it cannot be brought to the new size.
+    let mut unscaled = Vec::new();
+    if smaller.is_some() {
+        let said = carried.dropped.len();
+        rescale(&mut carried, seen((width, height)), size, !turned);
+        unscaled = carried.dropped.split_off(said);
+    }
+    let Carried { exif, xmp, .. } = carried;
     let xmp = xmp.map(String::into_bytes);
 
     // In a GIF the delays are hundredths of a second.
@@ -137,6 +166,7 @@ pub(crate) fn convert_animation(
         count,
         orientation,
         size: (width, height),
+        shrunk,
         threshold: gif,
         colours,
         partial: false,
@@ -148,7 +178,6 @@ pub(crate) fn convert_animation(
     let Some(mut shown_for) = frames.next(&mut current)? else {
         return Err(unreadable("there is no picture in the file"));
     };
-    let size = (new_width, new_height);
     let out = BufWriter::new(File::create(to)?);
     let mut writer = if gif {
         Writer::Gif(GifWriter::new(out, size, plays)?)
@@ -172,9 +201,11 @@ pub(crate) fn convert_animation(
     writer.finish()?;
     running(cancel)?;
 
+    let mut dropped = what.lost.clone();
+    dropped.extend(unscaled);
     let mut losses = losses(
         &metadata::Source {
-            dropped: &what.lost,
+            dropped: &dropped,
             held: what.held,
             animated: false,
             flattened: gif && frames.partial,
@@ -205,15 +236,16 @@ fn cut() -> Failure {
     unreadable("the file is cut short")
 }
 
-/// Whether a canvas of this size is one that is read and that a file of `format` can hold.
-fn fits(format: Format, width: u32, height: u32) -> Result<(), Failure> {
+/// Whether a canvas of `width` x `height` is one that is read, and the size `made` of it one that
+/// a file of `format` can hold.
+fn fits(format: Format, (width, height): (u32, u32), made: (u32, u32)) -> Result<(), Failure> {
     check_dimensions(width, height).map_err(|e| unreadable(e.to_string()))?;
     let side = if format == Format::WebP {
         16_383
     } else {
         65_535
     };
-    if width.max(height) > side {
+    if made.0.max(made.1) > side {
         return Err(Failure::Refused(Refusal::TooLarge));
     }
     Ok(())
@@ -262,6 +294,24 @@ impl Clock {
     }
 }
 
+/// What makes the canvas of the source smaller.
+struct Shrunk {
+    shrinker: Shrinker<u8>,
+    /// The canvas as it was last made.
+    canvas: Vec<u8>,
+    size: (u32, u32),
+}
+
+impl Shrunk {
+    fn new(from: (u32, u32), to: (u32, u32), transfer: Transfer) -> Result<Self, Failure> {
+        Ok(Shrunk {
+            shrinker: Shrinker::new(from, to, transfer)?,
+            canvas: zeroed(to.0 as usize * to.1 as usize * 4)?,
+            size: to,
+        })
+    }
+}
+
 /// The frames of the source as the new file takes them.
 struct Frames<'a> {
     source: Source,
@@ -270,6 +320,7 @@ struct Frames<'a> {
     orientation: u8,
     /// Of the canvas of the source.
     size: (u32, u32),
+    shrunk: Option<Shrunk>,
     /// Transparency is on or off.
     threshold: bool,
     colours: Option<ToSrgb>,
@@ -308,8 +359,24 @@ impl Frames<'_> {
 
     /// The canvas as it is now, made what the new file takes.
     fn take(&mut self, into: &mut Vec<u8>) -> Result<(), Failure> {
-        let (width, height) = self.size;
-        let canvas = self.source.canvas();
+        // What is made smaller has soft edges whatever the source has.
+        let marks = self.shrunk.is_none();
+        let mut canvas = self.source.canvas();
+        let (mut width, mut height) = self.size;
+        if let Some(shrunk) = &mut self.shrunk {
+            // What is partly there is looked for in the source.
+            if self.threshold {
+                self.partial |= canvas
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| PARTIAL.contains(&p[3]));
+            }
+            shrunk
+                .shrinker
+                .run(canvas, 4, &mut shrunk.canvas, self.cancel)?;
+            (canvas, (width, height)) = (&shrunk.canvas, shrunk.size);
+        }
         into.clear();
         if (2..=8).contains(&self.orientation) {
             into.resize(canvas.len(), 0);
@@ -325,7 +392,7 @@ impl Frames<'_> {
         for row in into.chunks_mut(width as usize * 4) {
             running(self.cancel)?;
             for pixel in row.as_chunks_mut::<4>().0 {
-                self.partial |= PARTIAL.contains(&pixel[3]);
+                self.partial |= marks && PARTIAL.contains(&pixel[3]);
                 if pixel[3] < SEEN {
                     *pixel = [0; 4];
                     continue;

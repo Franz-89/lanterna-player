@@ -110,9 +110,9 @@ Loss::Size                                                 // the file keeps its
 
 **Consumes:** `resize::shrink`.
 
-- [ ] Tests: GIF to GIF, WebP to WebP and APNG to WebP at `Custom(320)`: size, number of frames, total duration and loops kept; transparent parts stay transparent; an animation within the size is skipped as before
-- [ ] Scale the whole canvas of each frame before the transparency of the GIF is decided; both writers then work as they do
-- [ ] Memory: source canvas and new canvas, checked with the ignored test of two thousand frames
+- [x] Tests: GIF to GIF, WebP to WebP and APNG to WebP at `Custom(320)`: size, number of frames, total duration and loops kept; transparent parts stay transparent; an animation within the size is skipped as before
+- [x] Scale the whole canvas of each frame before the transparency of the GIF is decided; both writers then work as they do
+- Memory: source canvas and new canvas are counted; the test of two thousand frames runs on Windows only, so a peak was measured on macOS instead (figures in the PR)
 - [ ] Checks, cards, PR, review, merge
 
 ## Step 4: Videos
