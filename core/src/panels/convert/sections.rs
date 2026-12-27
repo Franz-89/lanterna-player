@@ -80,6 +80,9 @@ impl Page<'_> {
         if group.choice.format.has_quality(group.kind) {
             self.quality(group, &heading);
         }
+        if group.choice.format.has_size(group.kind) {
+            self.size(group, &heading);
+        }
         if group.copied > 0 {
             let text = self.counted("convert_copied", group.copied);
             self.note(BlockId::Copied, BlockKind::Note, text);
@@ -107,6 +110,95 @@ impl Page<'_> {
         }
     }
 
+    /// The sizes, and under them the longest side they give, between the steps of Custom.
+    fn size(&mut self, group: &Group, heading: &str) {
+        let (kind, size) = (group.kind, group.choice.size);
+        let label = self.text("convert_size");
+        let id = BlockId::Size(kind);
+        self.block(id, BlockKind::Line, LINE_H, label.clone());
+        let mut texts: Vec<String> = SIZES.iter().map(|&size| self.size_text(size)).collect();
+        texts.push(self.text("convert_size_custom"));
+        let chosen = SIZES.iter().position(|&s| s == size).unwrap_or(SIZES.len());
+        // As the formats, in fewer columns when a word needs more room.
+        let widest = texts
+            .iter()
+            .map(|text| self.button_width(text))
+            .fold(FORMAT_MIN_W, f32::max);
+        let columns = self.columns(widest);
+        self.grid(FORMAT_H, columns, texts.len(), |page, i, rect| {
+            let text = texts[i].clone();
+            let name = page.spoken(&[heading, &label, &text]);
+            if let Some(part) = page.push(Part::Size(kind, i), rect, text, name) {
+                part.selected = Some(i == chosen);
+            }
+        });
+        let Some(longest) = size.longest() else {
+            return;
+        };
+        let line = self.longest_text(longest);
+        let id = BlockId::SizeLongest(kind);
+        if !matches!(size, Size::Custom(_)) {
+            self.line_or_note(id, line);
+            return;
+        }
+        let steps = [
+            (false, "−", "convert_size_smaller"),
+            (true, "+", "convert_size_larger"),
+        ];
+        let steps = steps.map(|(larger, text, what)| {
+            let to = step(size, larger);
+            // At an end of the list there is no side to lead to: the one of now is said.
+            let side = self.longest_text(to.and_then(Size::longest).unwrap_or(longest));
+            let what = self.text(what);
+            let name = self.spoken(&[heading, &label, &what, &side]);
+            (Part::SizeStep(kind, larger), text, name, to.is_some())
+        });
+        // The line stands between the two buttons; when it is too long for that, above them.
+        let between = self.width - 2.0 * (SETTINGS_CONTROL_H + GAP);
+        let beside = self.line_fits(&line, between);
+        let w = if beside {
+            SETTINGS_CONTROL_H
+        } else {
+            self.line_or_note(id, line.clone());
+            ((self.width - GAP) / 2.0).max(0.0)
+        };
+        let y = self.y;
+        for (x, (part, text, name, enabled)) in [SETTINGS_PAD, SETTINGS_PAD + self.width - w]
+            .into_iter()
+            .zip(steps)
+        {
+            let rect = Rect::new(x, y, w, SETTINGS_CONTROL_H);
+            if let Some(part) = self.push(part, rect, text.to_owned(), name) {
+                part.enabled = enabled;
+            }
+        }
+        if beside {
+            let x = SETTINGS_PAD + SETTINGS_CONTROL_H + GAP;
+            self.blocks.push(Block {
+                id,
+                kind: BlockKind::Line,
+                rect: Rect::new(x, y, between, SETTINGS_CONTROL_H),
+                text: line,
+            });
+        }
+        self.y += SETTINGS_CONTROL_H + GAP;
+    }
+
+    /// What is written on the button of a fixed size.
+    fn size_text(&self, size: Size) -> String {
+        match size {
+            Size::Original => self.text("convert_size_original"),
+            Size::Uhd => "4K".to_owned(),
+            Size::FullHd => "1080p".to_owned(),
+            Size::Hd => "720p".to_owned(),
+            Size::Custom(_) => self.text("convert_size_custom"),
+        }
+    }
+
+    fn longest_text(&self, longest: u32) -> String {
+        self.counted("convert_size_longest", longest as usize)
+    }
+
     /// A line for each loss. Two that are said with the same words are one line, of the files of
     /// both: no file has both, as one is of songs and videos and the other of pictures.
     fn losses(&mut self, losses: &[Warning], id: fn(Loss) -> BlockId) {
@@ -126,7 +218,7 @@ impl Page<'_> {
 
     /// The buttons of some formats of a group, each with its place in the group.
     fn formats(&mut self, group: &Group, formats: &[(usize, Format)], groups: &[&str]) {
-        let columns = ((self.width + GAP) / (FORMAT_MIN_W + GAP)).max(1.0) as usize;
+        let columns = self.columns(FORMAT_MIN_W);
         self.grid(FORMAT_H, columns, formats.len(), |page, at, rect| {
             let (i, format) = formats[at];
             let name = page.spoken(&[groups, &[format.label()]].concat());

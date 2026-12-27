@@ -250,8 +250,10 @@ impl State {
                     path: path_string(&file),
                 });
             }
-            Outcome::Choose(kind, format) => session.choose(kind, format),
-            Outcome::Quality(kind, quality) => session.set_quality(kind, quality),
+            outcome @ (Outcome::Choose(..) | Outcome::Quality(..) | Outcome::Size(..)) => {
+                // Swift saves the choices after every call, see `Converter::keep`.
+                session.take(&outcome);
+            }
             Outcome::Beside => session.set_destination(Destination::Beside),
             Outcome::Convert => {
                 session.start();
