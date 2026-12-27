@@ -5,7 +5,7 @@ description: JPEG and iPhone HEIC photos with a gain map (Ultra HDR, ISO 21496-1
 tags: [core, windows, macos, image, hdr, rendering]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T22:58:57+01:00
+timestamp: 2026-12-27T16:52:53+01:00
 covers: [core/src/image/hdr.rs, core/src/image/hdr/**, core/src/image/pq.rs, core/src/engine/player/hdr.rs, core/tests/integration/hdr.rs, core/tests/common/ultra_hdr.rs, windows/src/platform/hdr_screen.rs, windows/src/platform/hdr_screen/**]
 src_hash: c1bda003c96e
 ---
@@ -27,7 +27,7 @@ RULES:
 - Apps ask the system only while a photo with `hdr` is open: at load, display change, end of a window move.
 - Pending while a motion clip plays or the 360 view is on.
 - Screenshots and copies are the SDR picture: `show_original_for_capture` puts its track back for the capture.
-- A HEIC in tiles is turned and tagged by the `@lanterna-turn` filter; the rendering must not pass it ∴ every change of the track on screen ends in `sync_swapped_turn` (engine/player/mirror.rs): `vid` first, then the filter. With the rendering shown the picture counts as not in tiles: mpv turns the PNG by its EXIF, the user's turn is `video-rotate`.
+- A HEIC in tiles is turned and tagged by the `@lanterna-turn` filter; the rendering must not pass it ∴ every change of the track on screen ends in `sync_swapped_turn` (engine/player/mirror.rs): `vid` first, then the filter. With the rendering shown the picture counts as not in tiles: mpv turns the PNG by its EXIF, the user's turn is `video-rotate`. For the first frames after the swap `video-params` says the turn without the user's ∴ the size of the view comes from the file's turn, kept in `Turn::file`, and what was added (`shown_turn`).
 - The worker stops when another file loads or the player ends (`cancel_hdr_rendering`, `close_hdr`); `CoreError::Cancelled` does not mark the file as failed.
 - Files whose base is the HDR picture are left alone.
 - Linux has no HDR output and never reports a screen.
