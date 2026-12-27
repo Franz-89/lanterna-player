@@ -56,7 +56,7 @@ Songs and the sound of videos can be saved as new files; the originals are only 
 - **Formats.** MP3, M4A (AAC), FLAC, ALAC, Opus, OGG (Vorbis), WAV and AIFF, as far as the app's `ffmpeg` can write them. A video gives its sound.
 - **Too long.** An AIFF cannot say a size over 4 GiB (83 minutes of 24-bit 5.1 at 48 kHz): a file that would pass it is not converted, and the reason says it is too long for the format. The other formats hold any length.
 - **Quality.** High, Medium or Small for the formats that lose something: MP3 at the variable qualities 0, 2 and 5 of LAME, M4A at 256, 192 and 128 kbit/s, Opus at 192, 128 and 80 kbit/s (these two figures are for stereo and follow the number of channels), OGG at the qualities 8, 6 and 3. FLAC, ALAC, WAV and AIFF have no choice.
-- **What is left as it is.** A file already in the chosen format is skipped at High, and at any quality of a lossless one, unless it is larger than the chosen size. Where the sound is already what the format holds, it is copied and not encoded again.
+- **What is left as it is.** A file already in the chosen format is skipped at High, and at any quality of a lossless one. Where the sound is already what the format holds, it is copied and not encoded again.
 - **Which track.** Of the file that is open in the player, every part of a split recording included, the sound track being heard; of any other file the default track, else the first. A video with no sound is not converted.
 - **Where.** Beside the original or in a chosen folder, under the same name; a name that is taken gets a number. No file is replaced.
 - **What the new file keeps.** The usual tags (title, artist, album, album artist, track, disc, date, genre, composer, comment, lyrics; every value of one that has several, joined by `;`), the cover, the chapters and the language of the track. Other information goes along where the new format has room for it: not all of it fits in M4A or WAV, and that is not told.
@@ -70,7 +70,7 @@ Pictures can be saved as new files; the originals are only read. They are made i
 
 - **Formats.** JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, TGA and QOI, from every picture Lanterna opens but the ones below.
 - **Quality.** High, Medium or Small for JPG, WebP and AVIF; the others have no choice.
-- **What is left as it is.** A file already in the chosen format is skipped; a JPG, WebP or AVIF only at High, else it is made again.
+- **What is left as it is.** A file already in the chosen format is skipped; a JPG, WebP or AVIF only at High, else it is made again. One larger than the chosen size is always made again.
 - **What the new file keeps.** The pixels upright, at full size; the colour profile where the format holds one; date, place and the other EXIF in JPG, PNG, WebP, AVIF and TIFF; transparency in PNG, WebP, AVIF, TIFF, TGA, QOI and, on or off only, GIF.
 - **Animations.** A GIF, PNG or WebP that moves stays one in GIF and WebP, with its durations and loops; in any other format its first frame is converted.
 - **What can be lost,** told before the start where the headers say it and counted at the end: transparency (a white background), the light of an HDR photo, the clip of a motion photo, the frames after the first, other information, colour depth beyond 8 bits, colours beyond the 256 of a GIF.
