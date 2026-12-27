@@ -1684,6 +1684,12 @@ fn a_picture_the_scaler_cannot_take_keeps_its_size_and_says_so() {
     // Already within the size, nothing is lost.
     let within = sized_work(&facts, Format::Mkv, Quality::High, Size::Uhd, &NONE);
     assert!(!within.lost.contains(&Loss::Size));
+    // One whose odd side alone is past the size would not be made smaller either.
+    let mut odd = phone(1921, 1080);
+    odd.video_facts.colour.unscaled = true;
+    odd.video_facts.pixel_format = Some("yuv420p10".into());
+    let cut = sized_work(&odd, Format::Mkv, Quality::Medium, Size::FullHd, &NONE);
+    assert!(!cut.lost.contains(&Loss::Size));
     // Nor can one that has no base under Dolby Vision, which only a copy keeps.
     let mut facts = dolby(5, false);
     picture(&mut facts).width = 3840;

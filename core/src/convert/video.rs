@@ -487,7 +487,14 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
     };
 
     let mut lost = Vec::new();
-    if video.is_some() && asked_smaller && keeps_its_size(facts) {
+    // By the sides that would be encoded: an odd one past the size is only cut, not made smaller.
+    let cut = facts
+        .media
+        .video
+        .as_ref()
+        .map(|p| (p.width & !1, p.height & !1));
+    let smaller = cut.and_then(|cut| Scale::of(facts, cut, choice.size_for(Kind::Video)));
+    if video.is_some() && smaller.is_some() && keeps_its_size(facts) {
         lost.push(Loss::Size);
     }
     if facts.video_facts.other_videos > 0 {
