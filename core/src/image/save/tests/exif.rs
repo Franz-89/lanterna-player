@@ -191,14 +191,50 @@ fn where_the_subject_is_goes_with_a_new_geometry_and_stays_with_the_same_one() {
 
 #[test]
 fn the_place_of_the_subject_follows_a_picture_made_smaller() {
-    use crate::image::save::exif::{for_same_geometry, scale_subject};
+    use crate::image::save::exif::{for_same_geometry, scale_places};
     let mut block = for_same_geometry(&with_a_subject(), (30, 20)).unwrap();
-    scale_subject(&mut block, (300, 200), (30, 20));
+    scale_places(&mut block, (300, 200), (30, 20));
     assert_eq!(tags_of_the_exif_ifd(&block), [0x9214, 0xA002, 0xA003]);
     // The point (100, 200), in the entry itself.
     assert_eq!(&block[36..40], &[10, 0, 20, 0]);
     // What is damaged is left as it is.
     let mut damaged = b"II*\0\xff\xff\0\0".to_vec();
-    scale_subject(&mut damaged, (300, 200), (30, 20));
+    scale_places(&mut damaged, (300, 200), (30, 20));
     assert_eq!(damaged, b"II*\0\xff\xff\0\0");
+}
+
+/// A little endian TIFF whose EXIF IFD says the focal plane resolution across and down and points
+/// to an interoperability IFD with the size of the picture.
+fn with_a_focal_plane() -> Vec<u8> {
+    let mut t = b"II*\0\x08\0\0\0".to_vec();
+    // IFD0: the pointer to the EXIF IFD, at 26.
+    t.extend_from_slice(&1u16.to_le_bytes());
+    t.extend_from_slice(&[0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    // The EXIF IFD: two rationals, at 68 and 76, and the pointer to the IFD at 84.
+    t.extend_from_slice(&3u16.to_le_bytes());
+    t.extend_from_slice(&[0x0E, 0xA2, 5, 0, 1, 0, 0, 0, 68, 0, 0, 0]);
+    t.extend_from_slice(&[0x0F, 0xA2, 5, 0, 1, 0, 0, 0, 76, 0, 0, 0]);
+    t.extend_from_slice(&[0x05, 0xA0, 4, 0, 1, 0, 0, 0, 84, 0, 0, 0]);
+    t.extend_from_slice(&[0; 4]);
+    for value in [4000u32, 1, 3000, 1] {
+        t.extend_from_slice(&value.to_le_bytes());
+    }
+    t.extend_from_slice(&2u16.to_le_bytes());
+    t.extend_from_slice(&[0x01, 0x10, 3, 0, 1, 0, 0, 0, 0x90, 0x01, 0, 0]);
+    t.extend_from_slice(&[0x02, 0x10, 4, 0, 1, 0, 0, 0, 0x2C, 0x01, 0, 0]);
+    t.extend_from_slice(&[0; 4]);
+    t
+}
+
+#[test]
+fn the_sensor_and_the_related_size_follow_a_picture_made_smaller() {
+    use crate::image::save::exif::scale_places;
+    let mut block = with_a_focal_plane();
+    scale_places(&mut block, (400, 300), (100, 75));
+    let number = |at: usize| u32::from_le_bytes(block[at..at + 4].try_into().unwrap());
+    // A quarter as many pixels in each unit of the sensor.
+    assert_eq!(number(68), 1000 * number(72));
+    assert_eq!(number(76), 750 * number(80));
+    assert_eq!(&block[94..96], &100u16.to_le_bytes());
+    assert_eq!(number(106), 75);
 }

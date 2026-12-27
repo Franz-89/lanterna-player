@@ -503,15 +503,27 @@ pub(in crate::image) fn carry(
     Carried { dropped, exif, xmp }
 }
 
-/// Brings the places that the metadata of `carried` gives in pixels from a picture of `from` to the
-/// same picture made `to`: the subject, the panorama and the size face regions were marked on. What
-/// cannot be brought is taken out and told.
-pub(in crate::image) fn rescale(carried: &mut Carried, from: (u32, u32), to: (u32, u32)) {
+/// Brings what the metadata of `carried` says in pixels from a picture of `from` to the same
+/// picture made `to`: the subject, the resolution of the sensor, the panorama and the size face
+/// regions were marked on. What cannot be brought is taken out, and told where it is a region. A
+/// picture that was not `upright` in its file has lost its places already, but for the subject in
+/// the XMP, which goes.
+pub(in crate::image) fn rescale(
+    carried: &mut Carried,
+    from: (u32, u32),
+    to: (u32, u32),
+    upright: bool,
+) {
     if let Some(block) = &mut carried.exif {
-        exif::scale_subject(block, from, to);
+        exif::scale_places(block, from, to);
     }
     if let Some(packet) = carried.xmp.take() {
-        match xmp::scaled(&packet, from, to) {
+        let made = if upright {
+            xmp::scaled(&packet, from, to)
+        } else {
+            xmp::without_subject(&packet).map(|packet| (packet, false))
+        };
+        match made {
             Ok((packet, left_out)) => {
                 if left_out {
                     note(&mut carried.dropped, Dropped::Regions);

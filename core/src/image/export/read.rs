@@ -390,9 +390,9 @@ fn read_picture(
         (size, same_geometry),
         found,
     );
-    // What is told as a place in the picture stays where it is, at the new scale.
-    if new_size.is_some() && same_geometry {
-        rescale(&mut carried, whole, size);
+    // What is told in pixels stays true at the new scale.
+    if new_size.is_some() {
+        rescale(&mut carried, whole, size, same_geometry);
     }
     let Carried { dropped, exif, xmp } = carried;
     let sixteen = header.sixteen || matches!(pixels.samples(), Samples::Sixteen(_));
