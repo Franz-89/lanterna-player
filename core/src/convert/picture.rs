@@ -31,11 +31,8 @@ pub(crate) fn plan_picture(facts: &PictureFacts, choice: Choice, encoders: &Enco
     }
     // An animation says how far it is, from 0 to 1.
     let animation = facts.frames > 1 && export::keeps(facts.format, format);
-    // The size the new file is made smaller to. One that stays animated keeps its own.
-    let asked = match animation {
-        true => Size::Original,
-        false => choice.size_for(Kind::Picture),
-    };
+    // The size the new file is made smaller to.
+    let asked = choice.size_for(Kind::Picture);
     let smaller = facts.size.and_then(|size| asked.fit(size));
     // Not known, it may well have to be: that is settled once the picture is decoded.
     let may_shrink = smaller.is_some() || facts.size.is_none() && asked != Size::Original;
@@ -100,7 +97,7 @@ fn memory(
     let (width, height) = facts.size?;
     let pixels = u64::from(width) * u64::from(height);
     if facts.frames > 1 && export::keeps(facts.format, format) {
-        return Some(animation_memory(facts, format, pixels));
+        return Some(animation_memory(facts, format, smaller));
     }
     let depth = if facts.sixteen { 2 } else { 1 };
     let webp = facts.format == ImageFormat::Webp && facts.frames == 1;
@@ -158,11 +155,16 @@ fn memory(
 
 /// An animation is converted a frame at a time: whatever their number, what is held is the canvas
 /// of the source (and the one libwebp keeps to go back to), two frames, what the new file shows
-/// so far, and the writing of one frame. A WebP is read whole.
-fn animation_memory(facts: &PictureFacts, format: Format, pixels: u64) -> u64 {
+/// so far, and the writing of one frame. A WebP is read whole. Made `smaller`, the frames and what
+/// is shown are of the new size, beside one more canvas of it and what the filter works in.
+fn animation_memory(facts: &PictureFacts, format: Format, smaller: Option<(u32, u32)>) -> u64 {
+    let (width, height) = facts.size.unwrap_or_default();
+    let pixels = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
     // The canvas drawn on; two more, those libwebp keeps, or a decoded frame and the canvas as
-    // it was before it; two frames; and what the new file shows.
-    let held = 6 * 4;
+    // it was before it.
+    let drawn = 3 * 4;
+    // Two frames, and what the new file shows.
+    let made = 3 * 4;
     let writing = match format {
         // The changed part and its indices.
         Format::Gif => 6,
@@ -175,7 +177,16 @@ fn animation_memory(facts: &PictureFacts, format: Format, pixels: u64) -> u64 {
     } else {
         0
     };
-    BUFFERS + file + pixels * (held + writing)
+    let source = pixels((width, height));
+    let held = match smaller {
+        None => source * (drawn + made + writing),
+        Some(new) => {
+            source * drawn
+                + pixels(new) * (made + 4 + writing)
+                + export::shrink_memory((width, height), new)
+        }
+    };
+    BUFFERS + file + held
 }
 
 /// The picture readers of a batch: each worker takes one for a file and gives it back, so that
