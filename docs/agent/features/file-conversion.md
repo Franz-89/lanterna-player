@@ -5,11 +5,11 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-27T10:53:22+01:00
+timestamp: 2026-12-27T10:57:51+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
-src_hash: 3348c007f0cc
+src_hash: 7c856ad4f87e
 ---
-PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
+PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), and a size for pictures and video, with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `Capabilities::probe(ffmpeg)` → `Capabilities::formats(kind)`: what can be offered
 - `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice` (format, quality, size; `size_for(kind)`: `Original` where `Format::has_size(kind)` is false, which is all sound), `Choices` (`of(kind)`: the choice of a kind); `convert/size.rs`: `Size` (`Original`, `Uhd`, `FullHd`, `Hd`, `Custom(n)`), the longest side of the picture as seen: `longest`, `fit(size)` → the new width and height, `None` when nothing changes (never larger, proportions kept, no side 0); `STEPS`, `smaller`, `larger`, `custom` (what Custom moves over); `id`, `from_id` (Custom only with a value of `STEPS`). Plans and the writing do not use the size yet: every file keeps its own, and nothing raises `Loss::Size`

@@ -17,6 +17,7 @@ mod animation;
 mod header;
 mod metadata;
 mod read;
+mod resize;
 mod whole;
 mod write;
 
@@ -26,6 +27,7 @@ pub(in crate::image) mod tests;
 pub(crate) use animation::{convert_animation, is_kept, keeps};
 pub(crate) use metadata::{Held, will_lose};
 pub(crate) use read::{Picture, PictureReader};
+pub(crate) use resize::shrink_memory;
 pub(crate) use write::{Encoders, fits, write};
 
 /// What the headers of a picture file say, for warnings and for the memory its conversion needs.
