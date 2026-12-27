@@ -18,8 +18,6 @@ final class ConvertController: NSObject {
     private var agreed = false
     /// The panel was opened on the start screen, whose button takes the focus back.
     private var fromStart = false
-    /// The open panel already said that the destination cannot be written.
-    private var refusedSaid = false
     /// The picker on screen: there is one at a time.
     private var shownPicker: NSOpenPanel?
 
@@ -65,7 +63,6 @@ final class ConvertController: NSObject {
         let overlay = controls.overlay()
         let current = controls.hasMedia ? controls.info?.path : nil
         fromStart = controls.startScreen.map { !$0.isHidden } ?? false
-        refusedSaid = false
         Strings.handOverTexts()
         converter.open(current: current, height: Double(overlay.convertHeight), keyboard: false)
         guard let scene = converter.scene() else { return }
@@ -121,9 +118,7 @@ final class ConvertController: NSObject {
         if !converter.busy() { agreed = false }
         guard let panel, let scene = converter.scene() else { return }
         panel.show(scene)
-        let refused = scene.blocks.contains { $0.id == "block CannotWrite" }
-        if refused, !refusedSaid { Announcer.say(Strings.text(.convertCannotWrite), from: panel) }
-        refusedSaid = refused
+        for text in converter.said() { Announcer.say(text, from: panel) }
     }
 
     private func perform(_ action: ConvertAction?) {

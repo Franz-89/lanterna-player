@@ -2211,10 +2211,18 @@ fn the_session_takes_the_choices_of_the_panel() {
         (choice.format, choice.quality, choice.size),
         (Format::Jpg, Quality::Small, Size::Custom(800))
     );
+    let folder = Destination::Folder(bench.dir.path().to_path_buf());
+    bench.session.set_destination(folder);
+    assert!(bench.session.take(&Outcome::Beside));
+    assert_eq!(bench.session.saved().folder, None);
     let before = bench.session.saved();
-    for outcome in [Outcome::None, Outcome::Beside, Outcome::Convert] {
+    assert!(bench.session.take(&Outcome::Cancel));
+    for outcome in [Outcome::None, Outcome::ChooseFolder, Outcome::Convert] {
         assert!(!bench.session.take(&outcome), "{outcome:?}");
     }
     assert_eq!(bench.session.saved(), before);
     assert!(!bench.session.running());
+    assert!(bench.session.take(&Outcome::Again));
+    assert!(bench.session.view().groups.is_empty());
+    assert_eq!(bench.session.saved(), before);
 }

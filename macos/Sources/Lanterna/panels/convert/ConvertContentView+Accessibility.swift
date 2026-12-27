@@ -133,12 +133,8 @@ extension ConvertContentView {
     }
 
     /// Tells assistive technology what changed since `before`: what came or went, the choices, the focus, and the
-    /// progress once for each whole percent. The side a step of the custom size leads to is spoken, as VoiceOver reads
-    /// again neither the line nor the button pressed.
+    /// progress once for each whole percent.
     func tellChanges(since before: ConvertScene) {
-        for text in convertNewlySaid(before: before.customSides, after: shown.customSides) {
-            Announcer.say(text, from: self)
-        }
         // Nobody asked for the elements: nobody has to hear about them.
         guard !elements.isEmpty else { return }
         refreshElements()

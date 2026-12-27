@@ -16,8 +16,8 @@ use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::panels::Scroll;
 
 use super::{
-    BlockId, CloseStep, ConvertPanel, Outcome, Reveal, close_step, finished_notice, frame_wait,
-    newly_said, picker_types, reveal_target,
+    CloseStep, ConvertPanel, Outcome, Reveal, close_step, finished_notice, frame_wait,
+    picker_types, reveal_target,
 };
 use crate::app::state::{ACTIVE, Inner, alive};
 use crate::cast::SleepGuard;
@@ -193,26 +193,12 @@ impl Inner {
             view
         };
         let Some(view) = view else { return };
-        let refused = || {
-            self.layer.read(|m| {
-                matches!(&m.panel, Some(Panel::Convert(panel))
-                    if panel.blocks().iter().any(|b| b.id == BlockId::CannotWrite))
-            })
-        };
-        let refused_before = refused();
         let said = self.layer.with(|m| match &mut m.panel {
-            Some(Panel::Convert(panel)) => {
-                let before = panel.custom_sides();
-                panel.update(view);
-                newly_said(&before, &panel.custom_sides())
-            }
+            Some(Panel::Convert(panel)) => panel.update(view),
             _ => Vec::new(),
         });
         for text in said {
             self.convert_announce(&text);
-        }
-        if !refused_before && refused() {
-            self.convert_announce(text_of("convert_cannot_write"));
         }
         // Another part may now lie under a pointer that did not move.
         let mouse = self.s.borrow().mouse;
@@ -313,14 +299,15 @@ impl Inner {
                     i18n::error_open,
                 );
             }
-            outcome @ (Outcome::Choose(..) | Outcome::Quality(..) | Outcome::Size(..)) => {
+            outcome @ (Outcome::Choose(..)
+            | Outcome::Quality(..)
+            | Outcome::Size(..)
+            | Outcome::Beside
+            | Outcome::Cancel
+            | Outcome::Again) => {
                 if self.with_session(|s| s.take(&outcome)) {
                     self.convert_keep();
                 }
-            }
-            Outcome::Beside => {
-                self.with_session(|s| s.set_destination(Destination::Beside));
-                self.convert_keep();
             }
             Outcome::Convert => {
                 // The person may have changed the track since the file was listed.
@@ -331,9 +318,7 @@ impl Inner {
                 });
                 self.convert_keep();
             }
-            Outcome::Cancel => self.with_session(Session::cancel),
             Outcome::ShowFolder(file) => show_in_folder(file),
-            Outcome::Again => self.with_session(Session::clear),
         }
         self.convert_sync();
     }

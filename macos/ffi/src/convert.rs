@@ -16,7 +16,6 @@ use lc::convert::{Destination, Notice, Session, Tools};
 use lc::engine::mpv::MpvLib;
 use lc::panels::convert::{
     BlockId, BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
-    newly_said,
 };
 use lc::panels::settings::{NoteSetting, PanelTexts};
 use lc::panels::{PanelKey, Scroll, viewport_height};
@@ -143,25 +142,6 @@ pub struct ConvertSceneBlock {
     pub shown: String,
 }
 
-/// The line of the longest side of a custom size, by the id of its block.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ConvertSide {
-    pub id: String,
-    pub text: String,
-}
-
-/// What to read aloud after the panel changed from the lines `before` to the lines `after`.
-#[uniffi::export]
-pub fn convert_newly_said(before: Vec<ConvertSide>, after: Vec<ConvertSide>) -> Vec<String> {
-    let lines = |sides: Vec<ConvertSide>| {
-        sides
-            .into_iter()
-            .map(|side| (side.id, side.text))
-            .collect::<Vec<_>>()
-    };
-    newly_said(&lines(before), &lines(after))
-}
-
 /// All there is to paint and to describe.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ConvertScene {
@@ -180,8 +160,6 @@ pub struct ConvertScene {
     pub frames: Vec<LayoutRect>,
     /// The part the keyboard is on, while it shows its ring.
     pub focus: Option<String>,
-    /// What [`convert_newly_said`] compares.
-    pub custom_sides: Vec<ConvertSide>,
 }
 
 /// What to say when a batch ended, or did not start.
@@ -211,6 +189,8 @@ struct State {
     session: Option<Session>,
     /// There while the panel is open.
     panel: Option<Owned>,
+    /// What the panel has VoiceOver say, until [`Converter::said`] takes it.
+    said: Vec<String>,
     /// Where the pointer is on the panel.
     pointer: Option<(f32, f32)>,
     /// When the session was last taken in.
@@ -229,7 +209,7 @@ impl State {
         let (Some(session), Some(panel)) = (&self.session, &mut self.panel) else {
             return;
         };
-        panel.0.update(session.view());
+        self.said.extend(panel.0.update(session.view()));
         self.hover();
     }
 
@@ -272,16 +252,18 @@ impl State {
                     path: path_string(&file),
                 });
             }
-            outcome @ (Outcome::Choose(..) | Outcome::Quality(..) | Outcome::Size(..)) => {
+            outcome @ (Outcome::Choose(..)
+            | Outcome::Quality(..)
+            | Outcome::Size(..)
+            | Outcome::Beside
+            | Outcome::Cancel
+            | Outcome::Again) => {
                 // Swift saves the choices after every call, see `Converter::keep`.
                 session.take(&outcome);
             }
-            Outcome::Beside => session.set_destination(Destination::Beside),
             Outcome::Convert => {
                 session.start();
             }
-            Outcome::Cancel => session.cancel(),
-            Outcome::Again => session.clear(),
         }
         self.sync();
         None
@@ -407,14 +389,6 @@ impl Converter {
             order,
             frames: c.frames().into_iter().map(Into::into).collect(),
             focus: focus.map(part_id),
-            custom_sides: c
-                .custom_sides()
-                .into_iter()
-                .map(|(id, text)| ConvertSide {
-                    id: named(id),
-                    text,
-                })
-                .collect(),
         }
     }
 }
@@ -449,6 +423,7 @@ impl Converter {
             state: Mutex::new(State {
                 session: Some(session),
                 panel: None,
+                said: Vec::new(),
                 pointer: None,
                 drawn: None,
                 player: None,
@@ -470,6 +445,8 @@ impl Converter {
             session.panel_opened(current.as_deref().map(Path::new));
             let mut panel = ConvertPanel::new(session.view(), SETTINGS_W, height as f32, texts);
             panel.focus_visible = keyboard;
+            // A warning that is there from the start is said too.
+            s.said = panel.cannot_write().map(str::to_owned).into_iter().collect();
             s.panel = Some(Owned(panel));
             s.pointer = None;
         });
@@ -499,6 +476,11 @@ impl Converter {
     /// The panel as it is now; `None` while it is closed.
     pub fn scene(&self) -> Option<ConvertScene> {
         self.with(|s| s.panel().map(|panel| self.scene_of(panel)))
+    }
+
+    /// What to say aloud since the last call, in order.
+    pub fn said(&self) -> Vec<String> {
+        self.with(|s| std::mem::take(&mut s.said))
     }
 
     pub fn set_height(&self, height: f64) {
