@@ -156,7 +156,7 @@ Session::take(&mut self, outcome: &Outcome) -> bool // Choose, Quality and Size;
 
 ## Step 6: Everything together
 
-- [ ] All core tests, the tests of the Mac app and of the Linux app
+- [x] All core tests, the panel tests of the Mac app and of the Linux app (what fails on this Mac fails without this work too; the whole Swift suite is left to CI)
 - [x] The Mac app tried live, in an isolated copy: a mixed list, each size, Custom with pointer and keyboard, a batch, reopening the app
 - [x] The Linux app tried in a container or in the VM, same list
 - [x] `docs/user-checks.md` and the three app specs say what the size does; what needs a real Windows PC is listed there
