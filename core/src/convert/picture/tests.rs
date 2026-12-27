@@ -386,6 +386,8 @@ fn the_limits_of_a_format_and_the_memory_are_those_of_the_new_size() {
     let (whole, small) = (takes(None), takes(Some((1920, 1440))));
     assert!(small < whole, "{small} and {whole}");
     let (pixels, new) = (8000 * 6000u64, 1920 * 1440u64);
+    let filter = export::shrink_memory((8000, 6000), (1920, 1440));
+    assert!(filter > 1 << 20 && filter < 4 << 20, "{filter}");
     assert!(small >= (pixels + new) * 3, "{small}");
 }
 

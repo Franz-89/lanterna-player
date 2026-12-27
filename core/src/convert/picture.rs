@@ -128,8 +128,11 @@ fn memory(
     };
     let (new_width, new_height) = smaller.unwrap_or((width, height));
     let new_pixels = u64::from(new_width) * u64::from(new_height);
-    // The decoded picture stays until the smaller one is made of it.
-    let shrinking = smaller.map_or(0, |_| (pixels + new_pixels) * held);
+    // The decoded picture stays until the smaller one is made of it, beside what the filter works
+    // in.
+    let shrinking = smaller.map_or(0, |new| {
+        (pixels + new_pixels) * held + export::shrink_memory((width, height), new)
+    });
     let svt = format == Format::Avif && encoders.takes_svt((new_width, new_height));
     // What the writing takes besides the decoded picture.
     let writing = match format {
