@@ -48,7 +48,7 @@ Branch `release-1.2.0` pushed, with the version at 1.2.0 everywhere, the release
 
 ### On the Mac only, if there is time
 
-- [ ] In `macos/ffi`, run `cargo test --locked convert` with `LANTERNA_MPV_DLL` and `LANTERNA_TEST_FFMPEG` set to a real libmpv and `ffmpeg`. The test `a_folder_that_is_gone_is_said_once_each_time_the_panel_shows_it` most likely skips itself on CI for want of them. Report the result, and any line that begins with "skipping".
+- [x] In `macos/ffi`, run `cargo test --locked convert` with `LANTERNA_MPV_DLL` and `LANTERNA_TEST_FFMPEG` set to a real libmpv and `ffmpeg`. The test `a_folder_that_is_gone_is_said_once_each_time_the_panel_shows_it` most likely skips itself on CI for want of them. Report the result, and any line that begins with "skipping".
 
 ## After the hand-off, on Windows
 
