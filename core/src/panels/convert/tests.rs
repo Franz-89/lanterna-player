@@ -1402,6 +1402,30 @@ fn the_sizes_are_named_with_their_group() {
 }
 
 #[test]
+fn a_step_of_custom_has_its_new_side_said_once() {
+    let kind = Kind::Picture;
+    let mut panel = panel(pictures(Size::Custom(1920)));
+    let mut said = |view: View| {
+        let before = panel.custom_sides();
+        panel.update(view);
+        newly_said(&before, &panel.custom_sides())
+    };
+    let smaller = vec!["Longest side: 1600 px".to_owned()];
+    assert_eq!(said(pictures(Size::Custom(1600))), smaller);
+    // The same view again says nothing, and neither does anything that leaves the side as it was.
+    assert_eq!(said(pictures(Size::Custom(1600))), Vec::<String>::new());
+    // Another choice says itself: its button is the one that is pressed.
+    for size in [Size::FullHd, Size::Custom(1920), Size::Original] {
+        assert_eq!(said(pictures(size)), Vec::<String>::new(), "{size:?}");
+    }
+    assert_eq!(
+        panel.custom_sides(),
+        Vec::<(BlockId, String)>::new(),
+        "{kind:?}"
+    );
+}
+
+#[test]
 fn the_sizes_fit_in_every_language() {
     let narrowest = PlaylistPanel::width_for(200.0);
     for (code, _) in UI_LANGUAGES {

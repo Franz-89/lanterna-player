@@ -229,9 +229,27 @@ fn a_size_pressed_is_chosen_and_kept() {
     let scene = bench.scene();
     assert_eq!(scene.focus, None);
     assert!(part(&scene, "part SizeStep(Picture, false)").is_some());
+    // The line a step moves, by the block that writes it. No texts are handed over here: it
+    // reads as its id.
+    let side = ConvertSide {
+        id: "block SizeLongest(Picture)".to_owned(),
+        text: "convert_size_longest".to_owned(),
+    };
+    assert_eq!(scene.custom_sides, [side]);
     let kept = bench.converter.keep(settings());
     assert_eq!(kept.convert_picture_size, "custom:1920");
     assert_eq!(kept.convert_video_size, "original");
+}
+
+#[test]
+fn only_a_line_that_moved_is_said() {
+    let side = |id: &str, text: &str| ConvertSide {
+        id: id.to_owned(),
+        text: text.to_owned(),
+    };
+    let before = vec![side("a", "1600"), side("b", "800")];
+    let after = vec![side("a", "1920"), side("b", "800"), side("c", "320")];
+    assert_eq!(convert_newly_said(before, after), ["1920"]);
 }
 
 #[test]

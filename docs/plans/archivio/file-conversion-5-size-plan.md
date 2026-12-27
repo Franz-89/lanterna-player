@@ -66,7 +66,7 @@ Loss::Size                                                 // the file keeps its
 - [x] Settings: keys `convert_picture_size` and `convert_video_size`, default `original`; a text that cannot be read is Original and is kept as it is until the choice changes, as `keep_convert` does. Tests for both, and for a file with no such keys
 - [x] The two keys in the settings of the macOS bridge
 - [x] `Loss::Size` with the text `convert_lost_size`, and all the texts below in the ten languages (names follow the ids already there)
-- [ ] Checks, cards, PR, review, merge
+- [x] Checks, cards, PR, review, merge
 
 | id | en | it | es | fr | de |
 |---|---|---|---|---|---|
@@ -102,7 +102,7 @@ Loss::Size                                                 // the file keeps its
 - [x] Tests of the plan: a 4032 x 3024 JPG at High to JPG FullHd is `Work`; an 800 x 600 one is `Skip(SameFormat)`; a PNG to PNG is `Work` when larger; a picture 20000 wide to WebP FullHd is not refused
 - [x] Round trips: each format, 8 and 16 bits, transparent, Display P3, turned by EXIF: size, orientation 1 and dimensions in the metadata read back
 - The memory test of `convert_limits` runs on Windows only: peaks measured on macOS instead, with `one_picture_to_measure` and `PEAK_SIZE` (figures in the PR)
-- [ ] Checks, cards, PR, review, merge
+- [x] Checks, cards, PR, review, merge
 
 ## Step 3: Animated pictures
 
@@ -113,7 +113,7 @@ Loss::Size                                                 // the file keeps its
 - [x] Tests: GIF to GIF, WebP to WebP and APNG to WebP at `Custom(320)`: size, number of frames, total duration and loops kept; transparent parts stay transparent; an animation within the size is skipped as before
 - [x] Scale the whole canvas of each frame before the transparency of the GIF is decided; both writers then work as they do
 - Memory: source canvas and new canvas are counted; the test of two thousand frames runs on Windows only, so a peak was measured on macOS instead (figures in the PR)
-- [ ] Checks, cards, PR, review, merge
+- [x] Checks, cards, PR, review, merge
 
 ## Step 4: Videos
 
@@ -129,7 +129,7 @@ Loss::Size                                                 // the file keeps its
 - [x] A source that cannot go through the scaler (`colour.unscaled`) keeps its size and says `Loss::Size`
 - [x] GIF from a video: at most 480 wide and within the size
 - [x] Real conversions with `samples/`: 1080p to 720p, HDR10 2160p to 1080p (still HDR), turned, 360 degrees (still a sphere, `sphere` read back), an MKV with image subtitles (PGS and VobSub made with `ffmpeg`, looked at in a frame of mpv). What a sample is missing for is said in the PR
-- [ ] Checks, cards, PR, review, merge (checks and cards done)
+- [x] Checks, cards, PR, review, merge
 
 ## Step 5: The panel and the three apps
 
@@ -152,13 +152,13 @@ Session::take(&mut self, outcome: &Outcome) -> bool // Choose, Quality and Size;
 - [x] Layout as the format grid, so that long words in the ten languages wrap in rows and never clip; test with the widest language at the narrowest panel
 - [x] `Session::take` replaces the arms of format and quality in the three apps
 - [x] The Mac app and the Linux app build and their tests pass; the Windows crate passes clippy for its target from the Mac
-- [ ] Checks, cards, `docs/agent/domain/parity-matrix.md` if a difference stays, PR, review, merge
+- [x] Checks, cards, `docs/agent/domain/parity-matrix.md` if a difference stays, PR, review, merge
 
 ## Step 6: Everything together
 
-- [ ] All core tests, the tests of the Mac app and of the Linux app
-- [ ] The Mac app tried live, in an isolated copy: a mixed list, each size, Custom with pointer and keyboard, a batch, reopening the app
-- [ ] The Linux app tried in a container or in the VM, same list
-- [ ] `docs/user-checks.md` and the three app specs say what the size does; what needs a real Windows PC is listed there
-- [ ] The cards checked with `python3 tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github`
-- [ ] PR of the wrap-up, review, merge; then the PR into `initial-development`, with CI green
+- [x] All core tests, the panel tests of the Mac app and of the Linux app (what fails on this Mac fails without this work too; the whole Swift suite is left to CI)
+- [x] The Mac app tried live, in an isolated copy: a mixed list, each size, Custom with pointer and keyboard, a batch, reopening the app
+- [x] The Linux app tried in a container or in the VM, same list
+- [x] `docs/user-checks.md` and the three app specs say what the size does; what needs a real Windows PC is listed there
+- [x] The cards checked with `python3 tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github`
+- The pull request of this step and the one into `initial-development` are followed on GitHub.
