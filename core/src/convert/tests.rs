@@ -81,6 +81,7 @@ fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
     let high = |format| Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let choices = Choices::default();
     assert_eq!(choices.audio, high(Format::Mp3));

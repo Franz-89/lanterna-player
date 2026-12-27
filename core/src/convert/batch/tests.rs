@@ -323,6 +323,7 @@ fn wav() -> Choices {
         audio: Choice {
             format: Format::Wav,
             quality: Quality::High,
+            size: Default::default(),
         },
         ..Choices::default()
     }
@@ -1185,7 +1186,11 @@ fn a_run_that_fails_with_the_cards_decoder_is_made_without_it() {
 
 #[test]
 fn only_a_smaller_file_asked_for_can_fail_to_be_smaller() {
-    let choice = |format, quality| Choice { format, quality };
+    let choice = |format, quality| Choice {
+        format,
+        quality,
+        size: Default::default(),
+    };
     assert!(not_smaller(
         choice(Format::Mp3, Quality::Small),
         Kind::Audio,

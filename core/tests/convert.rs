@@ -195,6 +195,7 @@ fn convert(
     let high = Choice {
         format: Format::Wav,
         quality: Quality::High,
+        size: Default::default(),
     };
     convert_to(high, ffmpeg, lib, cache, files, dest)
 }
@@ -303,6 +304,7 @@ fn every_format_from_every_kind_of_sound() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
@@ -514,6 +516,7 @@ fn each_channel_stays_at_its_speaker_or_is_reported() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
@@ -573,6 +576,7 @@ fn a_sound_that_names_no_speakers_is_converted() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
@@ -648,6 +652,7 @@ fn a_sound_that_fits_is_copied() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let files = [source.clone()];
@@ -690,6 +695,7 @@ fn an_m4b_keeps_its_chapters() {
             let choice = Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let files = [book.clone()];
@@ -749,6 +755,7 @@ fn chapter_times_and_the_language_of_the_track_are_kept() {
             let choice = Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             };
             let dest = Destination::Folder(out.path().to_path_buf());
             let files = [book.clone()];
@@ -1586,6 +1593,7 @@ fn made_from(ffmpeg: &Path, lib: &Arc<MpvLib>, file: &Path, format: Format, out:
     let choice = Choice {
         format,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     let dest = Destination::Folder(out.to_path_buf());
     let cache = tempfile::tempdir().unwrap();
@@ -2129,6 +2137,7 @@ fn speed_of_an_album_to_opus_with_and_without_its_cover() {
             let choice = Choice {
                 format: Format::Opus,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut times: Vec<f64> = (0..3)
                 .map(|_| {
@@ -2196,6 +2205,7 @@ fn against_by_hand(
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let workers = Limits::of_this_computer().light;
     let (mut batch, mut hand) = (Vec::new(), Vec::new());
@@ -2379,6 +2389,7 @@ fn a_sound_that_starts_late_begins_where_the_film_does() {
                 let choice = Choice {
                     format,
                     quality: Quality::Medium,
+                    size: Default::default(),
                 };
                 let mut panel = Panel::new(&ffmpeg, &lib);
                 let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2413,6 +2424,7 @@ fn a_sound_that_starts_very_late_is_found() {
             let choice = Choice {
                 format: Format::Wav,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2497,6 +2509,7 @@ fn the_late_sound_of_every_file_of_a_batch_is_found() {
             video: Choice {
                 format: Format::Wav,
                 quality: Quality::High,
+                size: Default::default(),
             },
             ..Choices::default()
         };
@@ -2576,6 +2589,7 @@ fn the_chapters_of_a_copy_follow_its_sound() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2658,6 +2672,7 @@ fn a_lossless_sound_that_starts_late_keeps_every_sample() {
             let choice = Choice {
                 format,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2692,6 +2707,7 @@ fn a_late_flac_of_32_bits_is_copied() {
         let choice = Choice {
             format: Format::Flac,
             quality: Quality::High,
+            size: Default::default(),
         };
         let mut panel = Panel::new(&ffmpeg, &lib);
         let made = sound_of(&mut panel, &file, choice, out.path());
@@ -2763,7 +2779,11 @@ fn videos(
 ) -> Summary {
     let cache = tempfile::tempdir().unwrap();
     let choices = Choices {
-        video: Choice { format, quality },
+        video: Choice {
+            format,
+            quality,
+            size: Default::default(),
+        },
         ..Choices::default()
     };
     let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
@@ -5506,6 +5526,7 @@ fn thirty_mixed_pictures_go_to_every_format() {
                 let choice = Choice {
                     format,
                     quality: Quality::High,
+                    size: Default::default(),
                 };
                 let dest = originals.join(format.id());
                 let summary = convert_pictures(choice, &tools, &cache, &pngs, &dest);
@@ -5545,6 +5566,7 @@ fn thirty_mixed_pictures_go_to_every_format() {
             let choice = Choice {
                 format: target,
                 quality: Quality::High,
+                size: Default::default(),
             };
             let dest = folder.join("out");
             let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
@@ -5583,6 +5605,7 @@ fn time_of_thirty_pictures() {
         let choice = |format| Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         };
         let sources = match &file {
             Some(_) => vec![None],
@@ -5627,6 +5650,7 @@ fn time_of_thirty_pictures() {
                 let choice = Choice {
                     format: target,
                     quality,
+                    size: Default::default(),
                 };
                 let started = Instant::now();
                 let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
@@ -5652,6 +5676,7 @@ fn one_picture_to_measure() {
         let choice = Choice {
             format: Format::from_id(&format).unwrap(),
             quality: Quality::High,
+            size: Default::default(),
         };
         let files = [PathBuf::from(source)];
         // Kept there, when asked, to be the source of another measure.
@@ -5704,6 +5729,7 @@ fn an_animated_gif_becomes_a_webp_and_back() {
             let choice = Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             };
             let out = dir.path().join(folder);
             let summary = convert_pictures(choice, &tools, &cache, &[source], &out);
@@ -5752,6 +5778,7 @@ fn a_song_a_photo_an_animation_and_a_clip_go_through_one_batch() {
         let choice = |format| Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         };
         let batch = |audio, picture, video| {
             let out = tempfile::tempdir().unwrap();

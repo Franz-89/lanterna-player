@@ -33,6 +33,7 @@ pub(crate) fn test_panel(phase: Phase, height: f32) -> ConvertPanel {
             choice: Choice {
                 format: Format::Wav,
                 quality: Quality::High,
+                size: Default::default(),
             },
             waiting: false,
             copied: 0,

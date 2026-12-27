@@ -188,6 +188,8 @@ fn every_saved_choice_reaches_the_session_and_comes_back() {
     kept.convert_audio = "wav:small".to_owned();
     kept.convert_picture = "png:medium".to_owned();
     kept.convert_video = "mkv:small".to_owned();
+    kept.convert_picture_size = "1080p".to_owned();
+    kept.convert_video_size = "custom:800".to_owned();
     kept.convert_folder = Some("/music/out".to_owned());
     let bench = Bench::new(kept.clone());
     let back = bench.converter.keep(kept.clone());
@@ -209,6 +211,10 @@ fn every_saved_choice_reaches_the_session_and_comes_back() {
             &kept.convert_picture,
             &kept.convert_video
         )
+    );
+    assert_eq!(
+        (&back.convert_picture_size, &back.convert_video_size),
+        (&kept.convert_picture_size, &kept.convert_video_size)
     );
 }
 

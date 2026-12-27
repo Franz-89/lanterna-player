@@ -123,6 +123,7 @@ impl Running {
             picture: Choice {
                 format,
                 quality: Quality::Medium,
+                size: Default::default(),
             },
             ..Choices::default()
         };

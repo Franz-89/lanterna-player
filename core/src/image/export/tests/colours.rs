@@ -123,6 +123,7 @@ fn written(
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let lost = write(picture, choice, &Encoders::default(), &to, &running()).unwrap();
     (reader.read(&to, &running()).unwrap(), lost)
@@ -359,6 +360,7 @@ fn a_profile_too_large_to_be_taken_is_said_to_be_lost() {
         let high = Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         };
         write(&picture, high, &Encoders::default(), &path, &running()).unwrap();
         files.push((name, path));

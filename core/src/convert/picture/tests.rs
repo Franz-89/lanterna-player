@@ -19,6 +19,7 @@ fn facts_of(dir: &Path, name: &str, alpha: bool) -> PictureFacts {
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let to = dir.join("made");
     readers
@@ -29,7 +30,15 @@ fn facts_of(dir: &Path, name: &str, alpha: bool) -> PictureFacts {
 }
 
 fn planned(facts: &PictureFacts, format: Format, quality: Quality) -> Plan {
-    plan_picture(facts, Choice { format, quality }, &Encoders::default())
+    plan_picture(
+        facts,
+        Choice {
+            format,
+            quality,
+            size: Default::default(),
+        },
+        &Encoders::default(),
+    )
 }
 
 #[test]
@@ -109,6 +118,7 @@ fn a_gone_file_is_missing_and_the_reader_stays() {
     let choice = Choice {
         format: Format::Jpg,
         quality: Quality::High,
+        size: Default::default(),
     };
     for _ in 0..2 {
         let done = readers.convert(
@@ -207,6 +217,7 @@ fn readers_are_kept_from_file_to_file_and_are_no_more_than_work_at_once() {
         let choice = Choice {
             format: Format::Jpg,
             quality: Quality::High,
+            size: Default::default(),
         };
         let cancel = AtomicBool::new(false);
         let to = dir.path().join(name);
@@ -287,6 +298,7 @@ fn an_animation_is_planned_by_its_canvas() {
         let choice = Choice {
             format: Format::WebP,
             quality: Quality::Medium,
+            size: Default::default(),
         };
         match plan_picture(&facts, choice, &Encoders::default()) {
             Plan::Work(Work {

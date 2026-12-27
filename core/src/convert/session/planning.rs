@@ -66,6 +66,13 @@ impl Session {
         }
     }
 
+    pub fn set_size(&mut self, kind: Kind, size: Size) {
+        if !self.running() {
+            self.saved.choices.of_mut(kind).size = size;
+            self.recount();
+        }
+    }
+
     pub fn set_destination(&mut self, dest: Destination) {
         if self.running() {
             return;

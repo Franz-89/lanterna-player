@@ -187,6 +187,8 @@ pub enum Loss {
     /// Part of the source could not be read as sound or picture, or it ends early: the new file
     /// holds what could. Found only by the writing.
     Damaged,
+    /// The file keeps its own size.
+    Size,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `encoders` are

@@ -16,7 +16,9 @@ use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Unmad
 use super::output::name_key;
 use super::plan::{Facts, Loss, Plan, Task, plan_file};
 use super::read::is_address;
-use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
+use super::{
+    Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality, Size,
+};
 use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
 use crate::image::save::Dropped;
 use crate::media::encoders::{EncoderCaps, ProbeCase};

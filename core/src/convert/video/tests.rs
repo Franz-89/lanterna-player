@@ -142,7 +142,16 @@ pub(super) fn of_size(width: u32, height: u32) -> MediaFacts {
 }
 
 fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &EncoderCaps) -> Plan {
-    plan_video(facts, Choice { format, quality }, &caps(), encoders)
+    plan_video(
+        facts,
+        Choice {
+            format,
+            quality,
+            size: Default::default(),
+        },
+        &caps(),
+        encoders,
+    )
 }
 
 pub(super) fn work(
@@ -289,6 +298,7 @@ fn video_toolbox_is_left_alone_where_it_takes_no_level_of_quality() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::High,
+        size: Default::default(),
     };
     let mac = NONE.with(HwEncoder::VideoToolbox, HwSupport::FULL);
     let on_intel = plan_on(&facts, choice, &caps(), &mac, false);
@@ -405,6 +415,7 @@ fn the_reason_is_given_for_each_refusal() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     for left_out in ["mp4", "aac"] {
         assert_eq!(
@@ -541,6 +552,7 @@ fn a_video_whose_picture_was_not_seen_is_only_copied() {
     let choice = Choice {
         format: Format::Flac,
         quality: Quality::High,
+        size: Default::default(),
     };
     let caps = Capabilities::from_lists(" A....D flac  FLAC\n", "  E flac  FLAC\n");
     let sound = plan_media(&facts, choice, &caps, &AMF, None).of_unseen();
@@ -1185,6 +1197,7 @@ fn pixels_that_cannot_be_changed_go_to_an_encoder_that_takes_them() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     assert_eq!(
         plan_video(&facts, choice, &caps_without("libsvtav1"), &AMF),
@@ -1271,7 +1284,16 @@ fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
         phone.video_facts.extension = extension.into();
         for encoders in [&AMF, &NONE] {
             for (quality, stays) in [(Quality::High, true), (Quality::Medium, false)] {
-                let plan = plan_video(&phone, Choice { format, quality }, &caps(), encoders);
+                let plan = plan_video(
+                    &phone,
+                    Choice {
+                        format,
+                        quality,
+                        size: Default::default(),
+                    },
+                    &caps(),
+                    encoders,
+                );
                 let skipped = plan == Plan::Skip(Skip::SameFormat);
                 assert_eq!(skipped, stays, "{format:?} {quality:?}");
             }
@@ -1312,7 +1334,16 @@ fn svt_av1_works_as_much_at_once_as_the_memory_allows() {
     };
     let plan = |format, encoders, caps: &Capabilities| {
         let quality = Quality::Medium;
-        plan_video(&facts, Choice { format, quality }, caps, encoders)
+        plan_video(
+            &facts,
+            Choice {
+                format,
+                quality,
+                size: Default::default(),
+            },
+            caps,
+            encoders,
+        )
     };
     let level = |caps: &Capabilities| match plan(Format::WebM, &NONE, caps) {
         Plan::Work(work) => {
@@ -1421,7 +1452,16 @@ fn a_sound_track_nothing_reads_is_left_out() {
     let mut caps = caps();
     caps.decoders = ["aac", "h264"].map(String::from).into();
     let plan = |facts: &MediaFacts, format, quality| {
-        plan_video(facts, Choice { format, quality }, &caps, &AMF)
+        plan_video(
+            facts,
+            Choice {
+                format,
+                quality,
+                size: Default::default(),
+            },
+            &caps,
+            &AMF,
+        )
     };
     let mut two = film();
     add_sound(&mut two, Other("ac4".into()), "ac4");
