@@ -29,7 +29,10 @@ const ROTATE: &str = "file-local-options/video-rotate";
 pub(super) struct Turn {
     /// What the file says of a picture in tiles; `None` for all that mpv turns by itself.
     tiles: Option<Tiles>,
-    /// The turn added to the file's, while `tiles` is set. `video-rotate` holds it for the rest.
+    /// The turn the file asks for when its picture is in tiles, also while a rendering made of them
+    /// is shown in their place.
+    file: Option<u32>,
+    /// The turn added to the file's. `video-rotate` holds it too for all that is not in tiles.
     added: u32,
     /// What the filter in mpv says; `None` without one.
     filter: Option<String>,
@@ -82,6 +85,7 @@ impl Shared {
     pub(super) fn begin_turn(&self, tiles: Option<Tiles>) {
         let mut turn = lock(&self.turn);
         turn.tiles = tiles;
+        turn.file = tiles.map(|t| t.turn);
         turn.added = 0;
         self.sync_turn_filter(&mut turn);
     }
@@ -119,8 +123,8 @@ impl Shared {
     /// Turns what is on screen `degrees` clockwise from how its file shows it.
     pub(super) fn set_turn(&self, degrees: u32) -> Result<()> {
         let mut turn = lock(&self.turn);
+        turn.added = degrees;
         if turn.tiles.is_some() {
-            turn.added = degrees;
             self.sync_turn_filter(&mut turn);
             return Ok(());
         }
@@ -192,10 +196,12 @@ impl Shared {
         Ok(made.rem_euclid(360) as u32)
     }
 
-    /// How the picture is turned on screen when `reported` is what mpv says of it.
+    /// How the picture is turned on screen when `reported` is what mpv says of it. Of a picture in
+    /// tiles mpv never says it, and of the rendering that takes its place it says for a few frames
+    /// the turn without what was added.
     pub(super) fn shown_turn(&self, reported: u32) -> u32 {
         let turn = lock(&self.turn);
-        turn.tiles
-            .map_or(reported, |t| combined_rotation(t.turn, turn.added))
+        turn.file
+            .map_or(reported, |file| combined_rotation(file, turn.added))
     }
 }

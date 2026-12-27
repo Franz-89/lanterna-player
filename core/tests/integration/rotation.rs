@@ -791,10 +791,19 @@ fn rotation_hdr_rendering_of_a_heic_made_after_the_save_is_turned_once() {
                     assert_eq!(std::fs::read(&path).unwrap() != bytes, saved, "{what}");
                     let view = f.player.image_view();
                     f.player.set_hdr_screen(Some(SCREEN)).unwrap();
-                    wait_for(30, "the HDR rendering", || {
-                        prop(&f, "video-params/gamma") == "pq"
-                    });
-                    assert_eq!(f.player.image_view(), view, "{what}");
+                    // The rendering takes the place of the tiles over a few frames, and in none of
+                    // them is the picture turned another way.
+                    let asked = Instant::now();
+                    let mut shown = None;
+                    while shown.is_none_or(|at: Instant| at.elapsed() < Duration::from_millis(300))
+                    {
+                        assert!(asked.elapsed() < Duration::from_secs(30), "{what}: no HDR");
+                        assert_eq!(f.player.image_view(), view, "{what}");
+                        if shown.is_none() && prop(&f, "video-params/gamma") == "pq" {
+                            shown = Some(Instant::now());
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     rendered.push(settled_shot(&f, dir.path(), "rendered.png"));
                     assert!(f.rec.errors.lock().unwrap().is_empty(), "{what}");
                     f.player.shutdown();
