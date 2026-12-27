@@ -1,6 +1,7 @@
 //! Reading the track list, chapters and media info from mpv's property nodes.
 
 use super::*;
+use crate::common::util::display_size;
 
 /// With both lenses merged the audio is the first file's; the other file's audio (an external
 /// track) is not offered. A picture has no external video or audio track of its own: those
@@ -222,6 +223,10 @@ fn video_tracks(list: &MpvNode) -> impl Iterator<Item = &MpvNode> {
 }
 
 /// The size of the video track mpv shows, before rotation.
+///
+/// `demux-par` of the track list is used because it is read together with `demux-w`/`demux-h`
+/// from the same node, before any frame is decoded (`video-params/*` only exists after the first
+/// frame).
 pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
     let size_of = |t: &MpvNode| -> Option<(u32, u32)> {
         let w = t
@@ -242,22 +247,6 @@ pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
         }
     };
     video_tracks(list).find_map(size_of).unwrap_or((0, 0))
-}
-
-/// The size the picture is shown at before rotation: the height is kept and the width is scaled by
-/// the pixel aspect ratio (mpv's convention), so 720x576 with PAR 64/45 gives 1024x576.
-///
-/// `demux-par` of the track list is used because it is read together with `demux-w`/`demux-h`
-/// from the same node, before any frame is decoded (`video-params/*` only exists after the first
-/// frame). A missing, non-finite or non-positive value counts as square pixels.
-pub(super) fn display_size(w: u32, h: u32, par: Option<f64>) -> (u32, u32) {
-    match par {
-        Some(p) if p.is_finite() && p > 0.0 && w > 0 => {
-            let scaled = (f64::from(w) * p).round();
-            (scaled.clamp(1.0, f64::from(u32::MAX)) as u32, h)
-        }
-        _ => (w, h),
-    }
 }
 
 /// Clockwise rotation from the container metadata of the video track mpv shows.

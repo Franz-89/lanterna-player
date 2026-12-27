@@ -374,7 +374,11 @@ fn the_chosen_folder_is_shown_and_asked_for() {
     let mut panel = self::panel(choosing());
     panel.set_size(SETTINGS_W, 200.0);
     view.needs_folder = true;
-    panel.update(view);
+    assert_eq!(panel.update(view.clone()), [cannot]);
+    assert_eq!(panel.cannot_write(), Some(cannot));
+    // While it stays, it is not said again.
+    view.scanning = !view.scanning;
+    assert_eq!(panel.update(view), Vec::<String>::new());
     assert_eq!(panel.focus, Part::ChooseFolder);
     let folder = part(&panel, Part::ChooseFolder);
     assert!(folder.primary);
@@ -1405,11 +1409,7 @@ fn the_sizes_are_named_with_their_group() {
 fn a_step_of_custom_has_its_new_side_said_once() {
     let kind = Kind::Picture;
     let mut panel = panel(pictures(Size::Custom(1920)));
-    let mut said = |view: View| {
-        let before = panel.custom_sides();
-        panel.update(view);
-        newly_said(&before, &panel.custom_sides())
-    };
+    let mut said = |view: View| panel.update(view);
     let smaller = vec!["Longest side: 1600 px".to_owned()];
     assert_eq!(said(pictures(Size::Custom(1600))), smaller);
     // The same view again says nothing, and neither does anything that leaves the side as it was.

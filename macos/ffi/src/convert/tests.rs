@@ -195,9 +195,8 @@ const PNG: &[u8] = &[
     0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// The parts of the size have ids of their own, and a size pressed is kept.
-#[test]
-fn a_size_pressed_is_chosen_and_kept() {
+/// The libmpv and the `ffmpeg` of this computer, when it has both.
+fn tools() -> Option<(String, String)> {
     let tool = |variable: &str, usual: &str| {
         let path = std::env::var(variable).unwrap_or_else(|_| usual.to_owned());
         let there = Path::new(&path).exists();
@@ -208,7 +207,13 @@ fn a_size_pressed_is_chosen_and_kept() {
     };
     let mpv = tool("LANTERNA_MPV_DLL", "/opt/homebrew/lib/libmpv.2.dylib");
     let ffmpeg = tool("LANTERNA_TEST_FFMPEG", "/opt/homebrew/bin/ffmpeg");
-    let (Some(mpv), Some(ffmpeg)) = (mpv, ffmpeg) else {
+    mpv.zip(ffmpeg)
+}
+
+/// The parts of the size have ids of their own, and a size pressed is kept.
+#[test]
+fn a_size_pressed_is_chosen_and_kept() {
+    let Some((mpv, ffmpeg)) = tools() else {
         return;
     };
     let bench = Bench::with_tools(mpv, Some(ffmpeg), settings());
@@ -229,27 +234,38 @@ fn a_size_pressed_is_chosen_and_kept() {
     let scene = bench.scene();
     assert_eq!(scene.focus, None);
     assert!(part(&scene, "part SizeStep(Picture, false)").is_some());
-    // The line a step moves, by the block that writes it. No texts are handed over here: it
-    // reads as its id.
-    let side = ConvertSide {
-        id: "block SizeLongest(Picture)".to_owned(),
-        text: "convert_size_longest".to_owned(),
-    };
-    assert_eq!(scene.custom_sides, [side]);
+    let longest = |b: &ConvertSceneBlock| b.id == "block SizeLongest(Picture)";
+    assert!(scene.blocks.iter().any(longest));
     let kept = bench.converter.keep(settings());
     assert_eq!(kept.convert_picture_size, "custom:1920");
     assert_eq!(kept.convert_video_size, "original");
 }
 
+/// No texts are handed over here: the warning reads as its id.
 #[test]
-fn only_a_line_that_moved_is_said() {
-    let side = |id: &str, text: &str| ConvertSide {
-        id: id.to_owned(),
-        text: text.to_owned(),
+fn a_folder_that_is_gone_is_said_once_each_time_the_panel_shows_it() {
+    let Some((mpv, ffmpeg)) = tools() else {
+        return;
     };
-    let before = vec![side("a", "1600"), side("b", "800")];
-    let after = vec![side("a", "1920"), side("b", "800"), side("c", "320")];
-    assert_eq!(convert_newly_said(before, after), ["1920"]);
+    let mut kept = settings();
+    kept.convert_folder = Some("/music/gone".to_owned());
+    let bench = Bench::with_tools(mpv, Some(ffmpeg), kept);
+    let picture = bench.file("photo.png");
+    std::fs::write(&picture, PNG).expect("a picture");
+    bench.converter.open(Some(picture), 700.0, false);
+    bench.until(|scene| part(scene, "part Convert").is_some_and(|part| part.enabled));
+    assert_eq!(bench.converter.said(), Vec::<String>::new());
+    assert!(bench.converter.press("part Convert".to_owned()).taken);
+    let refused = |b: &ConvertSceneBlock| b.id == "block CannotWrite";
+    bench.until(|scene| scene.blocks.iter().any(refused));
+    let nothing = Vec::<String>::new();
+    for _ in 0..2 {
+        assert_eq!(bench.converter.said(), ["convert_cannot_write"]);
+        bench.converter.hear(None);
+        assert_eq!(bench.converter.said(), nothing);
+        bench.converter.close();
+        bench.converter.open(None, 700.0, false);
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@ use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
 use super::read::{Colour, Cover, DolbyVision, MediaFacts, is_lossless};
 use super::{Capabilities, Choice, Format, Kind, Quality, Refusal, Size};
 use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
+use crate::common::util::stretched;
 use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
 
 pub(super) mod args;
@@ -237,8 +238,7 @@ pub(crate) enum AudioAction {
 impl VideoEncode {
     /// Whether reading the source is the work of a large picture.
     pub(super) fn above_1080p(&self) -> bool {
-        // 1088 lines are how some files hold 1080.
-        u64::from(self.decoded.0) * u64::from(self.decoded.1) > 1920 * 1088
+        above_1080p(self.decoded)
     }
 
     /// The part of `value`, a number of bits or bytes of the source, that the smaller picture
@@ -255,6 +255,17 @@ impl VideoEncode {
         // Square roots, which every computer rounds alike.
         (value as f64 * (share * share.sqrt()).sqrt()).round() as u64
     }
+}
+
+/// Whether a picture of this width and height has more pixels than 1080p.
+fn above_1080p((width, height): (u32, u32)) -> bool {
+    // 1088 lines are how some files hold 1080.
+    u64::from(width) * u64::from(height) > 1920 * 1088
+}
+
+/// Dolby Vision with no picture of normal or HDR colours under it, which only a copy keeps.
+fn no_base(dolby: Option<DolbyVision>) -> bool {
+    dolby.is_some_and(|d| !d.has_base)
 }
 
 /// The plan of a video in the video format of `choice`.
@@ -389,9 +400,10 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         return Plan::Refuse(Refusal::Camera360);
     }
     let not_offered = Plan::Refuse(Refusal::NotOffered(format));
+    // By the sides of the source, uncut: an odd one past the size counts here.
     let asked_smaller = facts.media.video.as_ref().is_some_and(|picture| {
-        let seen = seen(facts, (picture.width, picture.height));
-        choice.size_for(Kind::Video).fit(seen).is_some()
+        let uncut = (picture.width, picture.height);
+        Scale::of(facts, uncut, choice.size_for(Kind::Video)).is_some()
     });
     let muxer = match format {
         Format::Mp4 => "mp4",
@@ -404,9 +416,15 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         return not_offered;
     }
 
-    let video = match &facts.media.video {
+    // The sides that would be encoded, even as 4:2:0 takes them, and how they are made smaller: an
+    // odd side past the size is only cut.
+    let sized = facts.media.video.as_ref().map(|picture| {
+        let cut = (picture.width & !1, picture.height & !1);
+        (cut, Scale::of(facts, cut, choice.size_for(Kind::Video)))
+    });
+    let video = match facts.media.video.as_ref().zip(sized) {
         None => None,
-        Some(picture) => {
+        Some((picture, (cut, scale))) => {
             let Some(stream) = picture.ff_index else {
                 return Plan::Refuse(Refusal::Unreadable("no stream number".into()));
             };
@@ -414,8 +432,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
             let smaller = asked_smaller && !keeps_its_size(facts);
             // MOV writes no record of Dolby Vision, without which a picture with no base shows
             // wrong colours.
-            let unreadable_copy = format == Format::Mov
-                && facts.video_facts.dolby_vision.is_some_and(|d| !d.has_base);
+            let unreadable_copy = format == Format::Mov && no_base(facts.video_facts.dolby_vision);
             if copy
                 && choice.quality == Quality::High
                 && !smaller
@@ -430,22 +447,18 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                     dolby_vision: facts.video_facts.dolby_vision,
                 })
             } else {
-                let has_base = facts.video_facts.dolby_vision.is_none_or(|d| d.has_base);
-                if !has_base {
+                if no_base(facts.video_facts.dolby_vision) {
                     return Plan::Refuse(Refusal::DolbyVisionOnly);
                 }
                 // Under Dolby Vision over normal colours there is no HDR to keep.
                 let sdr_base = facts.video_facts.dolby_vision.is_some_and(|d| d.sdr_base);
                 let range = if sdr_base { Hdr::Sdr } else { picture.hdr };
-                // 4:2:0 takes even sides only, and the limits are of what is encoded.
-                let cut = (picture.width & !1, picture.height & !1);
+                // The limits of the encoders are of what is encoded.
                 if cut.0 == 0 || cut.1 == 0 {
                     return Plan::Refuse(Refusal::Unreadable("no picture size".into()));
                 }
-                let scale = smaller
-                    .then(|| Scale::of(facts, cut, choice.size_for(Kind::Video)))
-                    .flatten();
-                let size = scale.map_or(cut, |scale| (scale.side(cut.0), scale.side(cut.1)));
+                let scale = scale.filter(|_| smaller);
+                let size = Scale::sides(scale, cut);
                 let machine = Machine {
                     caps,
                     encoders,
@@ -487,13 +500,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
     };
 
     let mut lost = Vec::new();
-    // By the sides that would be encoded: an odd one past the size is only cut, not made smaller.
-    let cut = facts
-        .media
-        .video
-        .as_ref()
-        .map(|p| (p.width & !1, p.height & !1));
-    let smaller = cut.and_then(|cut| Scale::of(facts, cut, choice.size_for(Kind::Video)));
+    let smaller = sized.and_then(|(_, scale)| scale);
     if video.is_some() && smaller.is_some() && keeps_its_size(facts) {
         lost.push(Loss::Size);
     }
@@ -635,16 +642,15 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
 /// Whether the picture of this video cannot be made smaller: its pixels cannot go through the
 /// scaler, or it has no base under Dolby Vision, which only a copy keeps.
 fn keeps_its_size(facts: &MediaFacts) -> bool {
-    facts.video_facts.colour.unscaled || facts.video_facts.dolby_vision.is_some_and(|d| !d.has_base)
+    facts.video_facts.colour.unscaled || no_base(facts.video_facts.dolby_vision)
 }
 
 /// The size a picture of `size` is seen at, before any turn, which does not change its longest side.
 fn seen(facts: &MediaFacts, (width, height): (u32, u32)) -> (u32, u32) {
-    let wide = facts.video_facts.pixel_aspect.map_or(width, |aspect| {
-        let wide = (u64::from(width) * u64::from(aspect) + 5_000) / 10_000;
-        u32::try_from(wide).unwrap_or(u32::MAX)
-    });
-    (wide, height)
+    match facts.video_facts.pixel_aspect {
+        Some(aspect) => stretched(width, height, f64::from(aspect), 10_000.0),
+        None => (width, height),
+    }
 }
 
 /// How much smaller the picture is made: each side by `limit` / `longest`.
@@ -663,6 +669,11 @@ impl Scale {
         let (width, height) = seen(facts, cut);
         let longest = width.max(height);
         (longest > limit).then_some(Scale { limit, longest })
+    }
+
+    /// The sides encoded of a picture of `cut`.
+    fn sides(scale: Option<Scale>, cut: (u32, u32)) -> (u32, u32) {
+        scale.map_or(cut, |scale| (scale.side(cut.0), scale.side(cut.1)))
     }
 
     /// A side of the new picture: even, as 4:2:0 takes it, and never 0. The filter of
@@ -920,7 +931,7 @@ fn encode(
     chosen: Chosen,
     quality: Quality,
 ) -> VideoEncode {
-    let (width, height) = scale.map_or(cut, |scale| (scale.side(cut.0), scale.side(cut.1)));
+    let (width, height) = Scale::sides(scale, cut);
     let pixels = match scale {
         Some(_) => u64::from(width) * u64::from(height),
         None => u64::from(picture.width) * u64::from(picture.height),

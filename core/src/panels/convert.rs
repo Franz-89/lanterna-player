@@ -109,7 +109,7 @@ pub enum Outcome {
 /// What to read aloud after the panel changed from `before` to `after`, both given by
 /// [`ConvertPanel::custom_sides`]: the lines that are still there with another text. A line that
 /// only now shows says nothing, as the size that brought it was said by its own button.
-pub fn newly_said<K: PartialEq>(before: &[(K, String)], after: &[(K, String)]) -> Vec<String> {
+fn newly_said(before: &[(BlockId, String)], after: &[(BlockId, String)]) -> Vec<String> {
     after
         .iter()
         .filter(|(id, text)| before.iter().any(|(was, old)| was == id && old != text))
@@ -261,10 +261,15 @@ impl ConvertPanel {
     /// Takes a new view of the session. The focus and the scroll stay, unless the phase changes
     /// or a folder is asked for, which takes the focus to the button that chooses it. Convert and
     /// the steps of a size keep the focus while they are greyed.
-    pub fn update(&mut self, view: View) {
+    ///
+    /// Returns what the app has a screen reader say of it: the side a step of a custom size led to,
+    /// and that the destination cannot be written, when that is new.
+    pub fn update(&mut self, view: View) -> Vec<String> {
         if view == self.view && (self.texts.setting)() == self.laid_in {
-            return;
+            return Vec::new();
         }
+        let sides = self.custom_sides();
+        let refused = self.cannot_write().is_some();
         let new_phase = discriminant(&view.phase) != discriminant(&self.view.phase);
         let asked = view.needs_folder && !self.view.needs_folder;
         let at = self.stops().iter().position(|p| *p == self.focus);
@@ -295,6 +300,11 @@ impl ConvertPanel {
             self.scroll_to_focus();
         }
         self.scroll_by(0.0);
+        let mut said = newly_said(&sides, &self.custom_sides());
+        if !refused {
+            said.extend(self.cannot_write().map(str::to_owned));
+        }
+        said
     }
 
     pub fn set_size(&mut self, width: f32, height: f32) {
@@ -313,7 +323,7 @@ impl ConvertPanel {
     /// The line of the longest side of each group whose size is a custom one, with the block it
     /// is. A screen reader is told of it when it moves ([`newly_said`]): a press of − or +
     /// changes only that line and the names of the two buttons, which are not read again.
-    pub fn custom_sides(&self) -> Vec<(BlockId, String)> {
+    fn custom_sides(&self) -> Vec<(BlockId, String)> {
         let custom = |id| match id {
             BlockId::SizeLongest(kind) => self
                 .group(kind)
@@ -325,6 +335,12 @@ impl ConvertPanel {
             .filter(|block| custom(block.id))
             .map(|block| (block.id, block.text.clone()))
             .collect()
+    }
+
+    /// The warning that the destination cannot be written, while it is shown.
+    pub fn cannot_write(&self) -> Option<&str> {
+        let warning = self.blocks.iter().find(|b| b.id == BlockId::CannotWrite)?;
+        Some(&warning.text)
     }
 
     /// Every part in Tab order, scrolled; the close button is fixed.
@@ -619,13 +635,16 @@ fn step(size: Size, larger: bool) -> Option<Size> {
 }
 
 impl Session {
-    /// Makes the choice of format, quality or size that `outcome` asks for. False for any other
-    /// outcome, which is left to the app.
+    /// Does what `outcome` asks for when the session alone can do it. False for any other outcome,
+    /// which is left to the app.
     pub fn take(&mut self, outcome: &Outcome) -> bool {
         match *outcome {
             Outcome::Choose(kind, format) => self.choose(kind, format),
             Outcome::Quality(kind, quality) => self.set_quality(kind, quality),
             Outcome::Size(kind, size) => self.set_size(kind, size),
+            Outcome::Beside => self.set_destination(Destination::Beside),
+            Outcome::Cancel => self.cancel(),
+            Outcome::Again => self.clear(),
             _ => return false,
         }
         true

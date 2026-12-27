@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::convert::Failure;
-use crate::image::edit::{PixelBuf, Samples, Transfer};
+use crate::image::edit::{ColorSpace, PixelBuf, Samples, Transfer};
 
 #[cfg(test)]
 mod tests;
@@ -77,6 +77,16 @@ impl Taps {
     }
 }
 
+/// The curve the colours of a picture of `space` are averaged with: that of a profile that is not
+/// followed is not known here, and that of sRGB averages well.
+pub(super) fn curve_of(space: &ColorSpace, followed: bool) -> Transfer {
+    if followed {
+        space.transfer()
+    } else {
+        Transfer::Srgb
+    }
+}
+
 /// The most old pixels one new pixel is made of along a side.
 fn most_taps(from: u32, to: u32) -> u64 {
     u64::from(from).min((2.0 * LOBES * f64::from(from) / f64::from(to.max(1))) as u64 + 2)
@@ -131,9 +141,7 @@ impl<T: Depth> Shrinker<T> {
             from: (from.0 as usize, from.1 as usize),
             to: (width, to.1 as usize),
             transfer,
-            linear: (0..=T::MAX.index())
-                .map(|v| transfer.decode(v as f32 / T::SCALE))
-                .collect(),
+            linear: transfer.decode_table(T::MAX.index() as u16),
             table: T::table(transfer),
             line: vec![[0.0; 4]; from.0 as usize],
             window: vec![[0.0; 4]; rows.longest * width],

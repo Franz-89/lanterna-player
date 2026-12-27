@@ -9,6 +9,7 @@ use crate::convert::Refusal;
 
 use super::convert;
 use super::format::ImageFormat;
+use super::orientation::swaps_sides;
 use super::save::{
     Carried, Dropped, Extras, Facts, Found, OutputFormat, carry, jpeg_headers, light_exif,
 };
@@ -74,7 +75,7 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
     };
     // A camera file's size and a JPEG XL's are upright already.
     let upright = matches!(format, ImageFormat::Raw | ImageFormat::JpegXl);
-    if !upright && looked.facts.sniffed.orientation >= 5 {
+    if !upright && swaps_sides(looked.facts.sniffed.orientation) {
         header.size = header.size.map(|(w, h)| (h, w));
     }
     let frames = frames(path, &looked.facts);

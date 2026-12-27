@@ -358,18 +358,31 @@ fn after_element(tokens: &[Token], i: usize) -> Result<usize> {
 
 /// `tag` rebuilt with the attributes that are left out gone and the sizes and orientation new.
 fn rebuilt(name: &str, attrs: &[Attr], empty: bool, edit: Edit) -> String {
-    let mut out = format!("<{name}");
-    for a in attrs.iter().filter(|a| !edit.leaves_out(a.name)) {
-        let value = new_value(a.name, edit.size);
+    let mut out = String::new();
+    let kept = attrs.iter().filter(|a| !edit.leaves_out(a.name));
+    let kept = kept.map(|a| (a, new_value(a.name, edit.size)));
+    write_tag(&mut out, name, kept, empty);
+    out
+}
+
+/// Writes the start tag of `name` with `attrs`, each with its new value when it has one.
+fn write_tag<'a>(
+    out: &mut String,
+    name: &str,
+    attrs: impl Iterator<Item = (&'a Attr<'a>, Option<String>)>,
+    empty: bool,
+) {
+    out.push('<');
+    out.push_str(name);
+    for (a, new) in attrs {
         out.push_str(&format!(
             " {}={q}{}{q}",
             a.name,
-            value.as_deref().unwrap_or(a.value),
+            new.as_deref().unwrap_or(a.value),
             q = a.quote
         ));
     }
     out.push_str(if empty { "/>" } else { ">" });
-    out
 }
 
 /// The packet for a picture of `size` whose geometry is not the old one's, or [`Unsafe`] when it
@@ -456,18 +469,8 @@ pub(super) fn scaled(packet: &str, from: (u32, u32), to: (u32, u32)) -> Result<(
         let marked = i < dimensions_end;
         let value = |name: &str, old: &str| scaled_value(name, old, marked, from, to);
         if attrs.iter().any(|a| value(a.name, a.value).is_some()) {
-            out.push('<');
-            out.push_str(name);
-            for a in attrs {
-                let new = value(a.name, a.value);
-                out.push_str(&format!(
-                    " {}={q}{}{q}",
-                    a.name,
-                    new.as_deref().unwrap_or(a.value),
-                    q = a.quote
-                ));
-            }
-            out.push_str(if *empty { "/>" } else { ">" });
+            let new = attrs.iter().map(|a| (a, value(a.name, a.value)));
+            write_tag(&mut out, name, new, *empty);
         } else {
             out.push_str(token.raw);
         }
@@ -581,12 +584,8 @@ pub(super) fn without_subject(packet: &str) -> Result<String> {
                 continue;
             }
             Kind::Start { name, attrs, empty } if attrs.iter().any(|a| is_subject(a.name)) => {
-                out.push('<');
-                out.push_str(name);
-                for a in attrs.iter().filter(|a| !is_subject(a.name)) {
-                    out.push_str(&format!(" {}={q}{}{q}", a.name, a.value, q = a.quote));
-                }
-                out.push_str(if *empty { "/>" } else { ">" });
+                let kept = attrs.iter().filter(|a| !is_subject(a.name));
+                write_tag(&mut out, name, kept.map(|a| (a, None)), *empty);
             }
             _ => out.push_str(tokens[i].raw),
         }

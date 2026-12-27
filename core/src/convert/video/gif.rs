@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::args::{Args, deinterlacing, set_colours, turning, unturned};
-use super::{CAMERA_360, Deinterlace, colour_of, seen};
+use super::{CAMERA_360, Deinterlace, Scale, above_1080p, colour_of, no_base};
 
 use super::tonemap::{Curve, Tone, lut};
 use crate::cast::media::Hdr;
@@ -77,7 +77,7 @@ pub(super) fn plan(facts: &MediaFacts, size: Size, caps: &Capabilities) -> Plan 
         return unreadable("no stream number");
     };
     let dolby = facts.video_facts.dolby_vision;
-    if dolby.is_some_and(|d| !d.has_base) {
+    if no_base(dolby) {
         return Plan::Refuse(Refusal::DolbyVisionOnly);
     }
     // Under Dolby Vision over normal colours there is no HDR. `ffmpeg` cannot map HDR to normal
@@ -134,10 +134,7 @@ pub(super) fn plan(facts: &MediaFacts, size: Size, caps: &Capabilities) -> Plan 
         _ => (picture.width, picture.height),
     };
     // The size of the GIF, taking the pixels for square: the file does not always say.
-    let longest = size.longest().filter(|_| {
-        size.fit(seen(facts, (picture.width, picture.height)))
-            .is_some()
-    });
+    let longest = Scale::of(facts, (picture.width, picture.height), size).map(|scale| scale.limit);
     let mut wide = u64::from(width.min(WIDEST));
     if let Some(limit) = longest {
         let most = u64::from(limit) * u64::from(width) / u64::from(width.max(height));
@@ -190,7 +187,7 @@ pub(super) fn plan(facts: &MediaFacts, size: Size, caps: &Capabilities) -> Plan 
 
 impl Gif {
     pub(in crate::convert) fn above_1080p(&self) -> bool {
-        u64::from(self.width) * u64::from(self.height) > 1920 * 1088
+        above_1080p((self.width, self.height))
     }
 
     /// What `ffmpeg` is given before the input and after it; the output follows. `cube` is the file

@@ -5,9 +5,9 @@ description: How the file conversion reads a picture or an animation, plans it, 
 tags: [convert, pictures, animations]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-27T11:11:10+01:00
+timestamp: 2026-12-27T17:36:44+01:00
 covers: [core/src/image/export.rs, core/src/image/export/**, core/tests/convert_limits.rs]
-src_hash: c93188e61837
+src_hash: 86610183333d
 ---
 PURPOSE: core writes the pictures of the file conversion itself (features/file-conversion has the panel, the session and the batch), keeping what the new format can hold and saying what it cannot.
 ENTRY:

@@ -18,14 +18,15 @@ use crate::engine::mpv::MpvLib;
 use crate::error::CoreError;
 use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER, check_dimensions};
 use crate::image::decoder::{BROKEN_FRAME, Decoder, NOT_DECODED, TIMED_OUT};
-use crate::image::edit::{ColorSpace, PixelBuf, Samples, Transfer};
+use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
+use crate::image::orientation::swaps_sides;
 use crate::image::save::{
     Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, read_source_file,
     read_still_webp, rescale,
 };
 
-use super::resize::shrink;
+use super::resize::{curve_of, shrink};
 
 /// How often a read looks whether it was cancelled.
 const LOOK: Duration = Duration::from_millis(20);
@@ -356,7 +357,7 @@ fn read_picture(
     }
     // The print size of a PNG comes with its chunks.
     if let Some((mut x, mut y)) = super::header::print_size(path, format) {
-        if facts.sniffed.orientation >= 5 {
+        if swaps_sides(facts.sniffed.orientation) {
             std::mem::swap(&mut x, &mut y);
         }
         extras.png.pixel_dims = Some(png::PixelDimensions {
@@ -369,15 +370,7 @@ fn read_picture(
     let whole = (pixels.width(), pixels.height());
     let new_size = size.fit(whole);
     let pixels = match new_size {
-        // A profile that is not followed has no curve known here: that of sRGB averages well.
-        Some(to) => {
-            let transfer = if followed {
-                space.transfer()
-            } else {
-                Transfer::Srgb
-            };
-            shrink(pixels, to, transfer, cancel)?
-        }
+        Some(to) => shrink(pixels, to, curve_of(&space, followed), cancel)?,
         None => pixels,
     };
     let size = (pixels.width(), pixels.height());

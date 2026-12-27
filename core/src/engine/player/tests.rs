@@ -616,7 +616,7 @@ fn clearer_dialogue_downmix_requires_a_multichannel_source_and_stereo_output() {
 }
 
 mod display_size {
-    use super::super::media_info::{display_size, video_size_from_tracks};
+    use super::super::media_info::video_size_from_tracks;
     use crate::engine::mpv::MpvNode;
 
     fn video_track(w: i64, h: i64, par: Option<f64>) -> MpvNode {
@@ -629,34 +629,6 @@ mod display_size {
             pairs.push(("demux-par".to_string(), MpvNode::Double(p)));
         }
         MpvNode::Map(pairs)
-    }
-
-    #[test]
-    fn square_pixels_keep_the_encoded_size() {
-        assert_eq!(display_size(1920, 1080, Some(1.0)), (1920, 1080));
-    }
-
-    #[test]
-    fn dvd_16_9_widens_to_1024x576() {
-        assert_eq!(display_size(720, 576, Some(64.0 / 45.0)), (1024, 576));
-    }
-
-    #[test]
-    fn hdv_widens_to_1920x1080() {
-        assert_eq!(display_size(1440, 1080, Some(4.0 / 3.0)), (1920, 1080));
-    }
-
-    #[test]
-    fn missing_or_invalid_par_falls_back_to_square_pixels() {
-        for par in [
-            None,
-            Some(0.0),
-            Some(-1.0),
-            Some(f64::NAN),
-            Some(f64::INFINITY),
-        ] {
-            assert_eq!(display_size(720, 576, par), (720, 576), "{par:?}");
-        }
     }
 
     #[test]
