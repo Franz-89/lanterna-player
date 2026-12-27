@@ -446,7 +446,11 @@ impl Converter {
             let mut panel = ConvertPanel::new(session.view(), SETTINGS_W, height as f32, texts);
             panel.focus_visible = keyboard;
             // A warning that is there from the start is said too.
-            s.said = panel.cannot_write().map(str::to_owned).into_iter().collect();
+            s.said = panel
+                .cannot_write()
+                .map(str::to_owned)
+                .into_iter()
+                .collect();
             s.panel = Some(Owned(panel));
             s.pointer = None;
         });
