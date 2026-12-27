@@ -145,6 +145,11 @@ pub struct Settings {
     pub convert_picture: String,
     #[uniffi(default = "mp4:high")]
     pub convert_video: String,
+    /// The size converted pictures and videos get.
+    #[uniffi(default = "original")]
+    pub convert_picture_size: String,
+    #[uniffi(default = "original")]
+    pub convert_video_size: String,
     /// Where converted files go; `None` is beside their originals.
     #[uniffi(default = None)]
     pub convert_folder: Option<String>,
@@ -212,6 +217,8 @@ impl From<lc::Settings> for Settings {
             convert_audio: s.convert_audio,
             convert_picture: s.convert_picture,
             convert_video: s.convert_video,
+            convert_picture_size: s.convert_picture_size,
+            convert_video_size: s.convert_video_size,
             convert_folder: s.convert_folder.as_deref().map(path_string),
             transcript_language: s.transcript_language,
         }
@@ -261,6 +268,8 @@ impl Settings {
             convert_audio: self.convert_audio,
             convert_picture: self.convert_picture,
             convert_video: self.convert_video,
+            convert_picture_size: self.convert_picture_size,
+            convert_video_size: self.convert_video_size,
             convert_folder: self.convert_folder.map(std::path::PathBuf::from),
             transcript_language: self.transcript_language,
             ..base

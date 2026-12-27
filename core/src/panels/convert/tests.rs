@@ -39,6 +39,7 @@ fn group(kind: Kind, count: usize, format: Format) -> Group {
         choice: Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         },
         waiting: false,
         copied: 0,
@@ -845,7 +846,8 @@ fn loss_after(loss: Option<Loss>) -> Option<Loss> {
         Data => Some(SoundTracks),
         SoundTracks => Some(Alpha),
         Alpha => Some(Damaged),
-        Damaged => None,
+        Damaged => Some(Size),
+        Size => None,
     }
 }
 
@@ -1205,4 +1207,14 @@ fn a_folder_lent_by_the_portal_is_shown_by_its_name() {
     ] {
         assert_eq!(sections::shown_folder(Path::new(path)), shown);
     }
+}
+
+#[test]
+fn a_file_that_keeps_its_size_is_said_in_words() {
+    let mut view = choosing();
+    view.warnings = vec![Warning {
+        loss: Loss::Size,
+        files: 2,
+    }];
+    assert_eq!(says(&panel(view), "Kept at their own size: 2"), 1);
 }

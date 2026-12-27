@@ -204,6 +204,7 @@ fn choice(format: Format) -> Choice {
     Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     }
 }
 

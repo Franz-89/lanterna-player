@@ -23,6 +23,7 @@ mod picture;
 mod plan;
 mod read;
 mod session;
+mod size;
 mod start;
 mod video;
 
@@ -34,6 +35,7 @@ pub use plan::{Lane, Loss};
 use plan::{Plan, plan_media};
 pub use read::{AudioFacts, Chapter, Cover, DolbyVision, MediaFacts, Reader, VideoFacts};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
+pub use size::Size;
 
 #[cfg(test)]
 mod tests;

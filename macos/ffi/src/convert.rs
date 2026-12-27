@@ -645,7 +645,7 @@ impl Converter {
         });
     }
 
-    /// `settings` with what the panel chose: the formats, the qualities and the folder.
+    /// `settings` with what the panel chose: the formats, the qualities, the sizes and the folder.
     pub fn keep(&self, settings: Settings) -> Settings {
         let Some(saved) = self.with(|s| s.session.as_ref().map(Session::saved)) else {
             return settings;

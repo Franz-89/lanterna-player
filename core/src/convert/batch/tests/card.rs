@@ -181,6 +181,7 @@ fn into(format: Format) -> Chosen {
     let video = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     Choices {
         video,

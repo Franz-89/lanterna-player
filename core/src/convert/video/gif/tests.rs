@@ -13,6 +13,7 @@ fn planned(facts: &MediaFacts) -> Plan {
     let choice = Choice {
         format: Format::Gif,
         quality: Quality::High,
+        size: Default::default(),
     };
     plan_media(facts, choice, &caps(), &NONE, None)
 }
@@ -316,6 +317,7 @@ fn what_cannot_be_read_as_a_picture_is_not_offered() {
     let choice = Choice {
         format: Format::Gif,
         quality: Quality::High,
+        size: Default::default(),
     };
     let without = Capabilities::default();
     let planned = plan_media(&film(), choice, &without, &AMF, None);

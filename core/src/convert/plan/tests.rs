@@ -100,6 +100,7 @@ fn plan_to(facts: &MediaFacts, format: Format) -> Plan {
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     plan_media(facts, choice, &caps(), &EncoderCaps::default(), None)
 }
@@ -480,6 +481,7 @@ fn a_format_that_cannot_be_written_is_refused() {
     let choice = Choice {
         format: Format::Wav,
         quality: Quality::High,
+        size: Default::default(),
     };
     assert_eq!(
         plan_media(
@@ -553,7 +555,11 @@ fn song_of(container: Container, codec: AudioCodec, codec_name: &str) -> MediaFa
 fn plan_at(facts: &MediaFacts, format: Format, quality: Quality) -> Plan {
     plan_media(
         facts,
-        Choice { format, quality },
+        Choice {
+            format,
+            quality,
+            size: Default::default(),
+        },
         &caps(),
         &EncoderCaps::default(),
         None,
@@ -623,6 +629,7 @@ fn the_track_heard_is_taken_when_the_file_has_it() {
         let choice = Choice {
             format: Format::Wav,
             quality: Quality::High,
+            size: Default::default(),
         };
         let Plan::Work(Work {
             task: Task::Ffmpeg(args),
@@ -651,6 +658,7 @@ fn a_track_nothing_reads_gives_way_to_one_that_can_be_read() {
         let choice = Choice {
             format: Format::Mp3,
             quality: Quality::High,
+            size: Default::default(),
         };
         match plan_media(facts, choice, &caps, &EncoderCaps::default(), heard) {
             Plan::Work(Work {
@@ -706,6 +714,7 @@ fn a_step_by_hand_is_what_the_batch_runs() {
         let choice = Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         };
         let nothing = std::path::Path::new("nothing");
         crate::convert::ffmpeg_step(facts, choice, &caps(), nothing, nothing).unwrap()
@@ -770,6 +779,7 @@ fn an_aiff_that_would_pass_4_gib_is_refused_before_it_is_written() {
     let choice = Choice {
         format: Format::Aiff,
         quality: Quality::High,
+        size: Default::default(),
     };
     let planned = plan_media(&film, choice, &reads, &EncoderCaps::default(), Some(1));
     assert_eq!(planned, Plan::Refuse(Refusal::TooLong));

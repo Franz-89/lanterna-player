@@ -59,13 +59,13 @@ Session::set_size(&mut self, kind: Kind, size: Size)       // recounts, like set
 Loss::Size                                                 // the file keeps its own size
 ```
 
-- [ ] Tests of `fit`: (4032, 3024) FullHd gives (1920, 1440); (2160, 3840) FullHd gives (1080, 1920); (1920, 1080) FullHd gives `None`; (800, 600) Uhd gives `None`; (20000, 1000) Hd gives (1280, 64); (5000, 1) Hd gives (1280, 1); sides are rounded to the nearest and at least 1
-- [ ] Tests of the steps: 1600 larger is 1920, FullHd smaller is Custom(1600), 320 has no smaller, 7680 no larger
-- [ ] Tests of `id` and `from_id` for each value; `custom:0`, `custom:abc`, `custom:1733` and an empty text give `None`
-- [ ] Implement `size.rs`, the field of `Choice`, `has_size`, `size_for`, `set_size`
-- [ ] Settings: keys `convert_picture_size` and `convert_video_size`, default `original`; a text that cannot be read is Original and is kept as it is until the choice changes, as `keep_convert` does. Tests for both, and for a file with no such keys
-- [ ] The two keys in the settings of the macOS bridge
-- [ ] `Loss::Size` with the text `convert_lost_size`, and all the texts below in the ten languages (names follow the ids already there)
+- [x] Tests of `fit`: (4032, 3024) FullHd gives (1920, 1440); (2160, 3840) FullHd gives (1080, 1920); (1920, 1080) FullHd gives `None`; (800, 600) Uhd gives `None`; (20000, 1000) Hd gives (1280, 64); (5000, 1) Hd gives (1280, 1); sides are rounded to the nearest and at least 1
+- [x] Tests of the steps: 1600 larger is 1920, FullHd smaller is Custom(1600), 320 has no smaller, 7680 no larger
+- [x] Tests of `id` and `from_id` for each value; `custom:0`, `custom:abc`, `custom:1733` and an empty text give `None`
+- [x] Implement `size.rs`, the field of `Choice`, `has_size`, `size_for`, `set_size`
+- [x] Settings: keys `convert_picture_size` and `convert_video_size`, default `original`; a text that cannot be read is Original and is kept as it is until the choice changes, as `keep_convert` does. Tests for both, and for a file with no such keys
+- [x] The two keys in the settings of the macOS bridge
+- [x] `Loss::Size` with the text `convert_lost_size`, and all the texts below in the ten languages (names follow the ids already there)
 - [ ] Checks, cards, PR, review, merge
 
 | id | en | it | es | fr | de |

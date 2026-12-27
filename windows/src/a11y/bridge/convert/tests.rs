@@ -16,6 +16,7 @@ fn group(kind: Kind, format: Format) -> Group {
         choice: Choice {
             format,
             quality: Quality::High,
+            size: Default::default(),
         },
         waiting: false,
         copied: 0,
