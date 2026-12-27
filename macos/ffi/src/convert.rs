@@ -15,7 +15,8 @@ use lc::controls::Rect;
 use lc::convert::{Destination, Notice, Session, Tools};
 use lc::engine::mpv::MpvLib;
 use lc::panels::convert::{
-    BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
+    BlockId, BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
+    newly_said,
 };
 use lc::panels::settings::{NoteSetting, PanelTexts};
 use lc::panels::{PanelKey, Scroll, viewport_height};
@@ -142,6 +143,25 @@ pub struct ConvertSceneBlock {
     pub shown: String,
 }
 
+/// The line of the longest side of a custom size, by the id of its block.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConvertSide {
+    pub id: String,
+    pub text: String,
+}
+
+/// What to read aloud after the panel changed from the lines `before` to the lines `after`.
+#[uniffi::export]
+pub fn convert_newly_said(before: Vec<ConvertSide>, after: Vec<ConvertSide>) -> Vec<String> {
+    let lines = |sides: Vec<ConvertSide>| {
+        sides
+            .into_iter()
+            .map(|side| (side.id, side.text))
+            .collect::<Vec<_>>()
+    };
+    newly_said(&lines(before), &lines(after))
+}
+
 /// All there is to paint and to describe.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ConvertScene {
@@ -160,6 +180,8 @@ pub struct ConvertScene {
     pub frames: Vec<LayoutRect>,
     /// The part the keyboard is on, while it shows its ring.
     pub focus: Option<String>,
+    /// What [`convert_newly_said`] compares.
+    pub custom_sides: Vec<ConvertSide>,
 }
 
 /// What to say when a batch ended, or did not start.
@@ -313,7 +335,8 @@ impl Converter {
     fn scene_of(&self, c: &ConvertPanel) -> ConvertScene {
         let parts = c.parts();
         let blocks = c.blocks();
-        let block_id = |i: usize| format!("block {:?}", blocks[i].id);
+        let named = |id: BlockId| format!("block {id:?}");
+        let block_id = |i: usize| named(blocks[i].id);
         let order = c
             .reading_order()
             .into_iter()
@@ -384,6 +407,14 @@ impl Converter {
             order,
             frames: c.frames().into_iter().map(Into::into).collect(),
             focus: focus.map(part_id),
+            custom_sides: c
+                .custom_sides()
+                .into_iter()
+                .map(|(id, text)| ConvertSide {
+                    id: named(id),
+                    text,
+                })
+                .collect(),
         }
     }
 }

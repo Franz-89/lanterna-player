@@ -13,7 +13,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, KillTimer, PostMessageW, SW_RESTORE, SetTimer, ShowWindow,
 };
 
-use super::{BlockKind, ConvertPanel, Outcome, Part, drop_target, finished_notice, frame_wait};
+use super::{
+    BlockKind, ConvertPanel, Outcome, Part, drop_target, finished_notice, frame_wait, newly_said,
+};
 use crate::app::{
     App, TIMER_CONVERT, WM_CONVERT, WM_CONVERT_CLOSE, WM_CONVERT_DROP, WM_FILE_PICKED,
 };
@@ -245,15 +247,21 @@ impl App {
         let listening = crate::a11y::uia::clients_are_listening();
         let before = listening.then(|| self.convert_snapshots());
         let asked_before = self.convert_cannot_write_said();
+        let mut said = Vec::new();
         self.with_ui(|ui| {
             if let Some(panel) = ui.convert_mut() {
+                let before = panel.custom_sides();
                 panel.update(view);
+                said = newly_said(&before, &panel.custom_sides());
             }
             Ok(())
         });
         self.dirty_settings = true;
         if let Some(before) = before {
             self.convert_raise(&before);
+            for text in said {
+                self.uia_announce(&text);
+            }
             if !asked_before && self.convert_cannot_write_said() {
                 self.uia_announce(text_of("convert_cannot_write"));
             }

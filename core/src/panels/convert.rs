@@ -106,6 +106,17 @@ pub enum Outcome {
     Again,
 }
 
+/// What to read aloud after the panel changed from `before` to `after`, both given by
+/// [`ConvertPanel::custom_sides`]: the lines that are still there with another text. A line that
+/// only now shows says nothing, as the size that brought it was said by its own button.
+pub fn newly_said<K: PartialEq>(before: &[(K, String)], after: &[(K, String)]) -> Vec<String> {
+    after
+        .iter()
+        .filter(|(id, text)| before.iter().any(|(was, old)| was == id && old != text))
+        .map(|(_, text)| text.clone())
+        .collect()
+}
+
 /// A part as it is drawn and as a screen reader is told of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartView {
@@ -297,6 +308,23 @@ impl ConvertPanel {
 
     pub fn title(&self) -> &'static str {
         (self.texts.text)("convert_title")
+    }
+
+    /// The line of the longest side of each group whose size is a custom one, with the block it
+    /// is. A screen reader is told of it when it moves ([`newly_said`]): a press of − or +
+    /// changes only that line and the names of the two buttons, which are not read again.
+    pub fn custom_sides(&self) -> Vec<(BlockId, String)> {
+        let custom = |id| match id {
+            BlockId::SizeLongest(kind) => self
+                .group(kind)
+                .is_some_and(|group| matches!(group.choice.size, Size::Custom(_))),
+            _ => false,
+        };
+        self.blocks
+            .iter()
+            .filter(|block| custom(block.id))
+            .map(|block| (block.id, block.text.clone()))
+            .collect()
     }
 
     /// Every part in Tab order, scrolled; the close button is fixed.

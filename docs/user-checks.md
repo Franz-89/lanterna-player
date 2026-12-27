@@ -450,6 +450,16 @@ The software checks of CI cannot show the HDR layer, the speed or the layer shar
 - [ ] Convert photos to AVIF and open them in a browser, in the system's viewer and on a phone.
 - [ ] Add a CMYK JPEG, an EXR and a cut picture with good ones: each is listed as failed with its reason and the others are converted.
 
+## Size of pictures and videos (all platforms)
+
+- [ ] Windows, in a release build with a real mouse and keyboard: a list of pictures and videos, some larger and some smaller than 1080p; try each size and Custom with − and + (pointer, then Tab and Enter), convert the batch and open the new files; the two chosen sizes are there after the app is started again.
+- [ ] Windows with an AMD, an NVIDIA and an Intel graphics card: convert a 4K SDR clip, a 4K HDR clip and a phone clip filmed upright to MP4 and MKV at 1080p, then 720p. The card encodes (the end does not say it was done without it), the new files play, are upright and in proportion, the HDR one is still HDR, and they are smaller than at Original.
+- [ ] Linux with VA-API, on a real Intel or AMD card: the same clips, the same checks.
+- [ ] VoiceOver, Narrator and Orca on the size row: each size is read with its group and the chosen one is said; with Custom, after − or + (pointer and keyboard) the new longest side is heard once, and no other side is said as if it were the chosen one.
+- [ ] A real Dolby Vision file made smaller: with no base (profile 5) the panel says before the start that it keeps its size, and the new file does; with a base (profile 8) it comes out smaller, with the colours of its base.
+- [ ] A real anamorphic file (a DVD title) made smaller: the new file has the shape seen in the player, with its longest side at the size chosen.
+- [ ] A real interlaced recording (TV or camcorder) made smaller: no "comb" lines in moving scenes.
+
 ## After the code audit: rules moved into core (all platforms)
 
 Short checks on real devices. Everything below should look and behave as before.

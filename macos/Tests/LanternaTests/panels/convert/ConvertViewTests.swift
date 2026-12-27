@@ -121,7 +121,30 @@ final class ConvertViewTests: XCTestCase {
                     id: "block Progress", kind: .progress(share: share),
                     rect: LayoutRect(x: 20, y: 80, width: 320, height: 8), text: "Progress", shown: "Progress")
             ],
-            order: ["part Close", "block Progress", "part Failure(0)", "part Failure(1)"], frames: [], focus: nil)
+            order: ["part Close", "block Progress", "part Failure(0)", "part Failure(1)"], frames: [], focus: nil,
+            customSides: [])
+    }
+
+    /// A panel whose custom size has a longest side of `side`, which no converter without tools can get to.
+    private func customScene(side: String) -> ConvertScene {
+        var scene = failedScene(share: 0)
+        scene.customSides = [ConvertSide(id: "block SizeLongest(Picture)", text: side)]
+        return scene
+    }
+
+    func testANewSideOfTheCustomSizeIsSpokenOnce() throws {
+        var said: [String] = []
+        Announcer.sink = { said.append($0) }
+        defer { Announcer.sink = nil }
+        // With nobody having asked for the elements: an announcement needs none.
+        let panel = ConvertPanelView(scene: customScene(side: "Longest side: 1920 px"))
+        panel.show(customScene(side: "Longest side: 2048 px"))
+        XCTAssertEqual(said, ["Longest side: 2048 px"])
+        // What else changes leaves it unsaid.
+        var moved = customScene(side: "Longest side: 2048 px")
+        moved.scroll = 10
+        panel.show(moved)
+        XCTAssertEqual(said, ["Longest side: 2048 px"])
     }
 
     func testFailuresAreAListAndTheProgressFollows() throws {
