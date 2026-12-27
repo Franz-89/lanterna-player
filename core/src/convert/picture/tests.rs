@@ -392,26 +392,52 @@ fn the_limits_of_a_format_and_the_memory_are_those_of_the_new_size() {
 }
 
 #[test]
-fn an_animation_that_stays_one_is_planned_as_at_its_own_size() {
+fn an_animation_over_the_size_is_made_again_and_holds_both_canvases() {
     let dir = tempfile::tempdir().unwrap();
     let mut facts = facts_of(dir.path(), "a.gif", false);
     facts.frames = 3;
     facts.size = Some((4000, 3000));
+    let held = |format, size| match planned_at(&facts, format, size) {
+        Plan::Work(Work {
+            task: Task::Picture { memory, .. },
+            seconds,
+            bytes,
+            ..
+        }) => {
+            assert_eq!((seconds, bytes), (Some(1.0), None));
+            memory.unwrap()
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        planned_at(&facts, Format::Gif, Size::Original),
+        Plan::Skip(Skip::SameFormat)
+    );
+    let (small, whole) = (
+        held(Format::Gif, Size::Hd),
+        held(Format::WebP, Size::Original),
+    );
+    assert!(small < whole, "{small} and {whole}");
+    let (pixels, new) = (4000 * 3000u64, 1280 * 960u64);
+    let filter = export::shrink_memory((4000, 3000), (1280, 960));
+    // The canvas drawn on and two more of the source; two frames, what is shown and the frame
+    // being filtered of the new size.
+    assert!(small >= pixels * 12 + new * 16 + filter, "{small}");
+    assert!(held(Format::WebP, Size::Hd) < whole);
+    // A format of 16383 takes it once it is small enough.
+    facts.size = Some((20_000, 1000));
+    assert!(matches!(
+        planned_at(&facts, Format::WebP, Size::Hd),
+        Plan::Work(_)
+    ));
+    // Within the size it is as before.
+    facts.size = Some((800, 600));
     assert_eq!(
         planned_at(&facts, Format::Gif, Size::Hd),
         Plan::Skip(Skip::SameFormat)
     );
-    let held = |size| match planned_at(&facts, Format::WebP, size) {
-        Plan::Work(Work {
-            task: Task::Picture { memory, .. },
-            ..
-        }) => memory,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(held(Size::Hd), held(Size::Original));
-    // Made a still picture, it is shrunk.
-    let Plan::Work(work) = planned_at(&facts, Format::Bmp, Size::Hd) else {
-        panic!("not planned");
-    };
-    assert_eq!(work.bytes, Some(1280 * 960 * 3));
+    assert_eq!(
+        planned_at(&facts, Format::Gif, Size::Original),
+        Plan::Skip(Skip::SameFormat)
+    );
 }

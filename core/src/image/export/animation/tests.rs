@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::{convert_animation, is_kept};
-use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
+use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal, Size};
 use crate::image::export::tests::{ffmpeg, icc, with_png_chunk, with_profile};
 use crate::image::export::{Encoders, PictureReader, picture_facts, will_lose, write};
 
@@ -1115,6 +1115,353 @@ fn an_animation_without_its_end_mark_is_whole_and_a_cut_one_is_not() {
                 matches!(got, Err(Failure::Refused(Refusal::Unreadable(_)))),
                 "{name} less {more}: {got:?}"
             );
+        }
+    }
+}
+
+fn convert_at(from: &Path, format: Format, longest: u32, to: &Path) -> Result<Vec<Loss>, Failure> {
+    let cancel = AtomicBool::new(false);
+    let choice = Choice {
+        size: Size::Custom(longest),
+        ..choice(format)
+    };
+    convert_animation(from, choice, to, &cancel, &|_| {})
+}
+
+/// The frames of the animation at `path` and how often it plays, a WebP's loops as a number.
+fn shown(path: &Path, format: Format) -> (u16, Vec<Shown>) {
+    if format == Format::Gif {
+        let (repeat, frames) = read_gif(path);
+        let loops = match repeat {
+            ::gif::Repeat::Infinite => 0,
+            ::gif::Repeat::Finite(n) => n + 1,
+        };
+        (loops, frames)
+    } else {
+        let (loops, frames) = read_webp(path);
+        let loops = match loops {
+            image_webp::LoopCount::Forever => 0,
+            image_webp::LoopCount::Times(n) => n.get(),
+        };
+        (loops, frames)
+    }
+}
+
+/// An APNG of 640 x 480 played twice: red, then its right half cleared.
+fn two_large_frames(path: &Path) {
+    let large = |colour, at, width, delay| Frame {
+        at: (at, 0),
+        size: (width, 480),
+        ..frame(colour, delay)
+    };
+    apng(
+        path,
+        (640, 480),
+        2,
+        &[
+            large(RED, 0, 640, (7, 100)),
+            large(CLEAR, 320, 320, (9, 100)),
+        ],
+    );
+}
+
+#[test]
+fn an_animation_made_smaller_keeps_its_frames_times_loops_and_holes() {
+    let bench = Bench::new();
+    let png = bench.path("a.png");
+    two_large_frames(&png);
+    let (gif, webp) = (bench.path("a.gif"), bench.path("a.webp"));
+    convert(&png, Format::Gif, &gif).unwrap();
+    convert(&png, Format::WebP, &webp).unwrap();
+    for (from, format) in [
+        (&gif, Format::Gif),
+        (&webp, Format::WebP),
+        (&png, Format::WebP),
+        (&png, Format::Gif),
+    ] {
+        let to = bench.path("out");
+        // Hard edges stay what they are: nothing that was not is told as lost.
+        assert_eq!(
+            convert_at(from, format, 320, &to),
+            Ok(Vec::new()),
+            "{from:?}"
+        );
+        let (loops, frames) = shown(&to, format);
+        assert_eq!(loops, 2, "{from:?}");
+        let times = if format == Format::Gif {
+            [7, 9]
+        } else {
+            [70, 90]
+        };
+        assert_eq!(lasts(&frames), times, "{from:?}");
+        for (_, canvas) in &frames {
+            assert_eq!(canvas.len(), 320 * 240 * 4, "{from:?}");
+        }
+        let pixel = |frame: usize, x: usize| frames[frame].1[(120 * 320 + x) * 4..][..4].to_vec();
+        assert!(pixel(0, 300)[0] > 240, "{:?}", pixel(0, 300));
+        assert_eq!(pixel(1, 300)[3], 0, "{from:?} to {format:?}");
+        // No dark edge where the red meets the hole.
+        for x in 150..170 {
+            let got = pixel(1, x);
+            if got[3] > 128 {
+                assert!(got[0] > 220 && got[1] < 40, "{x}: {got:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_animation_within_the_size_is_written_as_at_its_own() {
+    let bench = Bench::new();
+    let png = bench.path("a.png");
+    two_large_frames(&png);
+    for format in [Format::Gif, Format::WebP] {
+        let (plain, asked) = (bench.path("plain"), bench.path("asked"));
+        convert(&png, format, &plain).unwrap();
+        convert_at(&png, format, 640, &asked).unwrap();
+        assert_eq!(fs::read(plain).unwrap(), fs::read(asked).unwrap());
+    }
+}
+
+#[test]
+fn frames_with_offsets_are_disposed_of_before_they_are_made_smaller() {
+    use ::gif::DisposalMethod::{Background, Keep, Previous};
+    let bench = Bench::new();
+    // Squares of 80 in the source, of 40 in the file made.
+    let k = 80;
+    let from = bench.bytes(
+        "a.gif",
+        &gif_bytes(
+            8 * k,
+            6 * k,
+            None,
+            &[
+                ([0, 0, 8, 6], 0, 10, Keep),
+                ([1, 1, 3, 3], 1, 10, Previous),
+                ([6, 4, 2, 2], 2, 10, Background),
+                ([0, 0, 2, 2], 1, 10, Keep),
+            ]
+            .map(|(area, index, delay, dispose)| (area.map(|v| v * k), index, delay, dispose)),
+        ),
+    );
+    let png = bench.path("b.png");
+    let square = |colour, at: (u32, u32), dispose| Frame {
+        at: (at.0 * 80, at.1 * 80),
+        size: (160, 160),
+        dispose,
+        ..frame(colour, (1, 10))
+    };
+    let whole = Frame {
+        size: (640, 480),
+        ..frame(RED, (1, 10))
+    };
+    apng(
+        &png,
+        (640, 480),
+        0,
+        &[
+            whole,
+            square(GREEN, (1, 1), png::DisposeOp::Previous),
+            square(BLUE, (6, 4), png::DisposeOp::Background),
+            square(GREEN, (0, 0), png::DisposeOp::None),
+        ],
+    );
+    for from in [from, png] {
+        for format in [Format::Gif, Format::WebP] {
+            let to = bench.path("out");
+            convert_at(&from, format, 320, &to).unwrap();
+            let (_, frames) = shown(&to, format);
+            assert_eq!(frames[0].1.len(), 320 * 240 * 4);
+            near(&frames, 1, (2, 2), GREEN);
+            near(&frames, 2, (2, 2), RED);
+            near(&frames, 2, (7, 5), BLUE);
+            near(&frames, 3, (7, 5), CLEAR);
+            near(&frames, 3, (0, 0), GREEN);
+        }
+    }
+}
+
+#[test]
+fn a_frame_of_10_ms_is_slowed_down_in_a_smaller_one_too() {
+    let bench = Bench::new();
+    let png = bench.path("a.png");
+    let large = |colour, delay| Frame {
+        size: (640, 480),
+        ..frame(colour, delay)
+    };
+    apng(
+        &png,
+        (640, 480),
+        0,
+        &[large(RED, (1, 100)), large(BLUE, (5, 100))],
+    );
+    let to = bench.path("out");
+    convert_at(&png, Format::WebP, 320, &to).unwrap();
+    assert_eq!(lasts(&read_webp(&to).1), [100, 50]);
+}
+
+/// `webp`, an animated one without EXIF, told to be turned by `orientation`.
+fn turned_webp(webp: &[u8], orientation: u8) -> Vec<u8> {
+    let mut out = webp.to_vec();
+    // The flags of the VP8X chunk.
+    out[20] |= 0x08;
+    let exif = [
+        b"II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".as_slice(),
+        &[orientation, 0, 0, 0, 0, 0, 0, 0],
+    ]
+    .concat();
+    out.extend(b"EXIF");
+    out.extend((exif.len() as u32).to_le_bytes());
+    out.extend(&exif);
+    let length = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&length.to_le_bytes());
+    out
+}
+
+#[test]
+fn a_turned_webp_is_made_smaller_upright() {
+    let bench = Bench::new();
+    let png = bench.path("a.png");
+    two_large_frames(&png);
+    let plain = bench.path("plain.webp");
+    convert(&png, Format::WebP, &plain).unwrap();
+    let from = bench.bytes("a.webp", &turned_webp(&fs::read(plain).unwrap(), 6));
+    for format in [Format::Gif, Format::WebP] {
+        let to = bench.path("out");
+        convert_at(&from, format, 320, &to).unwrap();
+        let (_, frames) = shown(&to, format);
+        // 240 wide and 320 high: what was on the right is at the bottom.
+        assert_eq!(frames[1].1.len(), 240 * 320 * 4);
+        let pixel = |y: usize| frames[1].1[(y * 240 + 120) * 4..][..4].to_vec();
+        assert!(pixel(40)[0] > 220, "{:?}", pixel(40));
+        assert_eq!(pixel(280)[3], 0);
+    }
+}
+
+/// The frames of a WebP as the container places them: width and height.
+fn webp_areas(path: &Path) -> Vec<(u32, u32)> {
+    let data = fs::read(path).unwrap();
+    let mut at = 12;
+    let mut areas = Vec::new();
+    while at + 8 <= data.len() {
+        let length = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+        if &data[at..at + 4] == b"ANMF" {
+            let three = |from: usize| {
+                let b = &data[at + 8 + from..][..3];
+                u32::from_le_bytes([b[0], b[1], b[2], 0]) + 1
+            };
+            areas.push((three(6), three(9)));
+        }
+        at += 8 + length + length % 2;
+    }
+    areas
+}
+
+#[test]
+fn what_does_not_change_stays_the_same_in_a_smaller_one() {
+    let bench = Bench::new();
+    let png = bench.path("a.png");
+    let grain: Vec<u8> = (0..960 * 720u32)
+        .flat_map(|i| {
+            let v = (i.wrapping_mul(2_654_435_761) >> 24) as u8;
+            [v, v / 2, 255 - v, 255]
+        })
+        .collect();
+    let mut encoder = png::Encoder::new(File::create(&png).unwrap(), 960, 720);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_animated(4, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.set_frame_delay(1, 10).unwrap();
+    writer.write_image_data(&grain).unwrap();
+    for step in 0..3 {
+        writer.set_frame_dimension(30, 30).unwrap();
+        writer.set_frame_position(300 + step * 30, 300).unwrap();
+        writer.set_dispose_op(png::DisposeOp::Previous).unwrap();
+        writer.write_image_data(&RED.repeat(900)).unwrap();
+    }
+    writer.finish().unwrap();
+    for format in [Format::Gif, Format::WebP] {
+        let to = bench.path("out");
+        convert_at(&png, format, 320, &to).unwrap();
+        let areas = match format {
+            Format::Gif => {
+                let mut decoder = ::gif::DecodeOptions::new()
+                    .read_info(File::open(&to).unwrap())
+                    .unwrap();
+                let mut areas = Vec::new();
+                while let Some(frame) = decoder.read_next_frame().unwrap() {
+                    areas.push((u32::from(frame.width), u32::from(frame.height)));
+                }
+                areas
+            }
+            _ => webp_areas(&to),
+        };
+        assert_eq!(areas[0], (320, 240));
+        assert_eq!(areas.len(), 4, "{format:?}");
+        // A square of 10, where it was and where it is, and what the filter reaches around them.
+        for &(width, height) in &areas[1..] {
+            assert!(width <= 32 && height <= 24, "{format:?}: {areas:?}");
+        }
+    }
+}
+
+#[test]
+fn a_cancel_ends_an_animation_being_made_smaller() {
+    let bench = Bench::new();
+    let from = bench.path("a.gif");
+    noise(&from, 800, 600, 8);
+    let cancel = AtomicBool::new(false);
+    let choice = Choice {
+        size: Size::Custom(320),
+        ..choice(Format::WebP)
+    };
+    let got = convert_animation(&from, choice, &bench.path("out"), &cancel, &|part| {
+        if part > 0.4 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert_eq!(got, Err(Failure::Cancelled));
+}
+
+/// 200 frames of 1000 x 1000 to 320, at their own size and made smaller.
+#[test]
+#[ignore = "prints times; run in release"]
+fn times_of_a_smaller_animation() {
+    let bench = Bench::new();
+    let from = bench.path("a.gif");
+    let file = File::create(&from).unwrap();
+    let mut encoder = ::gif::Encoder::new(file, 1000, 1000, &[]).unwrap();
+    let palette: Vec<u8> = (0..=255u8).flat_map(|v| [v, v / 2, 255 - v]).collect();
+    for frame in 0..200u32 {
+        let buffer: Vec<u8> = (0..1_000_000u32)
+            .map(|i| ((i % 1000 + i / 1000 + frame * 5) / 9) as u8)
+            .collect();
+        encoder
+            .write_frame(&::gif::Frame {
+                width: 1000,
+                height: 1000,
+                delay: 4,
+                palette: Some(palette.clone()),
+                buffer: buffer.into(),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    drop(encoder);
+    for format in [Format::Gif, Format::WebP] {
+        for size in [Size::Original, Size::Custom(320)] {
+            let choice = Choice {
+                size,
+                quality: Quality::Medium,
+                ..choice(format)
+            };
+            let to = bench.path("out");
+            let began = Instant::now();
+            convert_animation(&from, choice, &to, &AtomicBool::new(false), &|_| {}).unwrap();
+            let took = began.elapsed();
+            let bytes = fs::metadata(&to).unwrap().len();
+            println!("{format:?} {size:?}: {took:?}, {bytes} bytes");
         }
     }
 }
