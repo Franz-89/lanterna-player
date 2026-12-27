@@ -346,13 +346,10 @@ impl App {
                 let chosen = self.settings.convert_folder.clone();
                 dialogs::pick_folder(self.hwnd, WM_FILE_PICKED, PickKind::ConvertTarget, chosen);
             }
-            Outcome::Choose(kind, format) => {
-                self.convert_session().choose(kind, format);
-                self.convert_keep();
-            }
-            Outcome::Quality(kind, quality) => {
-                self.convert_session().set_quality(kind, quality);
-                self.convert_keep();
+            outcome @ (Outcome::Choose(..) | Outcome::Quality(..) | Outcome::Size(..)) => {
+                if self.convert_session().take(&outcome) {
+                    self.convert_keep();
+                }
             }
             Outcome::Beside => {
                 self.convert_session().set_destination(Destination::Beside);

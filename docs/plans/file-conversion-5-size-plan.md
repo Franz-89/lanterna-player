@@ -146,12 +146,12 @@ BlockId::Size(Kind), BlockId::SizeLongest(Kind)
 Session::take(&mut self, outcome: &Outcome) -> bool // Choose, Quality and Size; false for the others
 ```
 
-- [ ] Tests: the row is there for PNG and MP4, for GIF from a video, not for audio nor for a sound format of a video; under it the line of the longest side with any size but Original; the two step buttons only with Custom, each off at its end of the list
-- [ ] Tests of the keys: Left and Right move over the sizes as over the formats; Tab reaches the steps; the focus stays on a step button after a press, also when it becomes unavailable
-- [ ] Tests of the spoken names: heading, "Size" and the button; the step buttons say what they do and the size they leave
-- [ ] Layout as the format grid, so that long words in the ten languages wrap in rows and never clip; test with the widest language at the narrowest panel
-- [ ] `Session::take` replaces the arms of format and quality in the three apps
-- [ ] The Mac app and the Linux app build and their tests pass; the Windows crate passes clippy for its target from the Mac
+- [x] Tests: the row is there for PNG and MP4, for GIF from a video, not for audio nor for a sound format of a video; under it the line of the longest side with any size but Original; the two step buttons only with Custom, each off at its end of the list
+- [x] Tests of the keys: Left and Right move over the sizes as over the formats; Tab reaches the steps; the focus stays on a step button after a press, also when it becomes unavailable
+- [x] Tests of the spoken names: heading, "Size" and the button; the step buttons say what they do and the size they leave
+- [x] Layout as the format grid, so that long words in the ten languages wrap in rows and never clip; test with the widest language at the narrowest panel
+- [x] `Session::take` replaces the arms of format and quality in the three apps
+- [x] The Mac app and the Linux app build and their tests pass; the Windows crate passes clippy for its target from the Mac
 - [ ] Checks, cards, `docs/agent/domain/parity-matrix.md` if a difference stays, PR, review, merge
 
 ## Step 6: Everything together
