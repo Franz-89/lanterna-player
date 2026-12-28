@@ -95,10 +95,10 @@ pub fn entry_tag(language: Option<&str>, variant: Option<&str>) -> String;
 - `entry_tag(l, None) == spoken_tag(l)`; `entry_tag(l, Some("phrases")) == format!("{}+phrases", spoken_tag(l))`. A translation follows by itself, as the source's key is in its tag.
 - `install_components` holds an exclusive `std::fs::File::lock` on `<root>/install.lock`. While it waits it looks at `stop` every 200 ms (`try_lock`). Once it has the lock it checks again which components are already there.
 
-- [ ] Failing tests: `a_variant_has_an_entry_of_its_own` (same file, `None` and `Some("phrases")`: two keys, two `.srt`), `no_variant_keeps_the_key` (equal to `cache_key_for_file(media, 0, &spoken_tag(None))`)
-- [ ] Failing tests: `a_second_install_waits_and_downloads_nothing` (two threads, one stand-in backend that counts downloads: 1), `stopping_ends_the_wait` (under 1 s)
-- [ ] Implement; the tests pass; the apps pass `variant: None`
-- [ ] Commit `Speech: lines of another shape have their own entry, installs take turns`
+- [x] Failing tests: `a_variant_has_an_entry_of_its_own` (same file, `None` and `Some("phrases")`: two keys, two `.srt`), `no_variant_keeps_the_key` (equal to `cache_key_for_file(media, 0, &spoken_tag(None))`)
+- [x] Failing tests: `a_second_install_waits_and_downloads_nothing` (two threads, one stand-in backend that counts downloads: 1), `stopping_ends_the_wait` (under 1 s)
+- [x] Implement; the tests pass; the apps pass `variant: None`
+- [x] Commit `Speech: lines of another shape have their own entry, installs take turns`
 
 ## Phase 2: convert and info
 

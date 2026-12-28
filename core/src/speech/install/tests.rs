@@ -2,6 +2,8 @@ use super::*;
 use crate::speech::catalog::{WHISPER_RUNTIME, WHISPER_SMALL, WHISPER_TURBO};
 #[cfg(unix)]
 use std::process::Command;
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, mpsc};
 
 /// A backend that fetches a text file and records what happened.
 #[derive(Default)]
@@ -434,4 +436,143 @@ fn a_disk_too_small_for_everything_is_refused_before_the_first_byte() {
         );
         assert_eq!(result, Ok(()));
     }
+}
+
+/// Counts what it downloads into a counter shared with other backends; `gate` runs inside the first
+/// download, while the install is under way.
+struct Counting {
+    count: Arc<AtomicUsize>,
+    gate: Option<Box<dyn FnOnce() + Send>>,
+    fake: Fake,
+}
+
+impl InstallBackend for Counting {
+    fn remove_stale_parts(&mut self, _: &Path, _: Duration) -> usize {
+        0
+    }
+
+    fn free_space(&mut self, _: &Path) -> Option<u64> {
+        None
+    }
+
+    fn fetch(
+        &mut self,
+        component: &Component,
+        dest: &Path,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<(), InstallError> {
+        self.count.fetch_add(1, Ordering::SeqCst);
+        if let Some(gate) = self.gate.take() {
+            gate();
+        }
+        self.fake.fetch(component, dest, progress)
+    }
+
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        target: &Path,
+        marker: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), String> {
+        self.fake.unpack(archive, target, marker, stamp)
+    }
+}
+
+#[test]
+fn a_second_install_waits_and_downloads_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let (started, fetching) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let (second_fetches, second_fetched) = mpsc::channel();
+    let install = |gate: Box<dyn FnOnce() + Send>| {
+        let root = dir.path().to_path_buf();
+        let count = Arc::clone(&count);
+        std::thread::spawn(move || {
+            let stop = AtomicBool::new(false);
+            let mut backend = Counting {
+                count,
+                gate: Some(gate),
+                fake: Fake::default(),
+            };
+            let mut published = Vec::new();
+            let result = install_components(
+                &request(&[&WHISPER_RUNTIME], &root, &stop),
+                &mut backend,
+                |_, _| {},
+                |c| published.push(c.id),
+            );
+            (result, published)
+        })
+    };
+    let first = install(Box::new(move || {
+        started.send(()).unwrap();
+        released.recv().unwrap();
+    }));
+    fetching.recv().unwrap();
+    let second = install(Box::new(move || second_fetches.send(()).unwrap()));
+    // Time to reach the download, were nothing holding the second one back.
+    assert!(
+        second_fetched
+            .recv_timeout(Duration::from_millis(300))
+            .is_err()
+    );
+    release.send(()).unwrap();
+    let expected = (Ok(()), vec![WHISPER_RUNTIME.id]);
+    assert_eq!(first.join().unwrap(), expected);
+    assert_eq!(second.join().unwrap(), expected);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn progress_counts_only_what_is_left_to_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let stop = AtomicBool::new(false);
+    let (engine, model) = (&WHISPER_RUNTIME, &WHISPER_SMALL);
+    std::fs::create_dir_all(engine.install_dir(dir.path())).unwrap();
+    std::fs::write(engine.main_file(dir.path()), b"exe").unwrap();
+    let mut backend = Fake {
+        free: Some(model.size),
+        ..Fake::default()
+    };
+    let (mut percents, mut published) = (Vec::new(), Vec::new());
+    let result = install_components(
+        &request(&[engine, model], dir.path(), &stop),
+        &mut backend,
+        |_, percent| percents.push(percent),
+        |c| published.push(c.id),
+    );
+    assert_eq!(result, Ok(()));
+    assert_eq!(backend.fetched, [model.id]);
+    assert_eq!(published, [engine.id, model.id]);
+    let half = download_percent(0, model.size / 2, model.size);
+    assert_eq!(percents, [half, 100]);
+}
+
+#[test]
+fn stopping_ends_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let holder = std::fs::File::create(dir.path().join("install.lock")).unwrap();
+    holder.lock().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done, ended) = mpsc::channel();
+    let (root, stopped) = (dir.path().to_path_buf(), Arc::clone(&stop));
+    std::thread::spawn(move || {
+        let mut backend = Fake::default();
+        let result = install_components(
+            &request(&[&WHISPER_RUNTIME], &root, &stopped),
+            &mut backend,
+            |_, _| {},
+            |_| {},
+        );
+        done.send((result, backend.fetched.len())).unwrap();
+    });
+    // Still waiting for the lock.
+    assert!(ended.recv_timeout(Duration::from_millis(100)).is_err());
+    stop.store(true, Ordering::SeqCst);
+    assert_eq!(
+        ended.recv_timeout(Duration::from_secs(1)),
+        Ok((Err(InstallError::Cancelled), 0))
+    );
 }

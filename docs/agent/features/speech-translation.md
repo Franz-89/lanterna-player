@@ -5,9 +5,9 @@ description: Local-only subtitle translation - Hy-MT3 model policy, the translat
 tags: [speech, translation, llama, hardware, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:00:52+01:00
+timestamp: 2026-12-28T11:42:26+01:00
 covers: [core/src/speech/translate.rs, core/src/speech/translate/**, core/src/speech/translation.rs, core/src/speech/translation/**, core/src/subtitles/auto_translate.rs, core/src/subtitles/auto_translate/**, core/src/speech/follow.rs, core/src/speech/http.rs, core/src/speech/http/**, core/src/speech/install.rs, core/src/speech/install/**, core/src/speech/model_policy.rs, core/src/speech/model_policy/**, core/src/speech/translate_worker.rs, core/src/speech/translate_worker/**, core/src/speech/hardware.rs, core/src/speech/hardware/**]
-src_hash: 85ed8b541073
+src_hash: c086de7c345a
 ---
 PURPOSE: show subtitles in the user's language by translating them on the PC with a local model, while watching: generated subtitles are followed as they grow, embedded and external text tracks are read once. Subtitle text never leaves the machine: the only server contacted is a `llama-server` child on loopback. The user can also let Lanterna start it automatically.
 ENTRY: core/src/speech/mod.rs (re-exports `ChatClient`, `LocalHttp`, `Translated`); catalog data is core/src/speech/catalog.rs (integrations/external-services)
@@ -17,7 +17,7 @@ ENTRY: core/src/speech/mod.rs (re-exports `ChatClient`, `LocalHttp`, `Translated
 - hardware: `hardware::{read, read_patiently}` (Windows, Linux; the app gives the processor facts)
 - model policy: `model_policy::choose_translation(choice, &Capacity, TranslationPolicy)`, `availability`, `effective_choice`, `cpu_requirements`, `cpu_state`, `classify`, `to_save`
 - auto decisions (film subtitles): `subtitles::auto_translate::{needs_translation, decide, takes_over, select_cached, ...}`
-- install: `install::install_components(request, backend, report, published)`
+- install: `install::install_components(request, backend, report, published)`: one installation at a time per models folder (exclusive lock on `<models>/install.lock`, which stays there; a stop ends the wait; where locks are not supported it goes on without), and what is installed once the turn comes is announced, not downloaded or counted in the progress
 - per app: features/speech-ui-windows, speech-ui-macos, speech-ui-linux
 FLOW:
 1. Source: `TranslationSource::Generated { key }` (cache entry of a generation run, re-read when `Feed` says it grew) or `Track(&TrackSource)` (`source::load_cues`; ffmpeg converts non-SRT; `subtitles::source::track_source` refuses picture tracks).

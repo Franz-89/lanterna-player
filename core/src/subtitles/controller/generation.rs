@@ -53,6 +53,7 @@ impl Controller {
                 turbo_rtf: self.settings.speech_turbo_rtf,
                 language: self.settings.speech_language.clone(),
                 max_line: None,
+                variant: None,
             },
             save_next_to_video: self.settings.save_subtitles_next_to_video,
         }));
@@ -152,6 +153,7 @@ impl Controller {
             file: self.file,
             audio_index,
             spoken: self.settings.speech_language.clone(),
+            variant: None,
         })));
         self.look_up = false;
         self.looking_up = Some((audio_index, self.settings.speech_language.clone()));

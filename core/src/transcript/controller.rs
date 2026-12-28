@@ -509,6 +509,7 @@ impl Controller {
             file: self.file,
             audio_index,
             spoken: spoken.clone(),
+            variant: None,
         }));
         self.look_up = false;
         self.looking_up = Some((audio_index, spoken));
@@ -546,6 +547,7 @@ impl Controller {
             turbo_rtf: self.settings.speech_turbo_rtf,
             language: self.settings.speech_language.clone(),
             max_line: Some(MAX_LINE),
+            variant: None,
         }));
         self.entry.failed = None;
         self.run = Some(Recognition {

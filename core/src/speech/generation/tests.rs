@@ -174,6 +174,7 @@ impl Setup {
             language,
             max_line: None,
             phrases: None,
+            variant: None,
             model,
             position: &self.position,
             stop: &self.stop,
@@ -776,6 +777,56 @@ fn the_cache_files_keep_their_names_and_keys() {
 }
 
 #[test]
+fn no_variant_keeps_the_key() {
+    let setup = Setup::new();
+    let config = setup.config(30.0, Some("it"), WhisperModel::Small, 0);
+    let mut fake = Fake::new(&setup.stop);
+    let _ = setup.run(&config, &mut fake);
+    let key = cache_key_for_file(&setup.media, 0, &spoken_tag(Some("it"))).unwrap();
+    assert!(setup.subtitles.join(format!("{key}.srt")).is_file());
+    assert_eq!(entry_tag(Some("it"), None), spoken_tag(Some("it")));
+    assert_eq!(entry_tag(None, None), spoken_tag(None));
+}
+
+#[test]
+fn a_variant_has_an_entry_of_its_own() {
+    let setup = Setup::new();
+    for variant in [None, Some("phrases")] {
+        let config = GenerationConfig {
+            variant,
+            ..setup.config(30.0, None, WhisperModel::Small, 0)
+        };
+        let mut fake = Fake::new(&setup.stop);
+        let (outcome, _) = setup.run(&config, &mut fake);
+        assert_eq!(outcome, GenerationOutcome::Complete);
+    }
+    assert_eq!(entry_tag(None, Some("phrases")), "auto+phrases");
+    let texts = std::fs::read_dir(&setup.subtitles)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().extension() == Some("srt".as_ref()))
+        .count();
+    assert_eq!(texts, 2);
+    let found = |variant| {
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, variant, 30.0)
+            .unwrap()
+            .srt
+            .unwrap()
+    };
+    assert_ne!(found(None), found(Some("phrases")));
+    assert_eq!(
+        lookup_generation_cache(
+            &setup.subtitles,
+            &setup.media,
+            0,
+            None,
+            Some("subtitles"),
+            30.0
+        ),
+        None
+    );
+}
+
+#[test]
 fn waiting_for_a_server_ends_when_it_answers() {
     let stop = AtomicBool::new(false);
     let mut asked = 0;
@@ -831,13 +882,13 @@ fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
 fn the_cache_lookup_finds_a_saved_entry_of_the_same_track_and_language() {
     let setup = Setup::new();
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, None, 60.0),
         None,
         "no folder yet"
     );
     std::fs::create_dir_all(&setup.subtitles).unwrap();
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, None, 60.0),
         None,
         "no entry yet"
     );
@@ -845,7 +896,7 @@ fn the_cache_lookup_finds_a_saved_entry_of_the_same_track_and_language() {
     cache.set_model("m");
     cache.add_chunk((0.0, 30.0), Vec::new()).unwrap();
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, None, 60.0),
         Some(CachedGeneration {
             srt: None,
             language: None,
@@ -858,16 +909,17 @@ fn the_cache_lookup_finds_a_saved_entry_of_the_same_track_and_language() {
     cache
         .add_chunk((30.0, 60.0), vec![Cue::new(1.0, 2.0, "Ciao")])
         .unwrap();
-    let found = lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0).unwrap();
+    let found =
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, None, 60.0).unwrap();
     assert_eq!(found.language.as_deref(), Some("it"));
     assert_eq!(found.srt.as_deref(), Some(cache.srt_path()));
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 1, None, 60.0),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 1, None, None, 60.0),
         None,
         "another audio track"
     );
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en"), 60.0),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en"), None, 60.0),
         None,
         "another spoken language"
     );
@@ -876,6 +928,7 @@ fn the_cache_lookup_finds_a_saved_entry_of_the_same_track_and_language() {
             &setup.subtitles,
             &setup.dir.path().join("none.mkv"),
             0,
+            None,
             None,
             60.0
         ),

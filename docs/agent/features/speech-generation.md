@@ -5,9 +5,9 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T11:41:44+01:00
+timestamp: 2026-12-28T11:42:26+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/subtitles/sidecar.rs, core/src/subtitles/sidecar/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/subtitles/source.rs, core/src/subtitles/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs, core/src/speech/run.rs, core/src/speech/run/**, core/src/speech/platform.rs, core/src/speech/platform/**, core/src/speech/host.rs, core/src/speech/host/**, core/src/speech/server.rs, core/src/speech/worker.rs, core/src/speech/worker/**, core/src/speech/request.rs, core/src/speech/runner.rs, core/src/speech/runner/**, core/src/speech/tests.rs]
-src_hash: 2ae46c46cf57
+src_hash: 07ff328f34a9
 ---
 PURPOSE: turn the audio of a local video into subtitles on the user's PC (whisper.cpp), ahead of the playback position, so a film with no subtitles can be watched. Core holds the whole run, thread included; each app gives it a `Platform` (start a tied process, hardware facts, words, a question, a download), draws what the events say and adds the track to mpv.
 ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleCache`, `cache_key`, `Cue`, `Transcript`); the types every run and window share are in `run.rs`
@@ -23,7 +23,7 @@ ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleC
 - copy next to the video (film subtitles): `subtitles::sidecar::save_complete(on, srt, media, language)`, called by the `on_complete` of `subtitles::caller`
 FLOW:
 1. `worker::run` (`Preparing`): ffmpeg there? → the engine (`Platform::engine`, below) → hardware, `effective_speech_choice` + `pick_model(choice, gpu, turbo_rtf)` → `WhisperModel::{Turbo, Small}` (an engine that cannot use the card counts as no card) → missing components: one question with the sizes (`Sentence::ConfirmRecognition`, worded by core `texts::confirm_recognition` with the question of the `Caller`), then the download (features/speech-translation `install`).
-2. `run_generation`: opens the cache entry (`SubtitleCache::open`, key from file path, size, mtime, audio track and language tag) and claims it (`coord::Claim`), so only the newest run writes.
+2. `run_generation`: opens the cache entry (`SubtitleCache::open`, key from file path, size, mtime, audio track and `generation::entry_tag`: the spoken language, plus `+<variant>` when the request asks for lines of another shape) and claims it (`coord::Claim`), so only the newest run writes.
 3. Loop: `planner::next_chunk` picks 30 s (`CHUNK_SECS`) ahead of the position (start `BACKTRACK_SECS` 2 s before it, first `LOOKAHEAD_SECS` 300 s, then the rest so the cache ends complete) → `extract` (ffmpeg → 16 kHz mono WAV, 120 s limit, retried once) → `transcribe` (`whisper::transcribe` POST `/inference`, 300 s limit) → `add_chunk` (SRT + JSON sidecar saved atomically) → `GenerationEvent::{Phase, Progress, Track, Measured}`.
 4. Language: detected per chunk until the user fixes one (setting `speech_language`) or `LANGUAGE_VOTES` (3) confident chunks agree; a detection counts only when probability ≥ `MIN_LANGUAGE_PROBABILITY` 0.7 and the chunk has ≥ 24 characters (`Transcript::confident_language`). The settled language is locked in the entry.
 5. The planner covers the whole file (`complete_whole_file`), so a file of known length is transcribed to its end at full speed and the run then completes; only an unknown length reaches the wait (`Waiting`, polls `WAIT_STEP` 250 ms, server stopped after `IDLE_STOP_SECS` 60 s, restarted on demand when the planner finds new work). `server::start` starts it (own folder, log `<data>/whisper-server.log`, 180 s to load). A server that quits on the graphics card before it is ready is started once more for the processor; the first request failing → `fallback_to_cpu` and a second try on the processor, where every later server of the run starts too.
@@ -50,7 +50,7 @@ RULES:
 - Casting cancels generation (disk, ffmpeg and GPU are shared) and it does not restart by itself.
 GOTCHAS:
 - whisper invents most on a chunk of a few seconds (before the start position, the tail of the file): "Music", "Bye.", ".", loops.
-- The cache key does not include how lines are shaped: an entry saved before keeps its lines.
+- The cache key does not include how lines are shaped (`max_line`, `phrases`): an entry saved before keeps its lines. A caller that wants another shape of the same stream sets `RecognitionRequest::variant` (and `Lookup::variant` to find it again); the apps pass `None`. A translation has its own entry by itself, as its source tag is the key of the text.
 - The worker tests run whole generations and translations over `platform/fake.rs`: an app of closures whose servers are threads that answer on the loopback. A new ending of a run gets its test there, not in an app.
 - `PR_SET_PDEATHSIG` fires when the spawning thread ends, so the worker thread that starts a Linux child must outlive it or kill it first.
 - The cache key includes mtime and size: editing or re-saving the video starts a new entry.
