@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use super::*;
+use crate::common::test_folder::TestFolder;
 use crate::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo, Hardware};
 use crate::speech::run::{Dirs, Handle, TranslateEvent};
 use crate::speech::runtime::Engine;
@@ -80,7 +81,7 @@ type OnFetch = Box<dyn Fn(&Component) -> Result<(), FetchError> + Send + Sync>;
 type OnRequest = Box<dyn FnMut(&str) -> Reply + Send>;
 
 pub struct Fake {
-    pub dir: tempfile::TempDir,
+    pub dir: TestFolder,
     pub events: Mutex<Vec<SpeechEvent>>,
     pub questions: Mutex<Vec<Ask>>,
     pub launches: Mutex<Vec<Launch>>,
@@ -127,7 +128,7 @@ impl Fake {
     /// A computer with a good card and an engine, a user who says yes, downloads that work and
     /// servers that answer every request with `reply`.
     pub fn new(reply: impl FnMut(&str) -> Reply + Send + 'static) -> Fake {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TestFolder::new();
         std::fs::write(dir.path().join("film.mkv"), b"x").unwrap();
         std::fs::write(dir.path().join("ffmpeg"), b"x").unwrap();
         let exe = dir.path().join("engine/server");

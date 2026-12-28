@@ -152,8 +152,9 @@ impl Rig {
         info
     }
 
-    /// Stops the player, returning how long that took, and checks the window is released.
-    fn finish(self) -> (Duration, PathBuf) {
+    /// Stops the player and removes its folder, returning how long the stop took and how many files
+    /// the shader cache had, and checks the window is released.
+    fn finish(self) -> (Duration, usize) {
         let Rig {
             player,
             rec,
@@ -168,10 +169,12 @@ impl Rig {
         drop(win);
         let errors = rec.errors.lock().unwrap().clone();
         assert!(errors.is_empty(), "core errors: {errors:?}");
-        let cache = data.path().join("shader-cache");
-        // Keep the directory alive for the caller by leaking its guard into a path.
-        let keep = data.keep();
-        (took, keep.join(cache.file_name().unwrap()))
+        let cached = std::fs::read_dir(data.path().join("shader-cache"))
+            .map(|files| files.count())
+            .unwrap_or(0);
+        // A player that has ended holds no file any more.
+        data.close().expect("the folder of the player goes");
+        (took, cached)
     }
 }
 
@@ -225,16 +228,10 @@ fn h264_1080p_presents_frames_and_fills_the_shader_cache() {
     run_mpv(90, |dll| {
         let rig = start(&dll);
         assert_presents_frames(&rig, "h264-1080p.mp4", 1920, 1080);
-        let (took, cache) = rig.finish();
+        let (took, cached) = rig.finish();
         eprintln!("shutdown+drop took {took:?}");
         assert!(took < Duration::from_secs(8), "shutdown took {took:?}");
-        let files = std::fs::read_dir(&cache).map(|d| d.count()).unwrap_or(0);
-        assert!(
-            files > 0,
-            "no files in the shader cache {}",
-            cache.display()
-        );
-        let _ = std::fs::remove_dir_all(cache.parent().unwrap());
+        assert!(cached > 0, "no files in the shader cache");
     });
 }
 
@@ -243,10 +240,9 @@ fn hevc10_hdr10_2160p_presents_frames() {
     run_mpv(120, |dll| {
         let rig = start(&dll);
         assert_presents_frames(&rig, "hevc10-hdr10-2160p.mp4", 3840, 2160);
-        let (took, cache) = rig.finish();
+        let (took, _) = rig.finish();
         eprintln!("shutdown+drop took {took:?}");
         assert!(took < Duration::from_secs(8), "shutdown took {took:?}");
-        let _ = std::fs::remove_dir_all(cache.parent().unwrap());
     });
 }
 

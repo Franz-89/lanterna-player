@@ -48,7 +48,8 @@ fn a_synthetic_max_file_is_detected_by_content_and_other_files_are_not() {
             assert!(gopro::inspect(&sample(other, true)).is_none(), "{other}");
         }
     }
-    let renamed = tempfile::tempdir().unwrap().keep().join("clip.mp4");
+    let dir = tempfile::tempdir().unwrap();
+    let renamed = dir.path().join("clip.mp4");
     std::fs::copy(sample(PART1, true), &renamed).unwrap();
     assert!(gopro::inspect(&renamed).is_none());
     assert_ne!(
