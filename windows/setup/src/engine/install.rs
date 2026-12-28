@@ -164,8 +164,9 @@ impl Engine {
         )?;
 
         self.check_cancelled()?;
-        // Nobody is asked by a silent setup, so it does not stop a command half way.
-        self.close_running_app(&layout, !interactive, on_progress)?;
+        // Restart Manager can end a command half way and still fail, so that both its work and the
+        // update are lost: Setup says that one is at work and closes nothing.
+        self.close_running_app(&layout, true, on_progress)?;
         // The folder may have changed while the app was closing: what is ours is decided again.
         let layout = self.inspect_install_dir(&files)?;
         self.check_sandbox()?;

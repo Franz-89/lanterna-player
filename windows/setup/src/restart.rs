@@ -289,6 +289,20 @@ fn verify(info: &RM_PROCESS_INFO, player: &Path) -> Option<Lanterna> {
     })
 }
 
+/// The command line is at work, and an update would cut it short.
+#[derive(Debug)]
+pub(crate) struct CommandAtWork;
+
+impl std::fmt::Display for CommandAtWork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Lanterna cannot be updated while its command line is working. Try again when it has finished.",
+        )
+    }
+}
+
+impl std::error::Error for CommandAtWork {}
+
 fn busy(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::ResourceBusy, message)
 }
@@ -420,10 +434,7 @@ pub(crate) fn close_users(
         )));
     }
     if spare_command && ours.iter().any(|process| process.command) {
-        return Err(busy(
-            "Lanterna cannot be updated while its command line is working. Try again when it has finished."
-                .into(),
-        ));
+        return Err(io::Error::new(io::ErrorKind::ResourceBusy, CommandAtWork));
     }
     log::info!(
         "Closing before the update: {}",

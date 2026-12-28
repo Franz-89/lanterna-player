@@ -317,6 +317,7 @@ setup_fixture = "이 테스트 빌드에는 Lanterna 프로그램 파일이 포�
 setup_finish_actions_failed = "Lanterna는 설치되었지만 선택한 작업을 완료하지 못했습니다."
 setup_error_access = "Windows에서 작업을 완료하는 데 필요한 액세스를 거부했습니다."
 setup_error_busy = "Lanterna 파일이 아직 사용 중입니다."
+setup_error_command = "터미널에서 Lanterna 명령이 아직 실행 중입니다. 명령이 완료된 후 다시 시도하세요."
 setup_error_space = "디스크 공간이 부족합니다."
 setup_error_payload = "설치 파일이 손상되었습니다."
 setup_error_restart = "Lanterna 파일이 사용 중인지 확인하지 못했습니다."

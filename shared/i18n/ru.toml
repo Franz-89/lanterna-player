@@ -317,6 +317,7 @@ setup_fixture = "Эта тестовая сборка не содержит фа
 setup_finish_actions_failed = "Приложение Lanterna установлено, но не удалось выполнить выбранные действия."
 setup_error_access = "Windows отказала в доступе, необходимом для завершения операции."
 setup_error_busy = "Файлы Lanterna всё ещё используются."
+setup_error_command = "Команда Lanterna всё ещё выполняется в терминале. Повторите попытку после её завершения."
 setup_error_space = "Недостаточно места на диске."
 setup_error_payload = "Установочные файлы повреждены."
 setup_error_restart = "Не удалось проверить, используются ли файлы Lanterna."
