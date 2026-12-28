@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T13:14:20+01:00
+timestamp: 2026-12-28T14:23:19+01:00
 covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift, linux/tests/command_line.rs]
-src_hash: f8320b6d9186
+src_hash: ce86b3a457bf
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`); the Linux app calls `run` from `main` in `linux/src/main.rs` when `is_command`, before anything of GTK
