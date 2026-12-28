@@ -208,6 +208,14 @@ impl SubtitleCache {
         self.sidecar.language.as_deref()
     }
 
+    /// The language most chunks were surely heard in, also when too few were heard to show it: what
+    /// names a file made from a short recording. `None` on a tie.
+    pub fn heard_language(&self) -> Option<&str> {
+        let votes = tally(&self.sidecar.heard);
+        let &(language, n) = votes.first()?;
+        votes.get(1).is_none_or(|v| v.1 < n).then_some(language)
+    }
+
     /// The language every further chunk is transcribed in: chosen by the user or agreed by enough chunks.
     /// `None` while whisper should still detect it.
     pub fn locked_language(&self) -> Option<&str> {

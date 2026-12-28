@@ -18,7 +18,10 @@ mod open;
 pub mod output;
 mod running;
 pub mod sandbox;
+mod speech;
 pub mod stop;
+mod subtitles;
+mod transcribe;
 mod words;
 
 /// Everything asked for was done.
@@ -89,14 +92,7 @@ fn dispatch(command: args::Command, host: &Host) -> i32 {
     match command {
         Command::Convert(args) => convert::command(&args, host, &mut out),
         Command::Info(args) => info::run(&args, host, &mut out),
-        Command::Subtitles(_) | Command::Transcribe(_) => {
-            let message = "this command is not ready yet";
-            out.message(&format!("lanterna: {message}"));
-            out.document(&serde_json::json!({
-                "made": [],
-                "failed": [{"source": null, "reason": "not_ready", "message": message}],
-            }));
-            FAILED
-        }
+        Command::Subtitles(args) => subtitles::run(&args, host, &mut out),
+        Command::Transcribe(args) => transcribe::run(&args, host, &mut out),
     }
 }

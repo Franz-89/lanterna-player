@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use crate::speech::model_policy::GIB;
 use crate::speech::run::Handle;
@@ -117,4 +119,46 @@ fn a_server_gets_no_vulkan_variable() {
     }
     let environment = std::fs::read_to_string(&log).unwrap();
     assert!(environment.contains("PATH=") && !environment.contains(name));
+}
+
+/// Ctrl+C in a terminal signals every process of the group of the program. The test runs itself
+/// again in a group of its own, which it can signal without ending the other tests.
+#[test]
+fn the_watchdog_is_not_ended_by_ctrl_c() {
+    use std::os::unix::process::CommandExt;
+
+    const INSIDE: &str = "LANTERNA_WATCHDOG_TEST";
+    if std::env::var_os(INSIDE).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact"])
+            .env(INSIDE, "1")
+            .process_group(0)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status:?}");
+        return;
+    }
+    extern "C" fn stay(_: libc::c_int) {}
+    // SAFETY: the handler does nothing; a child of this process gets the default one back.
+    unsafe { libc::signal(libc::SIGINT, stay as *const () as libc::sighandler_t) };
+    // The server, out of the way of the signal as one that pays it no heed.
+    let mut server = Command::new("/bin/sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let start = process_start(server.id()).unwrap();
+    let script = watchdog_script(std::process::id(), server.id(), &start);
+    let mut watchdog = watchdog(&script).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    // SAFETY: the group of this process holds it and the watchdog, and no other test.
+    unsafe { libc::killpg(libc::getpgrp(), libc::SIGINT) };
+    std::thread::sleep(Duration::from_millis(300));
+    let ended = watchdog.try_wait().unwrap();
+    let _ = watchdog.kill();
+    let _ = watchdog.wait();
+    let _ = server.kill();
+    let _ = server.wait();
+    assert!(ended.is_none(), "{ended:?}");
 }

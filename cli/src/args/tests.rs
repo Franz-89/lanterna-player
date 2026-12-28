@@ -55,6 +55,14 @@ fn languages_are_the_codes_core_knows() {
     assert_eq!(args.speech.translate, Some("pt-BR"));
     assert_eq!(args.speech.track, Some(3));
     assert_eq!(args.format, TextFormat::Txt);
+    // Whisper knows more languages than have a name in the app.
+    for (given, code) in [("ca", "ca"), ("cat", "ca"), ("cym", "cy")] {
+        let line = format!("lanterna transcribe a --language {given}");
+        let Command::Transcribe(args) = parse(&line) else {
+            panic!("not transcribe")
+        };
+        assert_eq!(args.speech.language.as_deref(), Some(code), "{given}");
+    }
 }
 
 #[test]

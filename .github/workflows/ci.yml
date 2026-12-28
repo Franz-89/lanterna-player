@@ -377,6 +377,9 @@ jobs:
           name: gl-parity-linux
           path: gl-parity/linux
           if-no-files-found: warn
+      - name: Flatpak source (cargo reads what the manifest takes)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: bash tools/check-flatpak-source.sh
       - name: Core tests
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         # Playback tests skip themselves without libmpv; what runs here is the pure logic.

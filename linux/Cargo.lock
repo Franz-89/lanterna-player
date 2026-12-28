@@ -1668,6 +1668,7 @@ dependencies = [
  "dirs",
  "embed-resource",
  "lanterna-core",
+ "lanterna-kit",
  "libc",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
@@ -1721,6 +1722,18 @@ dependencies = [
  "webrtc-vad",
  "weezl",
  "windows",
+]
+
+[[package]]
+name = "lanterna-kit"
+version = "1.2.0"
+dependencies = [
+ "lanterna-core",
+ "log",
+ "toml 1.2.3+spec-1.1.0",
+ "windows",
+ "windows-core 0.101.0",
+ "windows-numerics",
 ]
 
 [[package]]
