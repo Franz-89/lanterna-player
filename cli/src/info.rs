@@ -314,14 +314,16 @@ fn media_report(path: &Path, facts: &MediaFacts) -> Report {
             let number = i + 1;
             let codec = Some(&track.codec_name).filter(|name| !name.is_empty());
             let rate = Some(track.sample_rate).filter(|&rate| rate > 0);
-            let channels = track
-                .layout
+            // Told by the file only for the track that is opened; one and two channels have a name
+            // all the same.
+            let layout = track.layout.clone().or(match stream.channels {
+                1 => Some("mono".to_owned()),
+                2 => Some("stereo".to_owned()),
+                _ => None,
+            });
+            let channels = layout
                 .clone()
-                .unwrap_or_else(|| match stream.channels {
-                    1 => "mono".to_owned(),
-                    2 => "stereo".to_owned(),
-                    n => format!("{n} channels"),
-                });
+                .unwrap_or_else(|| format!("{} channels", stream.channels));
             lines.push(row(
                 &format!("Audio {number}"),
                 &said([
@@ -337,7 +339,7 @@ fn media_report(path: &Path, facts: &MediaFacts) -> Report {
                 "track": number,
                 "codec": codec,
                 "channels": stream.channels,
-                "layout": track.layout,
+                "layout": layout,
                 "sample_rate": rate,
                 "language": track.language,
                 "title": track.title,
