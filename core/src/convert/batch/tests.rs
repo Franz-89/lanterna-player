@@ -7,6 +7,7 @@ use std::time::Instant;
 use super::*;
 use crate::cast::media::{Container, Hdr, VideoCodec};
 use crate::common::process::ENOUGH;
+use crate::common::test_folder::{Last, TestFolder};
 use crate::convert::paths;
 use crate::convert::video::memory::Threads;
 use crate::convert::video::quality::Encoder;
@@ -199,12 +200,13 @@ impl Writer for Fake {
 
 /// A folder of sources, a cache folder and the queue of one batch.
 struct Bench {
-    dir: tempfile::TempDir,
-    cache: tempfile::TempDir,
+    /// The threads of a batch go on for a moment after its summary, and after it is dropped.
+    tools: Last<Tools>,
+    dir: TestFolder,
+    cache: TestFolder,
     events: Arc<EventQueue<Event>>,
     woken: Receiver<()>,
     seen: Vec<Event>,
-    mpv: Option<Arc<MpvLib>>,
 }
 
 impl Bench {
@@ -214,13 +216,19 @@ impl Bench {
         events.set_waker(move || {
             let _ = wake.send(());
         });
+        let cache = TestFolder::new();
+        let tools = Tools {
+            ffmpeg: None,
+            mpv,
+            cache_dir: cache.path().to_path_buf(),
+        };
         Bench {
-            dir: tempfile::tempdir().unwrap(),
-            cache: tempfile::tempdir().unwrap(),
+            tools: Last(Arc::new(tools)),
+            dir: TestFolder::new(),
+            cache,
             events,
             woken,
             seen: Vec::new(),
-            mpv,
         }
     }
 
@@ -242,11 +250,7 @@ impl Bench {
     }
 
     fn tools(&self) -> Arc<Tools> {
-        Arc::new(Tools {
-            ffmpeg: None,
-            mpv: self.mpv.clone(),
-            cache_dir: self.cache.path().to_path_buf(),
-        })
+        Arc::clone(&self.tools)
     }
 
     /// A batch with `workers` for pictures and songs, writing beside the sources.
@@ -868,8 +872,11 @@ fn a_journal_that_cannot_be_opened_fails_every_file() {
     let mut bench = Bench::new(None);
     let files = bench.songs(&["a", "b"]);
     // The cache folder is a file.
-    let mut tools = bench.tools();
-    Arc::get_mut(&mut tools).unwrap().cache_dir = files[0].0.clone();
+    let tools = Arc::new(Tools {
+        ffmpeg: None,
+        mpv: None,
+        cache_dir: files[0].0.clone(),
+    });
     let _batch = Batch::start_with(
         Arc::new(Fake::default()),
         Limits::for_processors(4),
@@ -1301,6 +1308,8 @@ fn from_the_waker(body: impl Fn(&mut Option<Batch>) + Send + Sync + 'static) {
         assert!(summary.cancelled);
         assert_eq!(summary.left, 1);
         assert_eq!(bench.listing(), ["step.m4a"]);
+        // The waker, which the batch holds, holds the batch.
+        drop(lock(&batch).take());
     });
 }
 

@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::common::download::FetchError;
+use crate::common::test_folder::Last;
 use crate::speech::catalog::{
     HY_MT3_ACCURATE, HY_MT3_LIGHT, LEGACY_TRANSLATION_FILES, LLAMA_SERVER, UNPINNED_SIZE,
 };
@@ -139,7 +140,7 @@ fn wait_for_the_end(fake: &Fake) -> TOutcome {
 fn a_run_asks_downloads_translates_and_is_complete_the_next_time_without_an_engine() {
     let mut fake = Fake::new(italian);
     fake.engine = Resolution::Download(&LLAMA_SERVER);
-    let platform = Arc::new(fake);
+    let platform = Last(Arc::new(fake));
     let source = track(&platform, TWO_LINES);
     let cfg = config(&platform, source.clone(), 60.0);
     let handle = cfg.handle.clone();
@@ -448,7 +449,7 @@ fn a_panic_ends_the_run_like_a_failure() {
             panic!("a fault while the server runs");
         }
     });
-    let platform = Arc::new(fake);
+    let platform = Last(Arc::new(fake));
     let cfg = config(&platform, track(&platform, TWO_LINES), 60.0);
     let handle = cfg.handle.clone();
     spawn(Arc::clone(&platform), cfg).unwrap();

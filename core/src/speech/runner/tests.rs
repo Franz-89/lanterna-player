@@ -5,6 +5,7 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use super::*;
+use crate::common::test_folder::Last;
 use crate::speech::catalog::ModelChoice;
 use crate::speech::model_policy::{GIB, Gpu};
 use crate::speech::platform::fake::{Fake, Reply, hardware};
@@ -59,7 +60,9 @@ fn the_line_length_of_a_request_reaches_the_recognizer() {
     });
     let dirs = fake.dirs();
     let media = fake.film();
-    let mut runner = Runner::new(Arc::new(fake), dirs);
+    // The run goes on for a moment after its request.
+    let fake = Last(Arc::new(fake));
+    let mut runner = Runner::new(Arc::clone(&fake), dirs);
     let request = RecognitionRequest {
         session: 1,
         media,
@@ -109,21 +112,25 @@ fn a_partial_entry_is_found_with_its_percent() {
     assert_eq!(look(400.0), (true, 100, true));
 }
 
-/// A runner whose events come out of the channel, each with the thread that sent it.
-fn heard_runner() -> (Runner<Fake>, Receiver<(ThreadId, SpeechEvent)>, PathBuf) {
+/// A runner whose events come out of the channel, each with the thread that sent it. That thread
+/// ends a moment later: the [`Last`] waits for it.
+fn heard_runner() -> (Last<Fake>, Runner<Fake>, Receiver<(ThreadId, SpeechEvent)>) {
     let (sent, events) = std::sync::mpsc::channel();
     let mut fake = Fake::new(silent);
     fake.on_event = Box::new(move |event| {
         sent.send((std::thread::current().id(), event.clone()))
             .unwrap();
     });
-    let (dirs, dir) = (fake.dirs(), fake.dir.path().to_path_buf());
-    (Runner::new(Arc::new(fake), dirs), events, dir)
+    let dirs = fake.dirs();
+    let fake = Last(Arc::new(fake));
+    let runner = Runner::new(Arc::clone(&fake), dirs);
+    (fake, runner, events)
 }
 
 #[test]
 fn cues_are_read_off_the_calling_thread() {
-    let (runner, events, dir) = heard_runner();
+    let (fake, runner, events) = heard_runner();
+    let dir = fake.dir.path();
     let srt = dir.join("saved.srt");
     std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,500\n- Hi\n\n").unwrap();
     runner.read_cues(7, srt.clone());
@@ -142,11 +149,12 @@ fn cues_are_read_off_the_calling_thread() {
 
 #[test]
 fn an_unreadable_file_gives_no_cues() {
-    let (runner, events, dir) = heard_runner();
+    let (fake, runner, events) = heard_runner();
+    let dir = fake.dir.path();
     let broken = dir.join("broken.srt");
     std::fs::write(&broken, [0xff, 0x00, b'-', b'-', b'>', 0x80]).unwrap();
     // A file that is not there, a folder and a file that is no SRT.
-    let paths = [dir.join("gone.srt"), dir.clone(), broken];
+    let paths = [dir.join("gone.srt"), dir.to_path_buf(), broken];
     for (request, srt) in (0..).zip(paths) {
         runner.read_cues(request, srt.clone());
         let (_, event) = events.recv_timeout(Duration::from_secs(30)).unwrap();

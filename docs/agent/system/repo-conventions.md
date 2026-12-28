@@ -5,9 +5,9 @@ description: Feature-folder layout shared by core and the three apps, where test
 tags: [conventions, tests, samples, layout]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T22:58:57+01:00
-covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, tools/make-subtitle-sync-sample.py, core/.gitignore, tools/agent_docs.py]
-src_hash: 784f5a29ca34
+timestamp: 2026-12-28T11:55:45+01:00
+covers: [core/src/common/test_folder.rs, core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, tools/make-subtitle-sync-sample.py, core/.gitignore, tools/agent_docs.py]
+src_hash: fe844dd39fcd
 ---
 PURPOSE: One layout everywhere so a feature is found by the same name in core and in each app, tests sit next to the code they check, and every developer can regenerate the same synthetic media.
 ENTRY: `tools/make-samples.sh` (writes `samples/`); `core/tests/common/mod.rs` (helpers included by every test target); `core/tests/integration/main.rs` (single `integration` test target)
@@ -31,7 +31,9 @@ RULES:
 - Code, comments and commit messages are English; interface text goes through shared/i18n (see system/shared-generators).
 - Every PR keeps `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and the platform tests green (see system/release-ci).
 - Samples are never committed; synthetic ones must stay reproducible from the script. `split/gopro-tagged/` exercises a container title on the first part, and `split/gopro/` has distinct pictures with a 5 s thumbnail bucket in part two.
+- Test leaves nothing in the temporary folder: no `TempDir::keep`; unit test whose code goes on in threads it cannot join → `core/src/common/test_folder.rs`: `Last` waits until threads let go of shared `Arc`, `TestFolder` fails test when its folder stays.
 GOTCHAS:
+- `TempDir` ignores failed removal: file open on Windows, or thread that makes its folder again, leaves folder behind with test green. Struct fields drop in declaration order ⇒ what ends threads first, then `Last`, then folders.
 - Each test target compiles its own copy of `common/`: helpers may be unused in one target (`#![allow(dead_code)]`).
 - `agent_docs.py` normalizes CRLF to LF when hashing UTF-8 text. Binary assets are hashed byte for byte.
 - Cast tests use real loopback sockets; run them single-threaded.
