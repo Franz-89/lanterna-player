@@ -5,9 +5,9 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T13:42:21+01:00
+timestamp: 2026-12-28T13:45:20+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml, tools/site_bundle.py, tools/site_news.py, tools/test_site_news.py, tools/site_model.py]
-src_hash: c2ddd3583d10
+src_hash: de80cfcb7b73
 ---
 PURPOSE: public face of Lanterna: a landing page with the tour video, a section per strength (360° camera files, 3D models, photos, file conversion, subtitles from speech, the text of audio files, casting, startup speed, playback features, Lanterna and VLC) and download cards for Windows, macOS and Linux, plus five detail pages (formats and cameras; Lanterna and VLC; the command line; What's new, built from the release notes; the privacy policy). The same deploy serves Lanterna's signed Flatpak repository under `/flatpak`. The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
