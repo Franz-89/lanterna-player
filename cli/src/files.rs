@@ -1,6 +1,6 @@
 //! The files a command works on, from what was written after it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -136,14 +136,32 @@ pub(crate) fn given(paths: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
     list(&written(paths))
 }
 
+/// Where the disk says `path` is, past links, `..` and the case of the letters: what tells that
+/// two ways of writing are one file.
+fn same(path: &Path) -> PathBuf {
+    fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// `given` without what is written a second time, however it is written; folders stay folders.
+pub(crate) fn once(given: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    given
+        .into_iter()
+        .filter(|path| seen.insert(same(path)))
+        .collect()
+}
+
 /// The files of `given`: a folder stands for the files directly in it that can be converted, in
-/// name order, without the hidden ones and the clips of Live Photos. A file is listed once.
+/// name order, without the hidden ones and the clips of Live Photos. A file is listed once, however
+/// it is written, and keeps the way it was written first.
 pub fn list(given: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
     let mut listed: Vec<Listed> = Vec::new();
     let mut at: HashMap<PathBuf, usize> = HashMap::new();
     let mut missing = Vec::new();
     let mut add = |path: PathBuf, named: bool| {
-        let whole = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
+        let whole = same(&path);
         match at.get(&whole) {
             Some(&i) => listed[i].named |= named,
             None => {

@@ -12,6 +12,7 @@
 
 use std::ffi::CString;
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, OnceLock};
@@ -57,6 +58,19 @@ fn watchdog_script(parent: u32, child: u32, start: &str) -> String {
     )
 }
 
+/// Runs `script` in a group of its own: Ctrl+C in a terminal, or closing it, signals the group of
+/// the program, and the watchdog is there for when the program has gone.
+fn watchdog(script: &str) -> io::Result<Child> {
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+}
+
 /// Makes a child end with Lanterna, so that a crash or a forced quit cannot leave a server behind. macOS has no "die with the parent" flag: a small watchdog shell, detached from the
 /// app, kills the child as soon as Lanterna is gone.
 fn die_with_parent(child: &Child) {
@@ -65,21 +79,14 @@ fn die_with_parent(child: &Child) {
         return;
     };
     let script = watchdog_script(std::process::id(), child.id(), &start);
-    let _ = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|mut watchdog| {
-            // Reaped once it ends; it only ends after the child or Lanterna is gone.
-            let _ = std::thread::Builder::new()
-                .name("lanterna-speech-watchdog".into())
-                .spawn(move || {
-                    let _ = watchdog.wait();
-                });
-        });
+    let _ = watchdog(&script).map(|mut watchdog| {
+        // Reaped once it ends; it only ends after the child or Lanterna is gone.
+        let _ = std::thread::Builder::new()
+            .name("lanterna-speech-watchdog".into())
+            .spawn(move || {
+                let _ = watchdog.wait();
+            });
+    });
 }
 
 /// Starts a server that ends with the program, a crash of it included. The variables of the launch

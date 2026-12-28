@@ -45,14 +45,12 @@ pub fn run(args: &args::Convert, host: &Host, out: &mut Output, stop: &AtomicBoo
         .as_deref()
         .and_then(|folder| std::path::absolute(folder).ok());
     if let Some(refusal) = chosen.as_deref().and_then(|f| sandbox::refusal([f])) {
-        out.message(&refusal.message);
-        return FAILED;
+        return nothing_made(out, listed.len(), "sandbox", &refusal.message);
     }
     let destination = match destination(args.out.as_deref()) {
         Ok(destination) => destination,
         Err(e) => {
-            out.message(&format!("lanterna: {e}"));
-            return FAILED;
+            return nothing_made(out, listed.len(), "out_folder", &e);
         }
     };
     let files = sort_out(listed, args.to);
@@ -139,6 +137,22 @@ impl Denied {
             self.told = true;
         }
     }
+}
+
+/// Ends a command that could not start on any of its `left` files, for one reason of its own.
+fn nothing_made(out: &mut Output, left: usize, reason: &str, message: &str) -> i32 {
+    // The words of the sandbox come with the name already.
+    let message = message.strip_prefix("lanterna: ").unwrap_or(message);
+    out.message(&format!("lanterna: {message}"));
+    out.document(&json!({
+        "made": [],
+        "skipped": 0,
+        "failed": [{"source": null, "reason": reason, "message": message}],
+        "lost": [],
+        "left": left,
+        "cancelled": false,
+    }));
+    FAILED
 }
 
 /// Where the new files go, the folder asked for made if it is not there.

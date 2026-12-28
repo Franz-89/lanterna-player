@@ -92,12 +92,8 @@ fn command_host() -> lanterna_cli::Host {
     lanterna_cli::Host {
         libmpv: startup::libmpv_path(),
         ffmpeg: cast::find_ffmpeg(),
-        open: Box::new(|files| {
-            std::process::Command::new(std::env::current_exe()?)
-                .args(files)
-                .spawn()
-                .map(drop)
-        }),
+        // Never asked: only a command comes here, and files are opened by the app itself.
+        open: Box::new(|_| Err(std::io::ErrorKind::Unsupported.into())),
     }
 }
 

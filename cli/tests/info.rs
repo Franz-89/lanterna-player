@@ -437,3 +437,39 @@ fn what_cannot_be_described_is_told_and_the_rest_is_described() {
         assert_eq!(gone.stdout, b"");
     });
 }
+
+/// As a terminal does on Ctrl+C, while the command is held by a pipe nobody reads.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_between_files_and_leaves_one_document() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    let scratch = tempfile::tempdir().unwrap();
+    // Each folder is a line on standard error: far more than a pipe holds.
+    let folders = 5000;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lanterna-cli"));
+    command
+        .args(["info", "--json"])
+        .args(std::iter::repeat_n(".", folders))
+        .current_dir(scratch.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut said = BufReader::new(child.stderr.take().unwrap());
+    let mut first = String::new();
+    said.read_line(&mut first).unwrap();
+    let pid = child.id().to_string();
+    let killed = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+    assert!(killed.success());
+    std::thread::sleep(Duration::from_millis(300));
+    said.read_to_string(&mut first).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    let document: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed = document["failed"].as_array().unwrap().len();
+    assert!(failed > 0 && failed < folders, "{failed}");
+    assert_eq!(document["files"], json!([]));
+}

@@ -392,6 +392,17 @@ modules:
           - video
           - site
           - macos
-          - windows
+          # Everything of the Windows app but windows/kit: the command line (cli/) depends on it on Windows,
+          # and cargo reads every path dependency in the lock file, whatever it builds for.
+          - windows/.gitignore
+          - windows/Cargo.toml
+          - windows/assets
+          - windows/build.rs
+          - windows/installer
+          - windows/lanterna.manifest
+          - windows/lanterna.rc
+          - windows/setup
+          - windows/src
+          - windows/tools
           - .flatpak-builder
       - cargo-sources.json
