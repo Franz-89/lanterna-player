@@ -458,6 +458,13 @@ fn ctrl_c_stops_between_files_and_leaves_one_document() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
+    // Read all along: the document can be more than a pipe holds, and the command would wait for a
+    // reader while the test waits for the command.
+    let mut document = child.stdout.take().unwrap();
+    let document = std::thread::spawn(move || {
+        let mut text = String::new();
+        document.read_to_string(&mut text).map(|_| text)
+    });
     let mut said = BufReader::new(child.stderr.take().unwrap());
     let mut first = String::new();
     said.read_line(&mut first).unwrap();
@@ -466,9 +473,9 @@ fn ctrl_c_stops_between_files_and_leaves_one_document() {
     assert!(killed.success());
     std::thread::sleep(Duration::from_millis(300));
     said.read_to_string(&mut first).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(130), "{out:?}");
-    let document: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    let document = document.join().unwrap().unwrap();
+    let document: Value = serde_json::from_str(&document).unwrap();
     let failed = document["failed"].as_array().unwrap().len();
     assert!(failed > 0 && failed < folders, "{failed}");
     assert_eq!(document["files"], json!([]));
