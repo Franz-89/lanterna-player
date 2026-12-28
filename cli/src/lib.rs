@@ -13,6 +13,7 @@ pub mod convert;
 pub mod dirs;
 pub mod files;
 mod info;
+mod mpv;
 mod open;
 pub mod output;
 mod running;
