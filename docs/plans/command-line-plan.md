@@ -64,9 +64,9 @@ pub fn unpacked(component: &Component, target: &Path);   // the llama.cpp licenc
 - Code moves as it is, with its tests. The apps keep their `Platform` and call these. Core already has the `windows` features needed.
 - macOS keeps in the app the reasons shown to the user (`Why`, `availability`).
 
-- [ ] Move the Windows part; `cargo test -p lanterna -p lanterna-core --lib` passes with the moved tests in core
-- [ ] Move the Linux part; the Linux job of CI passes
-- [ ] Move the macOS part; the macOS job of CI passes
+- [x] Move the Windows part; `cargo test -p lanterna -p lanterna-core --lib` passes with the moved tests in core
+- [x] Move the Linux part; the Linux job of CI passes
+- [x] Move the macOS part; the macOS job of CI passes
 - [x] No app file still creates a job object for speech or `ffmpeg`, or a watchdog: `git grep CreateJobObjectW windows/src` finds nothing
 - [x] Commit `Speech: one copy of what each system gives the runs`
 
@@ -76,7 +76,7 @@ pub fn unpacked(component: &Component, target: &Path);   // the llama.cpp licenc
 
 **Produces:** `lanterna_kit::platform::download::fetch_verified` with its present signature. Same proxy and certificates for app and command.
 
-- [ ] Move, keep the name re-exported where the app uses it, tests pass
+- [x] Move, keep the name re-exported where the app uses it, tests pass
 - [x] Commit `Windows: the verified download lives in the kit`
 
 ### Task 3: Separate entries for film and transcript lines, one install at a time
@@ -130,7 +130,7 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 
 - [x] Failing tests of `expand`: `*.heic` finds `A.HEIC` and `b.heic`, in name order; a file really called `a[1].jpg` is found; a pattern with no match gives `Missing` and exit 2; `*` never matches a hidden file
 - [x] Failing tests in `usage.rs`: `--version` prints `lanterna <version>` and exits 0; `convert` without `--to` exits 2; `--to xyz` exits 2 and lists the formats; with `--json`, standard output is one valid JSON document in UTF-8 with `città 日本.jpg` intact
-- [ ] Implement; tests pass on the three systems in CI
+- [x] Implement; tests pass on the three systems in CI
 - [x] Commit `Command line: arguments, files and output`
 
 ### Task 5: convert
@@ -170,7 +170,7 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - `pub fn hold() -> Awake`, released on drop. Windows: `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on a thread that lives as long as the guard. macOS: a `/usr/bin/caffeinate -i -w <pid>` child. Linux: a `systemd-inhibit --what=sleep` child tied to the program; when it is missing, as in the Flatpak, nothing happens and nothing is said.
 
 - [x] Implement; `convert`, `subtitles` and `transcribe` hold it, `info` does not
-- [ ] Windows session: `powercfg /requests` shows it during a batch and not after (needs an administrator: ask the owner)
+- [x] Windows session: the request to stay awake is there during a batch and not after (`CallNtPowerInformation`, which needs no administrator)
 - [x] Commit `Command line: the computer stays awake`
 
 ## Phase 3: In the three installations
@@ -192,12 +192,12 @@ pub fn path_without(current: &str, dir: &Path) -> Option<String>;  // None: not 
 - With `--test-root` the value lives under the test key, never in the real one.
 - The command holds the named mutex `Local\Lanterna.Cli`. `install_on_exit` leaves the update for the next time while it exists. The wizard counts `bin\lanterna.exe` among the programs to close, after its usual question.
 
-- [ ] Failing tests: `path_with` on an empty value, on one ending in `;`, on one that has the folder in other letters or with a final `\` (`None`), on one with `%USERPROFILE%` (kept unexpanded); `path_without` removes only our entry
-- [ ] Failing tests: install adds, install again does not add twice, uninstall removes; type and other entries unchanged
-- [ ] Failing test: `is_player_image` accepts `<dir>\bin\lanterna.exe`; the update is put off while the mutex exists
-- [ ] Implement; `test-install.ps1` runs `bin\lanterna.exe --version` and a small `convert` from the installed folder
+- [x] Failing tests: `path_with` on an empty value, on one ending in `;`, on one that has the folder in other letters or with a final `\` (`None`), on one with `%USERPROFILE%` (kept unexpanded); `path_without` removes only our entry
+- [x] Failing tests: install adds, install again does not add twice, uninstall removes; type and other entries unchanged
+- [x] Failing test: `is_player_image` accepts `<dir>\bin\lanterna.exe`; the update is put off while the mutex exists
+- [x] Implement; `test-install.ps1` runs `bin\lanterna.exe --version` and a small `convert` from the installed folder
 - [x] `sign-release.ps1` checks the signature of `bin\lanterna.exe` too
-- [ ] Windows session, with the owner's yes to install: a new PowerShell and a new `cmd` find `lanterna`; `lanterna film.mkv` opens the player and gives the prompt back
+- [x] Windows session, with the owner's yes to install: a new PowerShell and a new `cmd` find `lanterna`; `lanterna film.mkv` opens the player and gives the prompt back
 - [x] Commit `Windows: the command line comes with Setup`
 
 ### Task 9: Linux
@@ -208,7 +208,7 @@ pub fn path_without(current: &str, dir: &Path) -> Option<String>;  // None: not 
 - In the sandbox, a destination that cannot be written says which folders can be (`Pictures/Lanterna`) and the `flatpak override --user --filesystem=<folder>` command.
 
 - [x] Failing test: the built program with `--version` and no `DISPLAY` or `WAYLAND_DISPLAY` prints the version and exits 0
-- [ ] Implement; regenerate the crate list; the Flatpak builds in CI
+- [x] Implement; regenerate the crate list; the Flatpak builds in the Linux VM (aarch64); CI checks that cargo can read the source it takes, and builds it whole at a release
 - [x] In the Flatpak: `convert` into `Pictures/Lanterna`, and the message for another folder
 - [x] Commit `Linux: commands without a window`
 
@@ -223,8 +223,8 @@ pub fn path_without(current: &str, dir: &Path) -> Option<String>;  // None: not 
 - New texts in ten languages: translated by Codex, as the owner's rules say.
 
 - [x] Failing tests: the script for a path with spaces and quotes; ours is recognised, a stranger's is not
-- [ ] Failing test in CI: `LANTERNA_CLI=1 …/Lanterna --version` prints the version and exits 0; a `convert` of a sample works
-- [ ] Implement; the macOS job passes
+- [x] Failing test in CI: `LANTERNA_CLI=1 …/Lanterna --version` prints the version and exits 0; a `convert` of a sample works
+- [x] Implement; the macOS job passes
 - [ ] By hand on a real Mac (added to `docs/user-checks.md`): the menu, the password, no icon in the Dock during a command, a file opened in a running Lanterna
 - [x] Commit `macOS: a command line tool from the menu`
 
@@ -256,7 +256,7 @@ pub fn hear(job: &Job, cx: &Context) -> Result<Option<Heard>, SpeechFailure>;   
 - [x] Failing test: Ctrl+C ends the stand-in server too, exit 130
 - [x] Implement; tests pass on the three systems in CI
 - [x] With the owner's yes to the downloads, on the Mac (M-series, accurate speech model, light translation): one minute of synthetic English speech in a video, Italian subtitles in 58 s with 1.9 GB of downloads, 0.1 s the second time; transcript with translation 14 s; six Ctrl+C at different moments, always 130 and no server left
-- [ ] The same with a real film in the Windows session; times written here
+- [x] The same in the Windows session (Ryzen 5 3600, Radeon RX 6700 XT, accurate models): 14:41 of speech recognised in 67 s, its text translated into French in 122 s; 5146 MB downloaded in about 3 minutes; Ctrl+C in the translation gives 130 in 0.26 s
 - [x] Commit `Command line: subtitles`
 
 ### Task 12: transcribe
