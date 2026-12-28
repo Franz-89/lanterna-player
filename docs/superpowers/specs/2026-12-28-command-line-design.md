@@ -47,7 +47,7 @@ Common options: `--json` (one JSON document on standard output at the end), `--q
 - Ctrl+C stops the work, removes what is half written and exits with 130; a second one exits at once.
 - Exit codes: 0 everything done (files already in that format count as done), 1 something failed, 2 wrong usage, 130 stopped.
 - Downloads: the question with names and sizes is asked on the terminal. Without a terminal and without `--yes` nothing is downloaded, the sizes are printed and the exit code is 1. An old model is never deleted from the command line.
-- Settings of the app are read (speech model, translation model) and never written: two programs rewriting `settings.json` would lose each other's changes. What the command line measures goes in a file of its own.
+- Settings of the app are read (speech model, translation model) and never written: two programs rewriting `settings.toml` would lose each other's changes. What the command line measures goes in a file of its own.
 - All output is in English.
 - Wildcards (`*.heic`) work in every shell: PowerShell and `cmd` pass them as they are, so the program expands them on Windows.
 - The PC does not go to sleep while a command works, where the system allows it.

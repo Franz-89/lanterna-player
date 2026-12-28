@@ -1,5 +1,5 @@
 use super::*;
-use crate::speech::gpu::hardware_from;
+use lanterna_core::speech::host::hardware_from;
 
 #[test]
 fn a_16_gb_apple_mac_runs_both_models() {

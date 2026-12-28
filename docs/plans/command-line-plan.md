@@ -13,13 +13,13 @@
 ## Global Constraints
 
 - One branch and one pull request to `initial-development` per phase (see Who does what); never `main`.
-- No worktrees. No change to the user's local data: tests use `--profile-dir` and temporary folders.
+- All work happens in a separate worktree (the main checkout holds the owner's uncommitted files). No change to the user's local data: tests use `--profile-dir` and temporary folders.
 - `cli/` belongs to the root workspace, package `lanterna-cli`, same version as the other crates.
 - Results go to standard output, everything else to standard error. English only.
 - Transcripts and translations are only ever saved as files, never printed; standard output lists the files made.
 - Exit codes: 0 done, 1 something failed, 2 wrong usage, 130 stopped.
 - Originals are only read; no existing file is replaced.
-- `settings.json` is read, never written.
+- `settings.toml` is read, never written.
 - Every task updates its agent cards and runs `python3 tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github cli`.
 - No real model download without the owner's yes: speech is tested with the stand-in servers of the present tests.
 
@@ -30,7 +30,7 @@
 - Branches: `initial-development-command-line` holds the design and this plan. From it `initial-development-command-line-step1-core`, then `-step2-convert-info`, `-step3-installers`, `-step4-speech`, `-step5-docs`, each from the one before, so that nobody waits for a merge.
 - The pull request of a phase is opened as a draft at its first commit, for CI. When CI is green it stops being a draft and gets a comment that starts with **Ready for Windows**: the commit, what to run, what is expected, what is known to be missing.
 - The Windows session answers with **Windows: passed** or **Windows: failed** and, for each failure, the command, the output and what was expected. The Mac session fixes on the branch of that phase and brings the fix into the later ones with a merge.
-- Merging is up to the owner.
+- The Mac session merges into `initial-development`, in order, when CI is green and the Windows session has answered; never into `main`.
 - A box is checked by the Mac session, the ones done by hand on Windows only after the answer in the pull request.
 
 ## Review Focus
@@ -67,8 +67,8 @@ pub fn unpacked(component: &Component, target: &Path);   // the llama.cpp licenc
 - [ ] Move the Windows part; `cargo test -p lanterna -p lanterna-core --lib` passes with the moved tests in core
 - [ ] Move the Linux part; the Linux job of CI passes
 - [ ] Move the macOS part; the macOS job of CI passes
-- [ ] No app file still creates a job object for speech or `ffmpeg`, or a watchdog: `git grep CreateJobObjectW windows/src` finds nothing
-- [ ] Commit `Speech: one copy of what each system gives the runs`
+- [x] No app file still creates a job object for speech or `ffmpeg`, or a watchdog: `git grep CreateJobObjectW windows/src` finds nothing
+- [x] Commit `Speech: one copy of what each system gives the runs`
 
 ### Task 2: WinHTTP download usable outside the player
 

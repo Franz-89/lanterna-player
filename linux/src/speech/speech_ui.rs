@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gtk::glib;
 use lanterna_core::media::address;
 use lanterna_core::speech::catalog;
+use lanterna_core::speech::host;
 use lanterna_core::speech::model_policy;
 use lanterna_core::speech::runner::Runner;
 use lanterna_core::subtitles::controller::{
@@ -31,9 +32,7 @@ use crate::menus::{SpeechMenu, SpeechRun, TranslateMenu, TranslateRun};
 use crate::panels::settings::ModelsView;
 use crate::speech::logic;
 use crate::speech::platform::LinuxPlatform;
-use crate::speech::{
-    self, Dirs, Events, Phase, Question, SpeechEvent, TPhase, TranslateEvent, gpu,
-};
+use crate::speech::{self, Dirs, Events, Phase, Question, SpeechEvent, TPhase, TranslateEvent};
 use crate::theme;
 
 mod indicator;
@@ -447,7 +446,7 @@ impl Inner {
         );
         ModelsView::from_hardware(
             speech.controller.hardware().cloned(),
-            gpu::available_ram(),
+            host::available_ram(),
             check,
         )
         .with_calibrating(speech.controller.calibrating())

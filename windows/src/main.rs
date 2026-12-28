@@ -161,7 +161,7 @@ fn main() {
         None => default_dirs(),
     };
     logging::init(dirs.data_dir.clone(), args.verbose);
-    crate::cast::install_ffmpeg_job();
+    lanterna_core::speech::host::tie_children();
     let language = util::os_language();
     let settings = Settings::load_with_language(&dirs.config_dir, language.as_deref())
         .unwrap_or_else(|e| {

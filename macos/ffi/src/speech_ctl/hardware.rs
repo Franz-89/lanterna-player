@@ -4,9 +4,10 @@
 
 use lanterna_core::speech::TranslationModel;
 
-use crate::speech::gpu::{self, GIB, Hardware};
 use crate::speech::logic::Gpu;
 use crate::speech::models::{self, Capacity, Why};
+use lanterna_core::speech::host;
+use lanterna_core::speech::model_policy::{GIB, Hardware};
 
 /// Whether a translation model can run on this Mac, and if not why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -75,7 +76,7 @@ fn state_for(hw: &Hardware) -> HardwareState {
 /// This Mac, as the settings panel shows it. Read once per session.
 #[uniffi::export]
 pub fn hardware_state() -> HardwareState {
-    state_for(&gpu::hardware())
+    state_for(&host::hardware().hardware)
 }
 
 #[cfg(test)]

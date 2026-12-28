@@ -1,8 +1,9 @@
 use super::*;
-use lanterna_core::speech::process::{ManagedChild, ServerLaunch};
-use lanterna_core::speech::run::Handle;
+use crate::speech::model_policy::{Capacity, CpuState, Gpu, Placement, Plan, choose_translation};
+use crate::speech::process::ManagedChild;
+use crate::speech::run::Handle;
+use crate::speech::{TranslationChoice, TranslationModel, catalog};
 use std::ffi::OsString;
-use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -110,4 +111,86 @@ fn a_started_server_sees_the_given_environment() {
     };
     assert_eq!(value("GGML_VK_VISIBLE_DEVICES"), Some("1"));
     assert_ne!(value("SystemRoot"), None, "the rest is inherited");
+}
+
+#[test]
+fn the_processor_facts_are_read() {
+    let cpu = probe_cpu();
+    assert!(cpu.logical >= 1 && cpu.ram_total > 0 && !cpu.name.is_empty());
+    let free = available_ram();
+    assert!(free > 0 && free <= cpu.ram_total);
+}
+
+#[test]
+fn reading_the_hardware_never_panics_and_is_stable() {
+    let first = hardware();
+    if first.definitive {
+        assert_eq!(first, hardware());
+    }
+    assert_eq!(first.hardware.cpu, probe_cpu());
+}
+
+#[test]
+fn the_llama_licence_is_written_unless_the_archive_has_one() {
+    assert!(LLAMA_CPP_LICENCE.starts_with("MIT License"));
+    let dir = tempfile::tempdir().unwrap();
+    let licence = dir.path().join("LICENSE");
+    unpacked(&catalog::WHISPER_RUNTIME, dir.path());
+    assert!(!licence.exists(), "only llama.cpp's archive lacks it");
+    unpacked(&catalog::LLAMA_SERVER, dir.path());
+    assert_eq!(
+        std::fs::read_to_string(&licence).unwrap(),
+        LLAMA_CPP_LICENCE
+    );
+    std::fs::write(&licence, "own").unwrap();
+    unpacked(&catalog::LLAMA_SERVER, dir.path());
+    assert_eq!(std::fs::read_to_string(&licence).unwrap(), "own");
+}
+
+#[test]
+fn a_zip_is_unpacked_and_a_broken_one_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, out) = (dir.path().join("in"), dir.path().join("out"));
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(source.join("whisper.dll"), b"dll").unwrap();
+    let zip = dir.path().join("pack.zip");
+    let packed = tar()
+        .args(["-a", "-c", "-f"])
+        .arg(&zip)
+        .arg("-C")
+        .arg(&source)
+        .arg("whisper.dll")
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    unpack(&zip, &out).unwrap();
+    assert_eq!(std::fs::read(out.join("whisper.dll")).unwrap(), b"dll");
+    std::fs::write(&zip, b"this is not a zip").unwrap();
+    assert!(unpack(&zip, &out).is_err());
+}
+
+/// This system lets the light translation model run on the processor; the accurate one always needs a card.
+#[test]
+fn the_translation_falls_back_to_the_processor() {
+    let policy = TRANSLATION_POLICY;
+    let no_card = |cpu| Capacity {
+        gpu: Gpu::None,
+        vram: 0,
+        cpu,
+    };
+    for choice in [TranslationChoice::Auto, TranslationChoice::Accurate] {
+        assert_eq!(
+            choose_translation(choice, &no_card(CpuState::Passed), policy),
+            Some(Plan {
+                model: TranslationModel::Light,
+                placement: Placement::Cpu
+            })
+        );
+    }
+    let slow = no_card(CpuState::TooSlow);
+    assert_eq!(
+        choose_translation(TranslationChoice::Auto, &slow, policy),
+        None
+    );
 }
