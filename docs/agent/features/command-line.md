@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:49:05+01:00
+timestamp: 2026-12-28T13:08:20+01:00
 covers: [cli/**]
-src_hash: c0936c2d97ec
+src_hash: feae69b7168c
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`)
@@ -22,11 +22,12 @@ DATA:
 - `settings.toml` is only read (`Settings::load_without_writing`)
 CONTRACT:
 - `Host { libmpv, ffmpeg, open }`; the exit codes `DONE`, `FAILED`, `USAGE`, `STOPPED`
-- `files::given`: what every command takes its files with, `expand` (patterns, Windows) then `list` (folders through `convert::folder_files`)
+- `files::given`: what every command takes its files with, `expand` (patterns, Windows) then `list` (folders through `convert::folder_files`; a file is listed once, by `canonicalize`)
 - `awake::hold()`: a guard a long command keeps (`caffeinate`, `systemd-inhibit`, `SetThreadExecutionState`)
 - `words::text/count/of_one_file`: the English texts of `shared/i18n/en.toml`, by the ids of `panels::failure_id` and `loss_id`
 - `convert` output: the new files, one per line, in their folder as written; failures, losses and a last line on standard error
 - `convert --json`: `made`, `skipped` (already in the format, or of another kind in a folder), `failed` (`source`, `reason`, `message`), `lost` (`source`, `what`, `message`), `left`, `cancelled`; paths absolute
+- `--json`: with exit code 0, 1 or 130 standard output always carries one document, whatever failed; a failure of the command as a whole (`--out` that cannot be made) is in `failed` with `source` null. Usage errors (2) are text only
 - `output::Output`: `line`/`path` (text results), `document` (`--json`), `progress`, `message`
 - `stop::on_ctrl_c()` the flag a long command looks at
 - The program takes `LANTERNA_MPV_DLL` and `LANTERNA_FFMPEG`
@@ -35,6 +36,7 @@ RULES:
 - Results go to standard output, everything else to standard error; a closed pipe is no error
 - A missing file given to a command is wrong usage (exit 2); given to the player it is a failure (exit 1)
 - Originals are only read, no file is replaced, `settings.toml` is never written
+- Ctrl+C ends `info` between files (exit 130), its document holding what was read until then
 - A named file that cannot become the format is a failure; one found in a folder is left out
 - `convert` uses the app's conversion cache folder, so either removes what the other left half written
 - Few dependencies: the Linux and macOS apps link the library with their own lock files
