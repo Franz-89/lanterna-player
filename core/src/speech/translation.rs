@@ -20,6 +20,7 @@ use super::model_policy::{CALIBRATION_LINES, CalibrationOutcome, classify};
 use super::planner::{self, PlanRequest, done_ranges, gaps, merge_ranges};
 use super::process::IDLE_STOP_SECS;
 use super::request::{Completed, OnComplete};
+use super::sentences::{MAX_LINES, Sentences};
 use super::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use super::srt::Cue;
 use super::translate::{
@@ -152,6 +153,14 @@ struct Text {
     finished: bool,
 }
 
+impl Text {
+    /// The sentences cut off where the text ends for now: their rest is still being generated.
+    fn unfinished(&self, sentences: &Sentences, duration: f64) -> Vec<(f64, f64)> {
+        let covered = merge_ranges(self.covered.clone(), planner::GAP_EPS);
+        sentences.unfinished(&self.cues, &covered, duration)
+    }
+}
+
 fn read_source(config: &TranslationConfig, fixed: Option<&Vec<Cue>>) -> Text {
     match (config.source, fixed) {
         (TranslationSource::Generated { key }, _) => {
@@ -267,6 +276,7 @@ pub fn run_translation(
         covered: Vec::new(),
         finished: false,
     };
+    let mut sentences = Sentences::read(&text.cues);
     // How many redone stretches of the generated text this run has already dealt with.
     let mut redone_seen = config.feed.redone_len();
     emit(TranslationEvent::Phase(TranslationPhase::Translating));
@@ -299,13 +309,20 @@ pub fn run_translation(
         if version != text_version {
             text_version = version;
             text = read_source(config, fixed.as_ref());
+            sentences = Sentences::read(&text.cues);
         }
+        // Asked before the text is looked at: a generation that ends in between leaves the loop one more
+        // round, with nothing held back.
+        let growing = generated_key.is_some_and(|key| config.feed.active_for(key));
         let mut blocked = cache.covered().to_vec();
         blocked.extend(gaps(
             &merge_ranges(text.covered.clone(), planner::GAP_EPS),
             duration,
         ));
         blocked.extend(given_up.iter().copied());
+        if growing && !text.finished {
+            blocked.extend(text.unfinished(&sentences, duration));
+        }
         let blocked = merge_ranges(blocked, planner::GAP_EPS);
         let position = f64::from_bits(config.position.load(Ordering::SeqCst));
         let request = PlanRequest::new(position, duration, &blocked);
@@ -344,10 +361,7 @@ pub fn run_translation(
             // The generated text is ahead of the translation. While the generation goes on, wait for
             // more (the feed wakes this up when a chunk is added); when it has stopped and nothing new
             // came, everything there is has been translated.
-            if let Some(key) = generated_key
-                && !config.feed.active_for(key)
-                && config.feed.version() == text_version
-            {
+            if !growing && config.feed.version() == text_version {
                 log::info!(
                     "translate: caught up with the generated subtitles, which are not being generated now"
                 );
@@ -389,16 +403,16 @@ pub fn run_translation(
             }
             continue;
         }
-        let before: Vec<Cue> = {
-            let earlier: Vec<&Cue> = text
-                .cues
-                .iter()
-                .filter(|c| c.start < start - 0.01)
-                .collect();
-            earlier[earlier.len().saturating_sub(CONTEXT_LINES)..]
-                .iter()
-                .map(|c| (*c).clone())
-                .collect()
+        // The context, and the rest of a sentence that crosses a border of the stretch.
+        let (before, after) = {
+            let (first, last) = (inside[0].start, inside[inside.len() - 1].start);
+            let from = text.cues.iter().position(|c| c.start == first).unwrap_or(0);
+            let last = text.cues.iter().rposition(|c| c.start == last);
+            let to = last.map_or(text.cues.len(), |at| at + 1);
+            (
+                &text.cues[from.saturating_sub(MAX_LINES + CONTEXT_LINES)..from],
+                &text.cues[to..(to + MAX_LINES).min(text.cues.len())],
+            )
         };
         let client = match runtime.client() {
             Ok((client, started_new)) => {
@@ -414,26 +428,32 @@ pub fn run_translation(
         };
         began_translating.get_or_insert_with(|| runtime.now());
         let took = runtime.now();
-        let translated =
-            match client.translate_cues_detailed(&before, &inside, config.target_name, |_| {}) {
-                Ok(cues) => cues,
-                Err(_) if stopped() => return TranslationOutcome::Cancelled,
-                Err(e) => {
-                    let fail = translate_failure(&e);
-                    failures += 1;
-                    // The text of the error, never the answer of the service: it may repeat what was sent.
-                    log::warn!(
-                        "translate: request failed ({failures}): {}",
-                        describe_failure(&e)
-                    );
-                    if is_final(fail) || failures >= MAX_FAILURES {
-                        return TranslationOutcome::Failed(TranslationFailure::Service(fail));
-                    }
-                    runtime.request_failed();
-                    runtime.nap(config.stop, RETRY_PAUSE);
-                    continue;
+        let translated = match client.translate_cues_detailed(
+            &sentences,
+            before,
+            &inside,
+            after,
+            config.target_name,
+            |_| {},
+        ) {
+            Ok(cues) => cues,
+            Err(_) if stopped() => return TranslationOutcome::Cancelled,
+            Err(e) => {
+                let fail = translate_failure(&e);
+                failures += 1;
+                // The text of the error, never the answer of the service: it may repeat what was sent.
+                log::warn!(
+                    "translate: request failed ({failures}): {}",
+                    describe_failure(&e)
+                );
+                if is_final(fail) || failures >= MAX_FAILURES {
+                    return TranslationOutcome::Failed(TranslationFailure::Service(fail));
                 }
-            };
+                runtime.request_failed();
+                runtime.nap(config.stop, RETRY_PAUSE);
+                continue;
+            }
+        };
         failures = 0;
         lines += translated.len();
         log::debug!(

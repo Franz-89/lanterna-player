@@ -8,12 +8,16 @@ use serde_json::{Value, json};
 
 use super::SpeechError;
 use super::http::{HttpResponse, http_post_json, is_loopback_host, parse_url};
-use super::srt::Cue;
+use super::sentences::{Sentences, share_out};
+use super::srt::{Cue, same_text};
 
 /// Lines translated per request.
 pub const BATCH_LINES: usize = 10;
 /// Earlier lines shown to the model as context.
 pub const CONTEXT_LINES: usize = 2;
+/// Different lines may rightly have the same short answer ("Thanks" and "Thank you"). From this many
+/// bytes on (a few words, or as many Chinese characters) the same answer is a line given twice.
+const REPEAT_MIN_BYTES: usize = 20;
 
 /// Sends a JSON POST to a full URL.
 pub trait HttpTransport: Send + Sync {
@@ -171,6 +175,30 @@ fn check_single_answer(lines: &[String], answers: &[String]) -> Result<(), Speec
     Ok(())
 }
 
+/// The model gave to `line` the answer it gave to `other`: (line, answer) pairs.
+fn repeats(line: (&str, &str), other: (&str, &str)) -> bool {
+    line.1.len() >= REPEAT_MIN_BYTES && same_text(line.1, other.1) && !same_text(line.0, other.0)
+}
+
+/// A model that puts two lines together still gives as many as it was asked for, by saying one again:
+/// the count is right and the text is on the wrong lines.
+fn check_repeats(lines: &[String], answers: &[String]) -> Result<(), SpeechError> {
+    let pairs: Vec<(&str, &str)> = lines
+        .iter()
+        .zip(answers)
+        .map(|(l, a)| (l.as_str(), a.as_str()))
+        .collect();
+    for (i, &pair) in pairs.iter().enumerate() {
+        if pairs[..i].iter().any(|&earlier| repeats(pair, earlier)) {
+            return Err(SpeechError::BadBatch(format!(
+                "line {} repeats an earlier one",
+                i + 1
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The request body of one chat completion for the local server, with a token cap and low temperature.
 pub fn chat_body(model: &str, prompt: &str, max_tokens: u32) -> Vec<u8> {
     json!({
@@ -292,13 +320,15 @@ impl ChatClient {
         }
         let parsed = parse_batch(&reply.content, lines.len())?;
         check_single_answer(lines, &parsed)?;
+        check_repeats(lines, &parsed)?;
         Ok(parsed)
     }
 
     /// Translates the cues keeping their timings, in batches of [`BATCH_LINES`] with the two
-    /// previous original lines as context. A batch that does not map back is redone one line at a
-    /// time; a single line that still does not is kept as it was. Transport errors stop it.
-    /// `progress` gets the number of cues done so far.
+    /// previous original lines as context. A sentence cut over lines is translated whole and shared out
+    /// over them again (see [`super::sentences`]). A batch that does not map back is redone
+    /// one sentence at a time, then one line at a time; a line that still does not is kept as it was.
+    /// Transport errors stop it. `progress` gets the number of cues done so far.
     pub fn translate_cues(
         &self,
         cues: &[Cue],
@@ -317,8 +347,9 @@ impl ChatClient {
         target_name: &str,
         progress: impl FnMut(usize),
     ) -> Result<Vec<Cue>, SpeechError> {
+        let sentences = Sentences::read(&[before, cues].concat());
         Ok(self
-            .translate_cues_detailed(before, cues, target_name, progress)?
+            .translate_cues_detailed(&sentences, before, cues, &[], target_name, progress)?
             .into_iter()
             .map(|t| t.cue)
             .collect())
@@ -326,65 +357,116 @@ impl ChatClient {
 
     /// Like [`Self::translate_cues_after`], saying for each line whether it was translated: a line that the
     /// model could not give back even on its own keeps its text and has `done == false`, so that the caller
-    /// can try it again later instead of counting it as finished.
+    /// can try it again later instead of counting it as finished. `sentences` is how the whole text writes
+    /// its sentences; `after` are the lines that follow, read for the end of a sentence that begins in
+    /// `cues`, as `before` is for the beginning of one that ends there.
     pub fn translate_cues_detailed(
         &self,
+        sentences: &Sentences,
         before: &[Cue],
         cues: &[Cue],
+        after: &[Cue],
         target_name: &str,
         mut progress: impl FnMut(usize),
     ) -> Result<Vec<Translated>, SpeechError> {
-        let mut out: Vec<Translated> = Vec::with_capacity(cues.len());
-        let offset = before.len();
-        let all: Vec<&Cue> = before.iter().chain(cues).collect();
-        for (b, batch) in cues.chunks(BATCH_LINES).enumerate() {
-            let first = b * BATCH_LINES;
-            let context_of = |at: usize| -> Vec<String> {
-                let at = at + offset;
-                all[at.saturating_sub(CONTEXT_LINES)..at]
-                    .iter()
-                    .map(|c| c.text.clone())
-                    .collect()
-            };
-            let lines: Vec<String> = batch.iter().map(|c| c.text.clone()).collect();
-            let texts: Vec<(String, bool)> = match self.translate_batch(
-                &context_of(first),
-                &lines,
-                target_name,
-            ) {
-                Ok(texts) => texts.into_iter().map(|t| (t, true)).collect(),
+        let all = [before, cues, after].concat();
+        let ours = before.len()..before.len() + cues.len();
+        let context_of = |at: usize| -> Vec<String> {
+            all[at.saturating_sub(CONTEXT_LINES)..at]
+                .iter()
+                .map(|c| c.text.clone())
+                .collect()
+        };
+        let mut split = sentences.split(&all);
+        split.retain(|s| s.lines.start < ours.end && s.lines.end > ours.start);
+        // What was asked one at a time and the answers, to notice one that comes back for another line.
+        let mut given: Vec<(String, String)> = Vec::new();
+        let mut answers: Vec<Option<String>> = Vec::with_capacity(split.len());
+        for batch in split.chunks(BATCH_LINES) {
+            let texts: Vec<String> = batch.iter().map(|s| s.text.clone()).collect();
+            let first = batch[0].lines.start;
+            match self.translate_batch(&context_of(first), &texts, target_name) {
+                Ok(batch) => answers.extend(batch.into_iter().map(Some)),
                 Err(SpeechError::BadBatch(why)) => {
                     log::warn!(
-                        "translation batch at cue {first} did not match ({why}); going line by line"
+                        "translation batch at cue {first} did not match ({why}); going one by one"
                     );
-                    let mut texts = Vec::with_capacity(lines.len());
-                    for (i, line) in lines.iter().enumerate() {
-                        let one = self.translate_batch(
-                            &context_of(first + i),
-                            std::slice::from_ref(line),
+                    for sentence in batch {
+                        answers.push(self.translate_alone(
+                            &context_of(sentence.lines.start),
+                            &sentence.text,
                             target_name,
-                        );
-                        texts.push(match one {
-                            Ok(mut t) => (t.remove(0), true),
-                            Err(SpeechError::BadBatch(_)) => (line.clone(), false),
-                            Err(e) => return Err(e),
-                        });
+                            &mut given,
+                        )?);
                     }
-                    texts
                 }
                 Err(e) => return Err(e),
+            }
+            let next = split.get(answers.len()).map_or(ours.end, |s| s.lines.start);
+            progress(next.clamp(ours.start, ours.end) - ours.start);
+        }
+        // A sentence without an answer holds its place while the others are shared out.
+        let held: Vec<String> = split
+            .iter()
+            .zip(&answers)
+            .map(|(s, a)| a.as_ref().unwrap_or(&s.text).clone())
+            .collect();
+        let mut texts: Vec<Option<String>> = vec![None; all.len()];
+        for (line, text) in share_out(&all, &split, &held) {
+            texts[line] = text;
+        }
+        let mut whole_lines = vec![false; all.len()];
+        for (sentence, answer) in split.iter().zip(&answers) {
+            if answer.is_none() {
+                texts[sentence.lines.clone()].fill(None);
+                whole_lines[sentence.lines.start] = sentence.text == all[sentence.lines.start].text;
+            }
+        }
+        let mut out = Vec::with_capacity(cues.len());
+        for at in ours {
+            let line = &all[at];
+            let text = match texts[at].take() {
+                Some(text) => Some(text),
+                // It was asked for on its own already.
+                None if whole_lines[at] => None,
+                None => {
+                    self.translate_alone(&context_of(at), &line.text, target_name, &mut given)?
+                }
             };
-            out.extend(batch.iter().zip(texts).map(|(c, (text, done))| Translated {
-                cue: Cue {
-                    start: c.start,
-                    end: c.end,
-                    text,
-                },
-                done,
-            }));
-            progress(out.len());
+            out.push(Translated::of(line, text));
         }
         Ok(out)
+    }
+
+    /// One line in a request of its own; `None` when the answer cannot be used. Asked about a line that
+    /// means little alone, the model may answer with the text around it: an answer already `given` to
+    /// another line is asked for again without the context it was taken from.
+    fn translate_alone(
+        &self,
+        context: &[String],
+        line: &str,
+        target_name: &str,
+        given: &mut Vec<(String, String)>,
+    ) -> Result<Option<String>, SpeechError> {
+        let ask = |context: &[String]| match self.translate_batch(
+            context,
+            &[line.to_string()],
+            target_name,
+        ) {
+            Ok(mut answers) => Ok(Some(answers.remove(0))),
+            Err(SpeechError::BadBatch(_)) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let mut answer = ask(context)?;
+        if let Some(text) = &answer
+            && given.iter().any(|(l, a)| repeats((line, text), (l, a)))
+        {
+            answer = ask(&[])?;
+        }
+        if let Some(text) = &answer {
+            given.push((line.to_string(), text.clone()));
+        }
+        Ok(answer)
     }
 }
 
@@ -394,6 +476,16 @@ pub struct Translated {
     pub cue: Cue,
     /// The text is the translation; `false` when it is still the original.
     pub done: bool,
+}
+
+impl Translated {
+    /// `cue` with its translation, or as it was without one.
+    fn of(cue: &Cue, text: Option<String>) -> Self {
+        Self {
+            done: text.is_some(),
+            cue: Cue::new(cue.start, cue.end, text.unwrap_or_else(|| cue.text.clone())),
+        }
+    }
 }
 
 /// Why a translation request failed, in the terms the user needs: the on-screen message names it.

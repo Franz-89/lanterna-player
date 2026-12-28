@@ -111,7 +111,7 @@ pub fn write(cues: &[Cue]) -> String {
     out
 }
 
-fn same_text(a: &str, b: &str) -> bool {
+pub(super) fn same_text(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 

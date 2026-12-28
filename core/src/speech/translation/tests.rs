@@ -225,8 +225,12 @@ impl Setup {
                 )
             })
             .collect();
+        self.track(&cues)
+    }
+
+    fn track(&self, cues: &[Cue]) -> TrackSource {
         let path = self.dir.path().join("source.srt");
-        std::fs::write(&path, crate::speech::srt::write(&cues)).unwrap();
+        std::fs::write(&path, crate::speech::srt::write(cues)).unwrap();
         TrackSource::Srt(path)
     }
 
@@ -982,4 +986,112 @@ fn a_line_a_rounded_time_puts_on_a_stretch_border_is_translated_once() {
         .map(|c| c.text.clone())
         .collect();
     assert_eq!(texts, vec!["T:before".to_string(), "T:after".to_string()]);
+}
+
+#[test]
+fn a_sentence_that_crosses_two_stretches_is_whole_in_both() {
+    let setup = Setup::new();
+    let track = setup.track(&[
+        Cue::new(1.0, 3.0, "One."),
+        Cue::new(27.0, 29.5, "He had the sea"),
+        Cue::new(30.5, 33.0, "and the birds."),
+        Cue::new(34.0, 36.0, "Two."),
+    ]);
+    let config = setup.config(TranslationSource::Track(&track), 60.0);
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    let (outcome, _) = setup.run(&config, &mut runtime);
+    assert_eq!(outcome, TranslationOutcome::Complete);
+    assert_eq!(
+        service.all_lines(),
+        [
+            "One.",
+            "He had the sea and the birds.",
+            "He had the sea and the birds.",
+            "Two."
+        ]
+    );
+    let texts: Vec<String> = setup
+        .cache()
+        .cues()
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    assert_eq!(
+        texts,
+        ["T:One.", "T:He had the sea", "and the birds.", "T:Two."]
+    );
+}
+
+#[test]
+fn a_sentence_still_being_generated_waits_for_its_rest() {
+    let setup = Setup::new();
+    std::fs::create_dir_all(&setup.subtitles).unwrap();
+    let add = |range: (f64, f64), cues: Vec<Cue>| {
+        SubtitleCache::open(&setup.subtitles, "gen-key", &setup.media)
+            .add_chunk(range, cues)
+            .unwrap();
+    };
+    add(
+        (0.0, 30.0),
+        vec![
+            Cue::new(1.0, 3.0, "One."),
+            Cue::new(27.0, 30.0, "He had the sea"),
+        ],
+    );
+    let run = setup.feed.started();
+    setup.feed.entry(run, "gen-key");
+    let config = setup.config(TranslationSource::Generated { key: "gen-key" }, 60.0);
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    let mut told = false;
+    let outcome = run_translation(&config, &mut runtime, |e| {
+        if e == TranslationEvent::Phase(TranslationPhase::Waiting) && !told {
+            told = true;
+            add(
+                (30.0, 60.0),
+                vec![
+                    Cue::new(30.0, 33.0, "and the birds."),
+                    // Open where the generation stops: nothing more will come for it.
+                    Cue::new(57.0, 60.0, "Then"),
+                ],
+            );
+            setup.feed.grew();
+            setup.feed.ended(run);
+        }
+    });
+    assert!(told, "it waited");
+    assert_eq!(outcome, TranslationOutcome::Complete);
+    assert_eq!(
+        service.all_lines(),
+        ["One.", "He had the sea and the birds.", "Then"]
+    );
+}
+
+#[test]
+fn a_sentence_left_open_is_translated_as_it_is_when_the_generation_stops() {
+    let setup = Setup::new();
+    std::fs::create_dir_all(&setup.subtitles).unwrap();
+    SubtitleCache::open(&setup.subtitles, "gen-key", &setup.media)
+        .add_chunk(
+            (0.0, 30.0),
+            vec![
+                Cue::new(1.0, 3.0, "One."),
+                Cue::new(27.0, 30.0, "He had the sea"),
+            ],
+        )
+        .unwrap();
+    let run = setup.feed.started();
+    setup.feed.entry(run, "gen-key");
+    let config = setup.config(TranslationSource::Generated { key: "gen-key" }, 60.0);
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    let outcome = run_translation(&config, &mut runtime, |e| {
+        if e == TranslationEvent::Phase(TranslationPhase::Waiting) {
+            assert_eq!(service.all_lines(), ["One."]);
+            setup.feed.ended(run);
+        }
+    });
+    assert_eq!(outcome, TranslationOutcome::UpTo);
+    assert_eq!(service.all_lines(), ["One.", "He had the sea"]);
 }
