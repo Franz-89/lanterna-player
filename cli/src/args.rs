@@ -76,7 +76,8 @@ pub struct Convert {
     /// The quality, for the formats that lose something
     #[arg(long, default_value = "high", ignore_case = true, value_parser = quality_parser())]
     pub quality: Quality,
-    /// The longest side of a picture or video: original, 4k, 1080p, 720p or a number of pixels
+    /// The longest side of a picture or video, never made larger: original, 4k, 1080p, 720p or a
+    /// number of pixels
     #[arg(long, default_value = "original", value_parser = size)]
     pub size: Size,
     /// Write into this folder, not beside the originals

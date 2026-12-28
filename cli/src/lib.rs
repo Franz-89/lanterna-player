@@ -8,11 +8,13 @@ use std::path::PathBuf;
 use clap::Parser;
 
 pub mod args;
+pub mod convert;
 pub mod dirs;
 pub mod files;
 mod open;
 pub mod output;
 pub mod stop;
+mod words;
 
 /// Everything asked for was done.
 pub const DONE: i32 = 0;
@@ -58,7 +60,12 @@ pub fn run(args: Vec<OsString>, host: Host) -> i32 {
     }
     let program = std::iter::once(OsString::from("lanterna"));
     match args::Cli::try_parse_from(program.chain(args)) {
-        Ok(cli) => dispatch(cli.command),
+        Ok(cli) => {
+            // Before the first `ffmpeg`: it must not outlive the command.
+            #[cfg(windows)]
+            lanterna_core::speech::host::tie_children();
+            dispatch(cli.command, &host)
+        }
         // Help and version too, which go to standard output and are no failure.
         Err(e) => {
             let _ = e.print();
@@ -67,11 +74,12 @@ pub fn run(args: Vec<OsString>, host: Host) -> i32 {
     }
 }
 
-fn dispatch(command: args::Command) -> i32 {
+fn dispatch(command: args::Command, host: &Host) -> i32 {
     use args::Command;
     let mut out = output::Output::new(command.common().json, command.common().quiet);
     match command {
-        Command::Convert(_) | Command::Info(_) | Command::Subtitles(_) | Command::Transcribe(_) => {
+        Command::Convert(args) => convert::command(&args, host, &mut out),
+        Command::Info(_) | Command::Subtitles(_) | Command::Transcribe(_) => {
             out.message("lanterna: this command is not ready yet");
             FAILED
         }

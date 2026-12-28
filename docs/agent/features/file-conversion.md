@@ -5,13 +5,13 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T11:44:26+01:00
+timestamp: 2026-12-28T11:56:33+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/examples/convert_bench.rs, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**, core/examples/video_quality.rs]
-src_hash: d685afbead1e
+src_hash: 4ddedc9a9ba3
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), and a size for pictures and video, with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
-- `Capabilities::probe(ffmpeg)` → `Capabilities::formats(kind)`: what can be offered
+- `Capabilities::probe(ffmpeg)` → `Capabilities::formats(kind)`: what can be offered; `lacks(format)`: the encoders and muxer of a sound or video format that the build has not
 - `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice` (format, quality, size; `size_for(kind)`: `Original` where `Format::has_size(kind)` is false, which is all sound), `Choices` (`of(kind)`: the choice of a kind); `convert/size.rs`: `Size` (`Original`, `Uhd`, `FullHd`, `Hd`, `Custom(n)`), the longest side of the picture as seen: `longest`, `fit(size)` → the new width and height, `None` when nothing changes (never larger, proportions kept, no side 0); `STEPS`, `smaller`, `larger`, `custom` (what Custom moves over); `id`, `from_id` (Custom only with a value of `STEPS`). Plans, memory, limits and the writing use the size that `fit` gives; `Loss::Size` is a video that keeps its own
 - `ffmpeg_step(facts, choice, caps, ffmpeg, source)` → `Step` (the lane, the `ffmpeg` arguments and what goes on its standard input; a cover is taken out here): what the bench runs by hand, `None` for a file not converted, an error when its cover cannot be taken out. No arguments (`Step::args`) where a batch does more than one run, as for a video. It takes the default sound track and asks `ffmpeg` nothing about it, which a batch does; `kind_of(path)`: the kind of a file by its name, `None` when never converted
 - `input_formats()`: the openable kinds that can be converted, for the picker of files to add

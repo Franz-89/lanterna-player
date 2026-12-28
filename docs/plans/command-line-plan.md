@@ -145,10 +145,10 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - On Windows `speech::host::tie_children()` runs first.
 - JSON, from `Summary` as it is: `{"made":["<new file>"],"skipped":<count>,"failed":[{"source","reason","message"}],"lost":[{"source","what","message"}],"left":<count>,"cancelled":false}`; `reason` and `what` are the text ids.
 
-- [ ] Failing tests with real `ffmpeg` and libmpv: PNG to JPG beside the original; a second run gives `name (2).jpg`; `--out` is created; a named `.mp3` to `jpg` exits 1; the same file found in a folder is left out, counted, exit 0
-- [ ] Failing test: Ctrl+C (`stop` set from the test) during a batch leaves no `.converting.tmp`, no output and no `ffmpeg` child; exit 130
-- [ ] Implement; tests pass
-- [ ] Commit `Command line: convert`
+- [x] Failing tests with real `ffmpeg` and libmpv: PNG to JPG beside the original; a second run gives `name (2).jpg`; `--out` is created; a named `.mp3` to `jpg` exits 1; the same file found in a folder is left out, counted, exit 0
+- [x] Failing test: Ctrl+C (`stop` set from the test) during a batch leaves no `.converting.tmp`, no output and no `ffmpeg` child; exit 130
+- [x] Implement; tests pass
+- [x] Commit `Command line: convert`
 
 ### Task 6: info
 

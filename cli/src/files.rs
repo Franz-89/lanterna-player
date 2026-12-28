@@ -122,6 +122,14 @@ impl fmt::Display for Missing {
 
 impl std::error::Error for Missing {}
 
+/// The files a command is given: [`list`], after [`expand`] where the shells pass a pattern as
+/// it is.
+pub(crate) fn given(paths: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
+    #[cfg(windows)]
+    let paths = &expand(paths);
+    list(paths)
+}
+
 /// The files of `given`: a folder stands for the files directly in it that can be converted, in
 /// name order, without the hidden ones and the clips of Live Photos. A file is listed once.
 pub fn list(given: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
