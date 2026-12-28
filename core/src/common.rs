@@ -28,6 +28,8 @@ pub mod resume;
 pub(crate) mod srt_file;
 /// The layout of the start screen with the recent files.
 pub mod start_screen;
+#[cfg(test)]
+pub(crate) mod test_folder;
 pub mod text;
 pub mod time_format;
 pub(crate) mod util;

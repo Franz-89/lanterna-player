@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::common::test_folder::Last;
 use crate::speech::platform::fake::{Behaviour, Fake, Reply};
 use crate::speech::{SubtitleCache, cache_key_for_file};
 use crate::subtitles::controller as film;
@@ -14,9 +15,10 @@ use crate::{Track, TrackKind};
 
 /// Both controllers of a window and the runner they share.
 struct Window {
-    fake: Arc<Fake>,
     events: Receiver<SpeechEvent>,
     driver: Driver<Fake>,
+    /// Dropped after the driver, once the threads that it started have ended.
+    fake: Last<Fake>,
     film: film::Controller,
     song: Controller,
     settings: Settings,
@@ -32,7 +34,7 @@ impl Window {
             let _ = sent.send(event.clone());
         });
         let dirs = fake.dirs();
-        let fake = Arc::new(fake);
+        let fake = Last(Arc::new(fake));
         let settings = Settings {
             subtitle_languages: vec!["it".into()],
             translate_never_ask: true,

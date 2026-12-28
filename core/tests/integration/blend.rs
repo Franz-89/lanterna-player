@@ -2,7 +2,6 @@
 //! once, the file that is open stays open, and another file, or the end of the player, stops Blender.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -41,29 +40,13 @@ fn triangle_glb() -> Vec<u8> {
     glb
 }
 
+#[path = "../common/fake_blender.rs"]
+mod stand_in;
+
 /// A program that behaves as the first line of its input file says (`tests/fixtures/model3d/fake_blender.rs`).
 fn fake_blender() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("lanterna-it-blender-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("fake_blender.rs");
-        std::fs::write(&source, include_str!("../fixtures/model3d/fake_blender.rs")).unwrap();
-        let program = dir.join(if cfg!(windows) {
-            "blender.exe"
-        } else {
-            "blender"
-        });
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-        let built = Command::new(rustc)
-            .args(["--edition", "2021", "-o"])
-            .arg(&program)
-            .arg(&source)
-            .status()
-            .expect("rustc");
-        assert!(built.success());
-        program
-    })
+    BUILT.get_or_init(|| stand_in::build(None))
 }
 
 fn with_blender(cfg: &mut PlayerConfig) {
