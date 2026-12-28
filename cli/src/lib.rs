@@ -11,6 +11,7 @@ pub mod args;
 pub mod convert;
 pub mod dirs;
 pub mod files;
+mod info;
 mod open;
 pub mod output;
 pub mod stop;
@@ -79,7 +80,8 @@ fn dispatch(command: args::Command, host: &Host) -> i32 {
     let mut out = output::Output::new(command.common().json, command.common().quiet);
     match command {
         Command::Convert(args) => convert::command(&args, host, &mut out),
-        Command::Info(_) | Command::Subtitles(_) | Command::Transcribe(_) => {
+        Command::Info(args) => info::run(&args, host, &mut out),
+        Command::Subtitles(_) | Command::Transcribe(_) => {
             out.message("lanterna: this command is not ready yet");
             FAILED
         }

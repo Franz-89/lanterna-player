@@ -122,12 +122,18 @@ impl fmt::Display for Missing {
 
 impl std::error::Error for Missing {}
 
-/// The files a command is given: [`list`], after [`expand`] where the shells pass a pattern as
-/// it is.
+/// The paths a command is given, after [`expand`] where the shells pass a pattern as it is.
+pub(crate) fn written(paths: &[PathBuf]) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        expand(paths)
+    } else {
+        paths.to_vec()
+    }
+}
+
+/// The files a command is given: [`list`] of what is [`written`].
 pub(crate) fn given(paths: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
-    #[cfg(windows)]
-    let paths = &expand(paths);
-    list(paths)
+    list(&written(paths))
 }
 
 /// The files of `given`: a folder stands for the files directly in it that can be converted, in

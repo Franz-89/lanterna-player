@@ -5,12 +5,12 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-27T17:36:44+01:00
+timestamp: 2026-12-28T12:19:43+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/decoder.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
-src_hash: e6449d6af95c
+src_hash: a38ad9f79444
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
-ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
+ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; core/src/image.rs `picture_shape(path)` (upright size and number of pictures from the headers, for `lanterna info`); format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
 FLOW:
 1. `load_plan`: path not an address and extension not a known video or audio one → `sniff` before the playback lock. `Some` → image plan (no Insta360, no split, no 360 detection); `None` → loads like any other file (MP4 named .gif plays as video, text named .jpg fails with an error).
    `ImageFormat::needs_conversion` (JPEG XL, SVG, ICO, CUR, camera RAW, JPEG XR) → `image::prepare::prepare` converts here too: PNG, APNG or JPEG in `<cache_dir>/images/<file_key>/picture-<version>.<ext>`, found again on the next open; `Sniffed` then describes the converted file with the original `format`.

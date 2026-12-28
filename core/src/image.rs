@@ -28,6 +28,13 @@ pub mod view;
 pub use format::{ImageFormat, format_of_path};
 pub use hdr::{GainMapSource, HdrScreen, MapPlace, find_gain_map};
 pub use heif::TileColours;
+
+/// The width and height, upright, of the picture of `path` (`None` when its headers do not give
+/// them) and how many pictures it shows, without decoding it.
+pub fn picture_shape(path: &std::path::Path) -> Option<(Option<(u32, u32)>, u32)> {
+    let facts = export::picture_facts(path).ok()?;
+    Some((facts.size, facts.frames))
+}
 pub(crate) use info::file_size_text;
 pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
 pub use meta::{Exif, ImageMeta, Taken};

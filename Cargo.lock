@@ -1373,6 +1373,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dirs",
+ "image",
  "lanterna-core",
  "libc",
  "serde_json",

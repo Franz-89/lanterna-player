@@ -113,7 +113,6 @@ fn with_json_a_usage_error_is_still_text() {
 #[test]
 fn a_command_that_is_not_ready() {
     for args in [
-        &["info", "a.mkv", "--json"][..],
         &["subtitles", "a.mkv", "--translate", "pt", "--track", "2"],
         &[
             "transcribe",

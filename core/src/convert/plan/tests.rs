@@ -59,6 +59,8 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
 /// Ten seconds of stereo FLAC at 44.1 kHz.
 fn song() -> MediaFacts {
     let mut facts = MediaFacts {
+        videos: Vec::new(),
+        subtitles: Vec::new(),
         media: CastMedia {
             container: Container::Flac,
             duration: Some(10.0),

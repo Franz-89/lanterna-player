@@ -159,9 +159,9 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - Audio tracks are numbered from 1 in the order of the file: the `N` of `--track`.
 - JSON has the same facts with raw values: seconds, bytes, `hdr` as `null`, `"hdr10"`, `"hlg"` or `"dolby_vision"`; `"gps": true|false` for a picture.
 
-- [ ] Failing tests on the sample media: an MKV with two audio tracks and subtitles, an HDR10 file, a song with a cover, a JPEG with EXIF and GPS (no coordinate in the output), a HEIC (its size is there), a text file (exit 1)
-- [ ] Implement; tests pass
-- [ ] Commit `Command line: info`
+- [x] Failing tests on the sample media: an MKV with two audio tracks and subtitles, an HDR10 file, a song with a cover, a JPEG with EXIF and GPS (no coordinate in the output), a HEIC (its size is there), a text file (exit 1)
+- [x] Implement; tests pass
+- [x] Commit `Command line: info`
 
 ### Task 7: Awake while it works
 
