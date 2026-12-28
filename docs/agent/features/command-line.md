@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T13:08:20+01:00
+timestamp: 2026-12-28T14:23:07+01:00
 covers: [cli/**]
-src_hash: feae69b7168c
+src_hash: 079ab253243c
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`)
