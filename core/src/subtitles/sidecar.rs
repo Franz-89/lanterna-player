@@ -22,6 +22,11 @@ pub fn file_language(tag: &str) -> Option<String> {
 
 /// The name of candidate `n` for `media`: `<name>.<lang>.srt`, then `.ai.srt`, `.ai2.srt`, ...
 pub fn candidate(media: &Path, language: &str, n: u32) -> Option<PathBuf> {
+    candidate_as(media, language, "srt", n)
+}
+
+/// [`candidate`] for a file of another kind: `<name>.<lang>.<extension>`, then `.ai`, `.ai2`, ...
+pub fn candidate_as(media: &Path, language: &str, extension: &str, n: u32) -> Option<PathBuf> {
     let stem = media.file_stem()?;
     let mut name: OsString = stem.to_owned();
     name.push(format!(".{language}"));
@@ -30,7 +35,7 @@ pub fn candidate(media: &Path, language: &str, n: u32) -> Option<PathBuf> {
         1 => name.push(".ai"),
         n => name.push(format!(".ai{n}")),
     }
-    name.push(".srt");
+    name.push(format!(".{extension}"));
     Some(media.with_file_name(name))
 }
 
@@ -96,14 +101,25 @@ pub fn write_next_to(srt: &Path, media: &Path, language: &str) -> std::io::Resul
     if bytes.is_empty() {
         return Err(std::io::Error::other("the subtitles are empty"));
     }
+    write_as(&bytes, media, language, "srt")
+}
+
+/// Writes `bytes` under the first free name of `media` (see [`candidate_as`]); a file that holds them
+/// already is reused. `media` only gives the folder and the name: it need not exist.
+pub fn write_as(
+    bytes: &[u8],
+    media: &Path,
+    language: &str,
+    extension: &str,
+) -> std::io::Result<Placed> {
     for n in 0..MAX_NAMES {
-        let target = candidate(media, language, n)
+        let target = candidate_as(media, language, extension, n)
             .ok_or_else(|| std::io::Error::other("the video has no file name"))?;
         match std::fs::read(&target) {
             Ok(existing) if existing == bytes => return Ok(Placed::Reused(target)),
             Ok(_) => continue,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                match place(&target, &bytes) {
+                match place(&target, bytes) {
                     Ok(()) => return Ok(Placed::Written(target)),
                     // Taken by someone else since we looked: the next name.
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,

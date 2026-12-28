@@ -36,7 +36,7 @@ use crate::transcript::lines::{Line, join, line_at};
 use translation::{Run as TranslationRun, Translated};
 
 /// The longest line asked of the recognizer, so that a phrase stays whole.
-const MAX_LINE: u32 = 400;
+pub const MAX_LINE: u32 = 400;
 
 /// A saved text as far as it has been read.
 #[derive(Debug, Default)]

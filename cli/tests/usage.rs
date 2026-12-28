@@ -112,17 +112,14 @@ fn with_json_a_usage_error_is_still_text() {
 
 #[test]
 fn a_command_that_is_not_ready() {
-    for args in [
-        &["subtitles", "a.mkv", "--translate", "pt", "--track", "2"],
-        &[
-            "transcribe",
-            "a.mkv",
-            "--language",
-            "eng",
-            "--format",
-            "srt",
-        ],
-    ] {
+    for args in [&[
+        "transcribe",
+        "a.mkv",
+        "--language",
+        "eng",
+        "--format",
+        "srt",
+    ]] {
         let out = lanterna(args);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
         assert_eq!(text(&out.stdout), "");

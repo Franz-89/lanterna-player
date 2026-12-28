@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:28:56+01:00
+timestamp: 2026-12-28T12:47:04+01:00
 covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift]
-src_hash: 127846aa82e8
+src_hash: 4b5950f58c4d
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`)
@@ -16,11 +16,15 @@ FLOW:
 2. A command → `args::Cli` (clap; values checked through core) → `dispatch` → one module per command
 3. `convert::run`: `files::given` → files sorted by kind against `--to` → `convert::Batch` of core, polled for progress and Ctrl+C → report
 4. `info` (`info.rs`): for each file, a picture (`image::sniff` for names that may be one; `image::picture_shape`, `image::meta::read`, the rows of `image::info_rows`) or a video or song (`convert::Reader`, libmpv loaded on the first one); one block of text per file, or `{"files":[...],"failed":[{source,reason,message}]}` with `--json`
-5. `subtitles` and `transcribe` answer "this command is not ready yet" (exit 1)
-6. macOS: `/usr/local/bin/lanterna` (script written by Lanterna ▸ Install the command line tool…, `CommandLineTool.installFromMenu`) sets `LANTERNA_CLI=1` and runs the app's program, which removes the variable, runs the command and exits before `NSApplication`; files are opened with `open -a <bundle>`
+5. `transcribe` answers "this command is not ready yet" (exit 1)
+6. `subtitles` → `speech::run` over a `speech::Product` (`subtitles.rs`): per file, `convert::Reader::media` (refused with no duration or no sound) → audio track (`--track`, else `choose_tracks` with the preferred languages) → complete cache entry, else `Runner::recognise` → `Runner::translate` when the target is another language → `sidecar::write_as` beside the file or in `--out`
+- `speech/platform.rs` is the `Platform` (core's `speech::host`; downloads over WinHTTP from `lanterna-kit` on Windows, `ureq` elsewhere); events come back on a channel, questions too and are answered on the terminal
+7. macOS: `/usr/local/bin/lanterna` (script written by Lanterna ▸ Install the command line tool…, `CommandLineTool.installFromMenu`) sets `LANTERNA_CLI=1` and runs the app's program, which removes the variable, runs the command and exits before `NSApplication`; files are opened with `open -a <bundle>`
 DATA:
 - `dirs::Dirs::of(profile)`: the app's settings, data, models, subtitle cache and conversion cache folders; `--profile-dir` holds all of them
 - `settings.toml` is only read (`Settings::load_without_writing`)
+- `<data>/command-line.json` (`speech/measures.rs`): `turbo_rtf` and `cpu_check` measured here; those of the settings come first
+- `words.rs`: the English texts of `shared/i18n/en.toml`
 CONTRACT:
 - `Host { libmpv, ffmpeg, open }` (`open` is a boxed closure); the exit codes `DONE`, `FAILED`, `USAGE`, `STOPPED`
 - `files::given`: what every command takes its files with, `expand` (patterns, Windows) then `list` (folders through `convert::folder_files`)
@@ -34,8 +38,12 @@ CONTRACT:
 - `running::Running` holds the mutex `core::CLI_WORKING_MUTEX` while a command works (Windows): the player puts its update off
 - Windows: libmpv, `ffmpeg.exe` and the player are one folder above the program; it refuses to open files when the player there is itself
 - The program takes `LANTERNA_MPV_DLL` and `LANTERNA_FFMPEG`
+- Speech `--json`: `{"files":[{"source","output","language","translated_from"}],"failed":[{"source","reason","message"}]}`
+- Speech cache entries are the app's: subtitles of a video and the transcript of a song share them; the transcript of a video is `phrases`, the subtitles of a song `subtitles`
 RULES:
 - `info`: audio tracks are numbered from 1 in the order of the file (the N of `--track`), video and subtitle tracks have numbers of their own; unknown facts are `null` in JSON; a picture says only whether it has a place, never where; a folder or a 3D model is a failure of that file; depth and HDR are of the main video only
+- Never a line of a transcript or of a translation on standard output or standard error
+- Downloads: asked on a terminal, accepted with `--yes`, else refused with names and sizes (exit 1); no model is ever deleted
 - Results go to standard output, everything else to standard error; a closed pipe is no error
 - A missing file given to a command is wrong usage (exit 2); given to the player it is a failure (exit 1)
 - Originals are only read, no file is replaced, `settings.toml` is never written
@@ -52,5 +60,10 @@ GOTCHAS:
 - The tests of `info` run the built program; on Windows it takes libmpv from beside itself, so the test copies both into a folder
 - `systemd-inhibit` is refused to a session with no seat (ssh): then nothing holds the computer awake
 - `files::expand` is called on Windows only; its tests run everywhere
+- A file with no duration is refused: a run over it never ends
+- libmpv is never unloaded: its threads can outlive the last instance, and `dlclose` then crashes the command as it ends (seen on Linux)
+- The app may work on the same cache entry at the same time: each file is written whole, but the SRT and its JSON are two writes and the last writer wins
+- A too slow processor check is kept in `command-line.json`: deleting the file has it run again
+- `tests/speech.rs` uses `examples/fake_engine.rs` as `whisper-server` and `llama-server` (`LANTERNA_*_SERVER`, on Windows only in debug builds) and sparse model files of the right size; it needs libmpv and `ffmpeg`
 CHANGE: a new option → `args.rs` and `tests/usage.rs`; a command → its module and its arm in `dispatch`; verify with `cargo test -p lanterna-cli`
 SEE: features/file-conversion, features/speech-generation, system/release-ci

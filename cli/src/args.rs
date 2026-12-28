@@ -6,7 +6,6 @@ use clap::builder::PossibleValuesParser;
 use clap::builder::TypedValueParser;
 use clap::{Parser, Subcommand};
 use lanterna_core::convert::{Format, Kind, Quality, Size};
-use lanterna_core::media::tracks::canonical_language;
 use lanterna_core::speech::lang;
 
 /// The command line.
@@ -186,11 +185,10 @@ fn size(given: &str) -> Result<Size, String> {
     ))
 }
 
-/// The code of a spoken language, in two letters.
+/// The code of a spoken language, as whisper takes it.
 fn spoken(given: &str) -> Result<String, String> {
-    let code = canonical_language(given);
-    lang::english_name(&code)
-        .map(|_| code)
+    lang::whisper_code(given)
+        .map(str::to_owned)
         .ok_or_else(|| "not a language code Lanterna knows, such as en, it or fr".to_owned())
 }
 

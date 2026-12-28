@@ -123,6 +123,16 @@ pub fn confirm_recognition(
     confirm(text, question, recognition_word, components, folder)
 }
 
+/// [`confirm_download`] for who leaves an old model where it is.
+pub fn confirm_download_keeping_old(
+    text: Lookup,
+    question: Word,
+    components: &[&Component],
+    folder: &Path,
+) -> String {
+    confirm(text, question, component_word, components, folder)
+}
+
 /// What the confirmation of the local translation download says: `question` with the parts, the total
 /// and the folder, and a note about deleting the old model when one is on disk.
 pub fn confirm_download(
@@ -131,7 +141,7 @@ pub fn confirm_download(
     components: &[&Component],
     folder: &Path,
 ) -> String {
-    let mut message = confirm(text, question, component_word, components, folder);
+    let mut message = confirm_download_keeping_old(text, question, components, folder);
     if !catalog::legacy_translation_files(folder).is_empty() {
         let size = catalog::megabytes(catalog::legacy_translation_bytes(folder)).to_string();
         message.push('\n');

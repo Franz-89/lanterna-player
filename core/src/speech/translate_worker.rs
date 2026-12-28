@@ -352,7 +352,9 @@ impl<P: Platform> Run<'_, P> {
             return Err(TOutcome::Cancelled);
         }
         let downloaded = missing.iter().any(|c| c.id == model.id);
-        if cleanup_legacy_if_verified(models, model, downloaded, stop) > 0 {
+        if self.platform.removes_old_models()
+            && cleanup_legacy_if_verified(models, model, downloaded, stop) > 0
+        {
             self.send(TranslateEvent::ModelsChanged);
         }
         Ok(())

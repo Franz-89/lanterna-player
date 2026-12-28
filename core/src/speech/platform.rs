@@ -147,6 +147,11 @@ pub trait Platform: Send + Sync + 'static {
         super::host::unpack(archive, staging)
     }
 
+    /// Whether the model of an earlier version is deleted once its replacement is verified.
+    fn removes_old_models(&self) -> bool {
+        true
+    }
+
     /// The archive of `component` was unpacked into `target`.
     fn unpacked(&self, _component: &Component, _target: &Path) {}
 }

@@ -1376,6 +1376,7 @@ dependencies = [
  "embed-resource",
  "image",
  "lanterna-core",
+ "lanterna-kit",
  "libc",
  "serde_json",
  "tempfile",
