@@ -1186,3 +1186,24 @@ fn a_shortcut_staging_folder_left_by_a_killed_setup_is_removed_by_the_next_one()
     assert!(!stale.exists());
     assert!(other.is_dir());
 }
+
+#[test]
+fn a_silent_setup_leaves_a_running_command_alone() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    engine.install(FIXTURE, &InstallOptions::default()).unwrap();
+    let mut command = start_fake_app(&paths.install_dir.join("bin"));
+    let marker = paths.install_dir.join("marker.txt");
+    fs::write(&marker, "x").unwrap();
+    let mut events = Vec::new();
+    let result = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
+        events.push(event)
+    });
+    let still_alive = command.try_wait().unwrap().is_none();
+    command.kill().unwrap();
+    command.wait().unwrap();
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("command line"), "{error}");
+    assert!(still_alive);
+    assert!(!events.contains(&Progress::ClosingApp));
+    assert!(marker.is_file());
+}

@@ -25,6 +25,12 @@ fn install_dir() -> PathBuf {
     }
 }
 
+/// Whether the two paths lead to one file that is there.
+#[cfg(windows)]
+fn same_file(one: &std::path::Path, other: &std::path::Path) -> bool {
+    matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
+}
+
 /// The path the environment variable `name` gives, as the tests do.
 fn named(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
@@ -51,7 +57,15 @@ fn open(files: &[PathBuf]) -> std::io::Result<()> {
 
     const DETACHED_PROCESS: u32 = 0x8;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
-    let mut player = Command::new(install_dir().join("lanterna.exe"));
+    let player = install_dir().join("lanterna.exe");
+    // The command has the player's name: without the player beside it, it would start itself
+    // again and again.
+    if std::env::current_exe().is_ok_and(|own| same_file(&own, &player)) {
+        return Err(std::io::Error::other(
+            "the player is not installed with this command",
+        ));
+    }
+    let mut player = Command::new(player);
     for file in files {
         let address = file.to_str().is_some_and(|text| text.contains("://"));
         if address {

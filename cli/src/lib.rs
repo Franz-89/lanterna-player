@@ -15,6 +15,7 @@ pub mod files;
 mod info;
 mod open;
 pub mod output;
+mod running;
 pub mod stop;
 mod words;
 
@@ -78,6 +79,8 @@ pub fn run(args: Vec<OsString>, host: Host) -> i32 {
 
 fn dispatch(command: args::Command, host: &Host) -> i32 {
     use args::Command;
+    // Until the command ends, the Windows player leaves its update for later.
+    let _running = running::Running::mark();
     let mut out = output::Output::new(command.common().json, command.common().quiet);
     match command {
         Command::Convert(args) => convert::command(&args, host, &mut out),

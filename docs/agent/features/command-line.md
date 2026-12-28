@@ -5,12 +5,12 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:20:27+01:00
+timestamp: 2026-12-28T12:23:26+01:00
 covers: [cli/**]
-src_hash: c2d35c0d70c1
+src_hash: 807dcb1d87a4
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
-ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`)
+ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version)
 FLOW:
 1. `run` → no command first (`is_command`) → `open::open_files` → `Host::open`
 2. A command → `args::Cli` (clap; values checked through core) → `dispatch` → one module per command
@@ -29,6 +29,8 @@ CONTRACT:
 - `convert --json`: `made`, `skipped` (already in the format, or of another kind in a folder), `failed` (`source`, `reason`, `message`), `lost` (`source`, `what`, `message`), `left`, `cancelled`; paths absolute
 - `output::Output`: `line`/`path` (text results), `document` (`--json`), `progress`, `message`
 - `stop::on_ctrl_c()` the flag a long command looks at
+- `running::Running` holds the mutex `core::CLI_WORKING_MUTEX` while a command works (Windows): the player puts its update off
+- Windows: libmpv, `ffmpeg.exe` and the player are one folder above the program; it refuses to open files when the player there is itself
 - The program takes `LANTERNA_MPV_DLL` and `LANTERNA_FFMPEG`
 RULES:
 - `info`: audio tracks are numbered from 1 in the order of the file (the N of `--track`), video and subtitle tracks have numbers of their own; unknown facts are `null` in JSON; a picture says only whether it has a place, never where; a folder or a 3D model is a failure of that file; depth and HDR are of the main video only
@@ -39,6 +41,7 @@ RULES:
 - `convert` uses the app's conversion cache folder, so either removes what the other left half written
 - Few dependencies: the Linux and macOS apps link the library with their own lock files
 GOTCHAS:
+- A speech server beside the player is not found from `bin\`: the search looks beside the running program
 - Closing the console of Windows ends the process as soon as the handler returns: nothing is cleaned then
 - The handler of `stop` also takes SIGHUP; ignored at start (`nohup`), it is ignored again after
 - Ctrl+C in a terminal reaches the `ffmpeg` children too: a tool failure after a stop counts as not done, not failed

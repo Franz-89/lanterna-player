@@ -2,7 +2,7 @@
 # temp folder: the install folder, Start menu, desktop, user data and the registry
 # (HKCU\Software\LanternaSetupTest\<id>) are private, so a Lanterna installed on this PC is never touched.
 # Scenarios: install, launch via the registered command, upgrade over a running app, silent switch
-# compatibility, preserved choices, uninstall, migration from an Inno Setup 0.2.0 layout, and an
+# compatibility, preserved choices, the command line and its PATH entry, uninstall, migration from an Inno Setup 0.2.0 layout, and an
 # unrelated file in the install folder.
 # Usage: powershell -File windows\installer\test-install.ps1
 $ErrorActionPreference = 'Stop'
@@ -109,6 +109,24 @@ function Run-Uninstall($sb, $extra = @('/VERYSILENT')) {
 function NoLeftovers($sb) {
     -not (Get-ChildItem (Split-Path $sb.Install) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Lanterna\.(old|failed)-' })
 }
+# The user's PATH of the sandbox, as written (variables not expanded), and the type it has.
+function UserPath($sb) {
+    $k = Get-Item -LiteralPath (Reg $sb 'Environment') -ErrorAction SilentlyContinue
+    if (-not $k) { return $null }
+    $k.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+}
+function UserPathKind($sb) { (Get-Item -LiteralPath (Reg $sb 'Environment')).GetValueKind('Path') }
+# One second of silence, as a 16-bit mono WAV.
+function New-Wav($path) {
+    $rate = 8000
+    $w = New-Object System.IO.BinaryWriter([System.IO.File]::Create($path))
+    try {
+        $w.Write([char[]]'RIFF'); $w.Write([int](36 + 2 * $rate)); $w.Write([char[]]'WAVEfmt ')
+        $w.Write([int]16); $w.Write([int16]1); $w.Write([int16]1)
+        $w.Write([int]$rate); $w.Write([int](2 * $rate)); $w.Write([int16]2); $w.Write([int16]16)
+        $w.Write([char[]]'data'); $w.Write([int](2 * $rate)); $w.Write((New-Object byte[] (2 * $rate)))
+    } finally { $w.Dispose() }
+}
 function Start-App($sb, $profile) {
     $p = Start-Process (Join-Path $sb.Install 'lanterna.exe') -ArgumentList '--profile-dir', "`"$profile`"", "`"$sample`"" -PassThru
     $started.Add($p.Id)
@@ -137,6 +155,10 @@ try {
     New-Item -ItemType Directory -Force $sb.Data | Out-Null
     $canary = Join-Path $sb.Data 'installer-test-canary.txt'
     'canary' | Set-Content $canary
+    # A PATH with a variable, which must stay as written.
+    $pathBefore = '%USERPROFILE%\lanterna-test-tools;C:\lanterna-test-other'
+    RegSet $sb 'Environment' 'Path' $pathBefore 'ExpandString'
+    $realPathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
 
     # --- Install (Inno-compatible silent switches) ---
     Check 'silent install exit code 0 (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-)' ((Run-Setup $sb $setup0) -eq 0)
@@ -184,6 +206,22 @@ try {
     Check 'foreign .mkv key and OpenWithProgids value untouched by install' (
         ((RegValue $sb 'Software\Classes\.mkv' '(default)') -eq 'Foreign.MkvFile') -and ((RegNames $sb 'Software\Classes\.mp4\OpenWithProgids') -contains 'Foreign.Mp4File'))
 
+    # --- The command line ---
+    $command = "$installDir\bin\lanterna.exe"
+    $pathAfter = "$pathBefore;$installDir\bin"
+    Check 'bin\lanterna.exe installed' (Test-Path $command)
+    Check 'command version is current' ((Get-Item $command).VersionInfo.ProductVersion -eq $v0)
+    Check 'command folder added to the PATH, the rest unchanged' ((UserPath $sb) -ceq $pathAfter)
+    Check 'PATH keeps its type' ((UserPathKind $sb) -eq 'ExpandString')
+    Check 'the real PATH of the user is untouched' ([Environment]::GetEnvironmentVariable('Path', 'User') -ceq $realPathBefore)
+    $versionText = (& $command --version | Out-String).Trim()
+    Check "bin\lanterna.exe --version ('$versionText')" ($LASTEXITCODE -eq 0 -and $versionText -eq "lanterna $v0")
+    $wav = Join-Path $tmp 'silence.wav'
+    New-Wav $wav
+    $converted = Join-Path $tmp 'converted'
+    & $command convert $wav --to mp3 --out $converted --profile-dir (Join-Path $tmp 'profile-cli') | Out-Host
+    Check 'bin\lanterna.exe convert makes an MP3 with the installed libmpv' ($LASTEXITCODE -eq 0 -and (Get-Item "$converted\silence.mp3" -ErrorAction SilentlyContinue).Length -gt 0)
+
     # An unrelated file in the install folder must survive upgrade and uninstall.
     $stray = Join-Path $installDir 'my-notes.txt'
     'keep me' | Set-Content $stray
@@ -215,6 +253,7 @@ try {
     Check "upgrade recorded version $v1 (same exe bytes, installer version differs)" ((RegValue $sb $uninstallSub 'DisplayVersion') -eq $v1)
     Check 'exe present and unlocked after upgrade' (Test-Path "$installDir\lanterna.exe")
     Check 'user data kept by upgrade' (Test-Path $canary)
+    Check 'the upgrade does not add the PATH entry twice' ((UserPath $sb) -ceq $pathAfter)
     Check 'unrelated file in the install folder survives the upgrade' (Test-Path $stray)
     Check 'shortcut still has AppUserModelID after upgrade' ((Aumid $sb.StartLnk) -eq 'Lanterna.Player')
     Check 'AutoUpdate = 0 stays 0 after upgrade' ((RegValue $sb 'Software\Lanterna' 'AutoUpdate') -eq 0)
@@ -226,6 +265,8 @@ try {
     Check 'silent uninstall exit code 0' ((Run-Uninstall $sb) -eq 0)
     Check 'no Lanterna.old-* or .failed-* next to the install folder after uninstall' (NoLeftovers $sb)
     Check 'lanterna.exe gone' (-not (Test-Path "$installDir\lanterna.exe"))
+    Check 'command line and its folder gone' (-not (Test-Path "$installDir\bin"))
+    Check 'PATH is as it was before the install' ((UserPath $sb) -ceq $pathBefore -and (UserPathKind $sb) -eq 'ExpandString')
     Check 'licenses folder gone' (-not (Test-Path "$installDir\licenses"))
     Check 'THIRD-PARTY-NOTICES.txt gone' (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt"))
     Check 'uninstaller gone' (-not (Test-Path "$installDir\lanterna-uninstall.exe"))

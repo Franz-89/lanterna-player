@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use lanterna_kit::platform::com::Apartment as ComApartment;
-use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_SUCCESS, LPARAM, PROPERTYKEY, WIN32_ERROR, WPARAM};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
@@ -14,7 +14,10 @@ use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
     IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
 };
-use windows::core::{GUID, Interface, PCWSTR};
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+};
+use windows::core::{GUID, Interface, PCWSTR, w};
 
 use crate::Registry;
 
@@ -66,6 +69,28 @@ pub(crate) fn notify_associations(registry: &Registry) {
     if registry.is_production() {
         // This notification has no item pointers.
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+}
+
+/// Tells the programs that are open that the environment variables changed, so a terminal
+/// started from them from now on has the new `PATH`.
+pub(crate) fn notify_environment(registry: &Registry) {
+    if !registry.is_production() {
+        return;
+    }
+    let name = w!("Environment");
+    // SAFETY: the message carries a pointer to a static NUL-terminated text, and no result is
+    // asked for. A hung window is skipped, a busy one is waited for one second at most.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(name.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            1000,
+            None,
+        );
     }
 }
 
