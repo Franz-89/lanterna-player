@@ -187,6 +187,8 @@ Audio 1       aac, mono, 22050 Hz, eng</code></pre>
           <pre class="cli-run"><code>lanterna convert interview.mp3 --to mp3 --json</code></pre>
           <pre class="cli-out" tabindex="0" aria-label="The terminal shows"><code>{"cancelled":false,"failed":[],"left":0,"lost":[],"made":[],"skipped":1}
 MP3: 0 converted, 1 already in this format</code></pre>
+          <p>On Windows, PowerShell reads what other programs print with an old set of characters: a name such as <code>città 日本.jpg</code> arrives wrong in a variable or after a <code>|</code>. The file itself has the right name. Put this line at the top of the script, or type it once in the window:</p>
+          <pre class="cli-run"><code>[Console]::OutputEncoding = [Text.Encoding]::UTF8</code></pre>
           <p>A script cannot answer a question. Without <code>--yes</code> nothing is downloaded: the command prints the sizes and stops with code 1. With <code>--yes</code> it downloads what it needs.</p>
           <p>Each command ends with an exit code. A missing file, for example:</p>
           <pre class="cli-run"><code>lanterna convert missing.mp4 --to mp3</code></pre>

@@ -56,7 +56,7 @@ RULES:
 - `convert` uses the app's conversion cache folder, so either removes what the other left half written
 - Few dependencies: the Linux and macOS apps link the library with their own lock files
 GOTCHAS:
-- A speech server beside the player is not found from `bin\`: the search looks beside the running program
+- A pipe gets UTF-8 on every system. Windows PowerShell reads it with the code page of the console, so names outside it arrive wrong until the script sets `[Console]::OutputEncoding` to UTF-8 (told on the site page); writing in that code page would lose the characters
 - On macOS the command runs inside the Swift program: `run_command` ignores SIGPIPE and flushes Rust's standard output itself; `LANTERNA_CLI` must be removed before any child starts
 - Closing the console of Windows ends the process as soon as the handler returns: nothing is cleaned then
 - The handler of `stop` also takes SIGHUP; ignored at start (`nohup`), it is ignored again after
