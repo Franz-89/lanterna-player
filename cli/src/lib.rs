@@ -90,7 +90,12 @@ fn dispatch(command: args::Command, host: &Host) -> i32 {
         Command::Convert(args) => convert::command(&args, host, &mut out),
         Command::Info(args) => info::run(&args, host, &mut out),
         Command::Subtitles(_) | Command::Transcribe(_) => {
-            out.message("lanterna: this command is not ready yet");
+            let message = "this command is not ready yet";
+            out.message(&format!("lanterna: {message}"));
+            out.document(&serde_json::json!({
+                "made": [],
+                "failed": [{"source": null, "reason": "not_ready", "message": message}],
+            }));
             FAILED
         }
     }

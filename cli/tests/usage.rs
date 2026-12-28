@@ -131,6 +131,12 @@ fn a_command_that_is_not_ready() {
             "lanterna: this command is not ready yet\n"
         );
     }
+    let out = lanterna(&["subtitles", "a.mkv", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        text(&out.stdout).contains(r#""reason":"not_ready""#),
+        "{out:?}"
+    );
 }
 
 #[test]

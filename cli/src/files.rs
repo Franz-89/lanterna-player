@@ -137,13 +137,17 @@ pub(crate) fn given(paths: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
 }
 
 /// The files of `given`: a folder stands for the files directly in it that can be converted, in
-/// name order, without the hidden ones and the clips of Live Photos. A file is listed once.
+/// name order, without the hidden ones and the clips of Live Photos. A file is listed once, however
+/// it is written, and keeps the way it was written first.
 pub fn list(given: &[PathBuf]) -> Result<Vec<Listed>, Missing> {
     let mut listed: Vec<Listed> = Vec::new();
     let mut at: HashMap<PathBuf, usize> = HashMap::new();
     let mut missing = Vec::new();
     let mut add = |path: PathBuf, named: bool| {
-        let whole = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
+        // Where the disk says it is, past links, `..` and the case of the letters.
+        let whole = fs::canonicalize(&path)
+            .or_else(|_| std::path::absolute(&path))
+            .unwrap_or_else(|_| path.clone());
         match at.get(&whole) {
             Some(&i) => listed[i].named |= named,
             None => {

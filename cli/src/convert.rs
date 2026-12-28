@@ -51,8 +51,7 @@ pub fn run(args: &args::Convert, host: &Host, out: &mut Output, stop: &AtomicBoo
     let destination = match destination(args.out.as_deref()) {
         Ok(destination) => destination,
         Err(e) => {
-            out.message(&format!("lanterna: {e}"));
-            return FAILED;
+            return nothing_made(out, listed.len(), "out_folder", &e);
         }
     };
     let files = sort_out(listed, args.to);
@@ -139,6 +138,20 @@ impl Denied {
             self.told = true;
         }
     }
+}
+
+/// Ends a command that could not start on any of its `left` files, for one reason of its own.
+fn nothing_made(out: &mut Output, left: usize, reason: &str, message: &str) -> i32 {
+    out.message(&format!("lanterna: {message}"));
+    out.document(&json!({
+        "made": [],
+        "skipped": 0,
+        "failed": [{"source": null, "reason": reason, "message": message}],
+        "lost": [],
+        "left": left,
+        "cancelled": false,
+    }));
+    FAILED
 }
 
 /// Where the new files go, the folder asked for made if it is not there.

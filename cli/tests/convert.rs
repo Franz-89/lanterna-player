@@ -166,6 +166,22 @@ fn a_folder_that_cannot_be_made() {
     assert_eq!(text(&out.stdout), "");
     assert_eq!(text(&out.stderr).lines().count(), 1, "{out:?}");
     assert!(text(&out.stderr).contains("cannot create the folder"));
+
+    let args = ["a.bmp", "--to", "jpg", "--out", "a.bmp/in", "--json"];
+    let out = place.convert(&tools, &args);
+    ended(&out, 1);
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed = &document["failed"][0];
+    assert_eq!(failed["source"], serde_json::Value::Null);
+    assert_eq!(failed["reason"], "out_folder");
+    assert!(
+        failed["message"]
+            .as_str()
+            .unwrap()
+            .contains("cannot create the folder")
+    );
+    assert_eq!(document["made"], serde_json::json!([]));
+    assert_eq!(document["left"], 1);
 }
 
 #[test]
