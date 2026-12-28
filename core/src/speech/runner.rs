@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "pinned-download")]
 use super::cache::lookup_translation;
 #[cfg(feature = "pinned-download")]
-use super::catalog::{TranslationChoice, TranslationModel, missing_components, remove_all};
+use super::catalog::{
+    Component, ModelChoice, TranslationChoice, TranslationModel, missing_components, remove_all,
+};
 #[cfg(feature = "pinned-download")]
 use super::coord::Feed;
 #[cfg(feature = "pinned-download")]
@@ -163,6 +165,27 @@ impl<P: Platform> Runner<P> {
             let finished = TranslateEvent::Finished { session, outcome };
             self.platform.send(SpeechEvent::Translate(finished));
         }
+    }
+
+    /// What a recognition with these settings would download first, the engine before the model.
+    /// Reads the disk and may load the graphics driver, on the calling thread.
+    pub fn recognition_downloads(
+        &self,
+        choice: ModelChoice,
+        turbo_rtf: Option<f64>,
+    ) -> Vec<&'static Component> {
+        worker::RecognitionPlan::of(&*self.platform, &self.dirs.models, choice, turbo_rtf)
+            .map_or_else(Vec::new, |plan| plan.missing)
+    }
+
+    /// What a translation with these settings would download first; nothing where it cannot run.
+    /// Reads as [`Runner::recognition_downloads`] does.
+    pub fn translation_downloads(
+        &self,
+        choice: TranslationChoice,
+        verdicts: &Verdicts,
+    ) -> Vec<&'static Component> {
+        look_at_engine(&*self.platform, &self.dirs.models, choice, verdicts).1
     }
 
     /// Never waits; the run says when it has ended.
@@ -347,9 +370,6 @@ fn in_force(verdicts: &Verdicts) -> Option<super::CpuCheck> {
     .cloned()
 }
 
-/// What the local engine looks like: from the hardware and the memory free now, the model the user
-/// chose, where the engine comes from and what is installed. Reads the disk and may load the graphics
-/// driver.
 #[cfg(feature = "pinned-download")]
 fn local_engine<P: Platform>(
     platform: &P,
@@ -357,6 +377,19 @@ fn local_engine<P: Platform>(
     choice: TranslationChoice,
     verdicts: &Verdicts,
 ) -> Local {
+    look_at_engine(platform, models, choice, verdicts).0
+}
+
+/// What the local engine looks like, and what it lacks: from the hardware and the memory free now,
+/// the model the user chose, where the engine comes from and what is installed. Reads the disk and
+/// may load the graphics driver.
+#[cfg(feature = "pinned-download")]
+fn look_at_engine<P: Platform>(
+    platform: &P,
+    models: &Path,
+    choice: TranslationChoice,
+    verdicts: &Verdicts,
+) -> (Local, Vec<&'static Component>) {
     let reading = read_patiently(|| false, || platform.hardware());
     let verdict = in_force(verdicts);
     let capacity = capacity(
@@ -370,23 +403,25 @@ fn local_engine<P: Platform>(
     let why = availability(TranslationModel::Light, &capacity, policy).err();
     let definitive = reading.definitive;
     let (Some(engine), Some(plan)) = (engine, plan) else {
-        return Local {
+        let local = Local {
             unavailable: true,
             ready: false,
             calibrates: false,
             definitive,
             passing: plan.is_none() && why.is_some_and(Why::is_temporary),
         };
+        return (local, Vec::new());
     };
     let missing = missing_components(models, engine.download, plan.model.component());
     let on_cpu = plan.placement == Placement::Cpu;
-    Local {
+    let local = Local {
         unavailable: false,
         ready: missing.is_empty(),
         calibrates: on_cpu && capacity.cpu == CpuState::Untested,
         definitive,
         passing: false,
-    }
+    };
+    (local, missing)
 }
 
 #[cfg(all(test, feature = "pinned-download"))]

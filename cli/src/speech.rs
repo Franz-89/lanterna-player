@@ -16,9 +16,10 @@ use lanterna_core::convert::{self, MediaFacts, Reader};
 use lanterna_core::media::tracks::{Track, TrackKind, TrackPrefs, choose_tracks};
 use lanterna_core::settings::Settings;
 use lanterna_core::speech::SubtitleCache;
-use lanterna_core::speech::catalog;
+use lanterna_core::speech::catalog::{self, Component};
 use lanterna_core::speech::generation::lookup_generation_cache;
 use lanterna_core::speech::lang;
+use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::request::{Caller, RecognitionRequest, TranslationRequest, Verdicts};
 use lanterna_core::speech::run::{
     AskKind, Fail, Outcome, Phase, Question, Source, SpeechEvent, TFail, TOutcome, TPhase,
@@ -355,6 +356,8 @@ struct Engines {
     yes: bool,
     /// A download was refused: it is not asked about again.
     refused: bool,
+    /// The parts of the downloads accepted before the work began, by their ids.
+    agreed: Vec<&'static str>,
     /// What the last question with nothing to choose said.
     notice: Option<String>,
     session: u64,
@@ -381,6 +384,7 @@ impl Engines {
             stop,
             yes: common.yes,
             refused: false,
+            agreed: Vec::new(),
             notice: None,
             session: 0,
             label: String::new(),
@@ -440,6 +444,12 @@ impl Engines {
         let srt = match cached {
             Some(cached) => cached.srt,
             None => {
+                if args
+                    .translate
+                    .is_some_and(|target| !said_in(target, spoken))
+                {
+                    self.agree_on_all(&caller, out)?;
+                }
                 self.session += 1;
                 let request = RecognitionRequest {
                     session: self.session,
@@ -493,10 +503,7 @@ impl Engines {
         let Some(target) = args.translate else {
             return Ok(None);
         };
-        if spoken
-            .as_deref()
-            .is_some_and(|spoken| lang::is_same_language(spoken, target))
-        {
+        if said_in(target, spoken.as_deref()) {
             return Ok(None);
         }
         self.check_stop()?;
@@ -508,14 +515,7 @@ impl Engines {
             setup_only: false,
             force_calibration: false,
             choice: self.settings.translation_choice,
-            verdicts: Verdicts {
-                saved: self
-                    .settings
-                    .translation_cpu_check
-                    .clone()
-                    .or_else(|| self.measures.cpu_check.clone()),
-                session: None,
-            },
+            verdicts: self.verdicts(),
             media: media.to_path_buf(),
             duration,
             source: Source::Generated { key: key.clone() },
@@ -529,6 +529,72 @@ impl Engines {
             Some(srt) => Ok(Some(srt)),
             None => Err(Failure::new("translation", "the translation gave no lines")),
         }
+    }
+
+    fn verdicts(&self) -> Verdicts {
+        Verdicts {
+            saved: self
+                .settings
+                .translation_cpu_check
+                .clone()
+                .or_else(|| self.measures.cpu_check.clone()),
+            session: None,
+        }
+    }
+
+    /// Asks at once about all that a recognition and the translation after it would download, so
+    /// that the bigger part is known before the first is accepted. The runs then find their answer
+    /// ready. Nothing is asked when the translation lacks nothing: the recognition asks by itself.
+    /// Nor when nobody can answer and the recognition can go on: the speech may turn out to be in the
+    /// target already, and a script would fail for a download it does not need.
+    fn agree_on_all(&mut self, caller: &Caller, out: &mut Output) -> Result<(), Failure> {
+        let translation = self
+            .runner
+            .translation_downloads(self.settings.translation_choice, &self.verdicts());
+        let rtf = self.settings.speech_turbo_rtf.or(self.measures.turbo_rtf);
+        let speech = self
+            .runner
+            .recognition_downloads(self.settings.speech_model, rtf);
+        let all: Vec<&Component> = speech.iter().chain(&translation).copied().collect();
+        let known = |c: &&Component| c.is_pinned();
+        if translation.is_empty()
+            || !all.iter().all(known)
+            || all.iter().all(|c| self.agreed.contains(&c.id))
+        {
+            return Ok(());
+        }
+        if speech.is_empty() && !self.yes && !can_ask() {
+            return Ok(());
+        }
+        let folder = &self.runner.dirs().models;
+        let mut text = String::new();
+        if !speech.is_empty() {
+            text = self.platform.text(Sentence::ConfirmRecognition {
+                question: caller.confirm_recognition,
+                components: &speech,
+                folder,
+            });
+            text.push_str("\n\n");
+        }
+        text.push_str(&self.platform.text(Sentence::ConfirmTranslation {
+            question: caller.confirm_translation,
+            components: &translation,
+            folder,
+        }));
+        if !speech.is_empty() {
+            let total = catalog::megabytes(catalog::total_bytes(&all));
+            text.push_str(&format!("\n\nTogether: {total} MB."));
+        }
+        text.push_str(
+            "\nThe part for the translation is downloaded only if the speech is in another language.",
+        );
+        if !self.refused && self.accepts(&text, out) {
+            self.agreed.extend(all.iter().map(|c| c.id));
+            return Ok(());
+        }
+        self.check_stop()?;
+        self.refused = true;
+        Err(self.declined())
     }
 
     /// The audio track `asked`, counted from 1, or the one the player would play.
@@ -756,30 +822,33 @@ impl Engines {
                 true
             }
             AskKind::Download if self.refused => false,
+            // Answered with the rest, before the work began.
+            AskKind::Download if covered(&self.agreed, &self.platform.parts()) => true,
             AskKind::Download => {
-                let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
-                let yes = if self.yes {
-                    if !out.quiet {
-                        out.message(&question.text);
-                    }
-                    true
-                } else {
-                    out.message(&question.text);
-                    if terminal {
-                        out.message("Download now? [y/N]");
-                        self.typed_yes()
-                    } else {
-                        out.message(
-                            "lanterna: nothing was downloaded. Run the command again with --yes \
-                             to download.",
-                        );
-                        false
-                    }
-                };
+                let yes = self.accepts(&question.text, out);
                 self.refused = !yes;
                 yes
             }
         }
+    }
+
+    /// Whether the user wants the download that `text` tells of.
+    fn accepts(&self, text: &str, out: &mut Output) -> bool {
+        if self.yes {
+            if !out.quiet {
+                out.message(text);
+            }
+            return true;
+        }
+        out.message(text);
+        if can_ask() {
+            out.message("Download now? [y/N]");
+            return self.typed_yes();
+        }
+        out.message(
+            "lanterna: nothing was downloaded. Run the command again with --yes to download.",
+        );
+        false
     }
 
     /// Reads the answer typed on the terminal; no when the command is stopped meanwhile.
@@ -805,6 +874,21 @@ impl Engines {
             }
         }
     }
+}
+
+/// Whether somebody is at the terminal to answer a question.
+fn can_ask() -> bool {
+    io::stdin().is_terminal() && io::stderr().is_terminal()
+}
+
+/// Whether all of `parts`, of which there are some, were accepted.
+fn covered(agreed: &[&str], parts: &[&str]) -> bool {
+    !parts.is_empty() && parts.iter().all(|part| agreed.contains(part))
+}
+
+/// Whether the speech is known to be in the language `target` already.
+fn said_in(target: &str, spoken: Option<&str>) -> bool {
+    spoken.is_some_and(|spoken| lang::is_same_language(spoken, target))
 }
 
 fn clock(seconds: f64) -> String {
@@ -838,5 +922,27 @@ fn said_of(fail: TFail) -> &'static str {
         TFail::Source => "the text to translate cannot be read",
         TFail::MissingFfmpeg => "ffmpeg was not found",
         TFail::Unknown => "the translation failed",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_was_accepted_is_not_asked_about_again() {
+        let agreed = ["engine", "model"];
+        assert!(covered(&agreed, &["model"]));
+        assert!(covered(&agreed, &["engine", "model"]));
+        assert!(!covered(&agreed, &["engine", "another model"]));
+        assert!(!covered(&agreed, &[]), "nothing is known of the question");
+        assert!(!covered(&[], &["model"]));
+    }
+
+    #[test]
+    fn a_translation_into_the_language_spoken_is_none() {
+        assert!(said_in("it", Some("it")));
+        assert!(!said_in("it", Some("en")));
+        assert!(!said_in("it", None), "not known before the recognition");
     }
 }

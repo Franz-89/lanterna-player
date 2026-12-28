@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::speech::catalog::{
     Component, HY_MT3_ACCURATE, HY_MT3_LIGHT, LEGACY_TRANSLATION_FILES, WHISPER_SMALL,
-    WHISPER_TURBO,
+    WHISPER_TURBO, megabytes,
 };
 use serde_json::{Value, json};
 
@@ -283,6 +283,61 @@ fn without_a_terminal_and_without_yes_nothing_is_downloaded() {
         !HY_MT3_ACCURATE
             .main_file(&setup.path("profile/models"))
             .exists()
+    );
+}
+
+/// Whoever says yes to the first download knows of the bigger one.
+#[test]
+fn every_download_of_a_translation_is_told_at_once_and_before_any_work() {
+    let Some(setup) = Setup::new() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let told = |setup: &Setup, args: &[&str]| {
+        let out = setup.run(args);
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(out.stdout.is_empty());
+        assert_eq!(setup.started(), 0, "no work before the answer");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let megabytes = |parts: &[u64]| format!("{} MB", megabytes(parts.iter().sum()));
+    let (speech, translation) = (WHISPER_SMALL.size, HY_MT3_LIGHT.size);
+
+    let both = told(&setup, &["transcribe", "memo.wav", "--translate", "it"]);
+    for size in [&[speech][..], &[translation], &[speech, translation]] {
+        assert!(both.contains(&megabytes(size)), "{both}");
+    }
+    assert_eq!(both.matches("--yes").count(), 1, "one question: {both}");
+
+    // Spoken in the target already: there is nothing to translate.
+    let alone = [
+        "transcribe",
+        "memo.wav",
+        "--language",
+        "it",
+        "--translate",
+        "it",
+    ];
+    let alone = told(&setup, &alone);
+    assert!(!alone.contains(&megabytes(&[translation])), "{alone}");
+}
+
+/// The speech may be in the target already, so a script goes on as far as it can.
+#[test]
+fn a_script_is_stopped_by_the_translation_only_when_it_needs_it() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let out = setup.run(&["transcribe", "memo.wav", "--translate", "it"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let told = String::from_utf8_lossy(&out.stderr);
+    let size = format!("{} MB", megabytes(HY_MT3_LIGHT.size));
+    assert!(told.contains(&size), "{told}");
+    assert_eq!(
+        setup.started(),
+        1,
+        "the recognition, kept for the next time"
     );
 }
 
