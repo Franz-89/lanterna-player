@@ -27,7 +27,7 @@ lanterna-kit = { path = "../windows/kit" }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_Security", "Win32_System_Power", "Win32_System_Threading"]
+features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Power", "Win32_System_Threading"]
 
 # The icon, version and manifest of the Windows program; nothing on the other systems.
 [target.'cfg(windows)'.build-dependencies]

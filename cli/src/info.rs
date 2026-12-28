@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core::cast::{Container, Hdr};
 use lanterna_core::convert::{Failure, MediaFacts, Reader, TrackFacts};
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::args::Info;
 use crate::output::Output;
-use crate::{DONE, FAILED, Host, USAGE, files};
+use crate::{DONE, FAILED, Host, STOPPED, USAGE, files, stop};
 
 /// The column where the values start.
 const LABEL_WIDTH: usize = 14;
@@ -46,6 +46,7 @@ struct Media<'a> {
 }
 
 pub(crate) fn run(args: &Info, host: &Host, out: &mut Output) -> i32 {
+    let stop = stop::on_ctrl_c();
     let files = files::written(&args.files);
     // A folder is no file that is missing: it is told on its own, and the others are described.
     let named: Vec<_> = files.iter().filter(|p| !p.is_dir()).cloned().collect();
@@ -59,10 +60,13 @@ pub(crate) fn run(args: &Info, host: &Host, out: &mut Output) -> i32 {
     };
     let (mut described, mut failed) = (Vec::new(), Vec::new());
     for path in &files {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
         // Whole, as in the document of every command: a script may not know where this one ran.
         let source = std::path::absolute(path).unwrap_or_else(|_| path.clone());
         let source = source.to_string_lossy();
-        match describe(path, &mut media) {
+        match describe(path, &mut media, &stop) {
             Ok(mut report) => {
                 if files.len() > 1 {
                     if !described.is_empty() {
@@ -76,18 +80,26 @@ pub(crate) fn run(args: &Info, host: &Host, out: &mut Output) -> i32 {
                 report.json["source"] = json!(source);
                 described.push(report.json);
             }
+            // Ctrl+C ended the reading: the file was not looked at, not found wanting.
+            Err(_) if stop.load(Ordering::SeqCst) => break,
             Err(Refused { reason, message }) => {
                 out.message(&format!("lanterna: {}: {message}", path.display()));
                 failed.push(json!({"source": source, "reason": reason, "message": message}));
             }
         }
     }
-    let code = if failed.is_empty() { DONE } else { FAILED };
+    let code = if stop.load(Ordering::SeqCst) {
+        STOPPED
+    } else if failed.is_empty() {
+        DONE
+    } else {
+        FAILED
+    };
     out.document(&json!({"files": described, "failed": failed}));
     code
 }
 
-fn describe(path: &Path, media: &mut Media) -> Result<Report, Refused> {
+fn describe(path: &Path, media: &mut Media, stop: &AtomicBool) -> Result<Report, Refused> {
     let unreadable = |message: String| refused("convert_unreadable", message);
     let found = fs::metadata(path).map_err(|e| unreadable(format!("cannot read it: {e}")))?;
     if found.is_dir() {
@@ -106,12 +118,12 @@ fn describe(path: &Path, media: &mut Media) -> Result<Report, Refused> {
         .flatten();
     match sniffed {
         Some(sniffed) => Ok(picture(path, sniffed, found.len())),
-        None => media.describe(path),
+        None => media.describe(path, stop),
     }
 }
 
 impl Media<'_> {
-    fn describe(&mut self, path: &Path) -> Result<Report, Refused> {
+    fn describe(&mut self, path: &Path, stop: &AtomicBool) -> Result<Report, Refused> {
         let reader = match &mut self.reader {
             Some(reader) => reader,
             None => {
@@ -122,7 +134,7 @@ impl Media<'_> {
                 self.reader.insert(reader)
             }
         };
-        let facts = reader.media(path, &AtomicBool::new(false)).map_err(why)?;
+        let facts = reader.media(path, stop).map_err(why)?;
         Ok(media_report(path, &facts))
     }
 }

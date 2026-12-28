@@ -74,6 +74,7 @@ fn open(files: &[PathBuf]) -> std::io::Result<()> {
             player.arg(std::path::absolute(file)?);
         }
     }
+    keep_standard_handles();
     player
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -82,6 +83,32 @@ fn open(files: &[PathBuf]) -> std::io::Result<()> {
         .spawn()?;
     Ok(())
 }
+
+/// Keeps the pipes of this command from the programs it starts. Windows hands a child every
+/// handle that can be inherited, whatever its own streams are: a shell reading what the command
+/// says would wait for as long as the player stayed open.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn keep_standard_handles() {
+    use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
+    use windows::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
+    for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both calls take a handle of this process and write no memory of ours; a handle
+        // that is not there is an error, which leaves nothing to inherit.
+        unsafe {
+            if let Ok(handle) = GetStdHandle(stream) {
+                let _ = SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[path = "main/tests.rs"]
+mod tests;
 
 /// The libmpv and `ffmpeg` of the installed app, or those the environment names.
 #[cfg(not(windows))]

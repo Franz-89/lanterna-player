@@ -82,6 +82,33 @@ fn a_folder_lists_its_files_in_name_order() {
 }
 
 #[test]
+fn a_file_written_in_two_ways_is_listed_once() {
+    let dir = folder(&["a.mp4"]);
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    let written = dir.path().join("a.mp4");
+    let mut given = vec![written.clone(), dir.path().join("sub/../a.mp4")];
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("sub/link.mp4");
+        std::os::unix::fs::symlink(&written, &link).unwrap();
+        given.push(link);
+    }
+    // A disk that takes either case for the same name.
+    let shouted = dir.path().join("A.MP4");
+    if shouted.exists() {
+        given.push(shouted);
+    }
+    let listed = list(&given).unwrap();
+    assert_eq!(
+        listed,
+        [Listed {
+            path: written,
+            named: true
+        }]
+    );
+}
+
+#[test]
 fn a_file_given_is_named_even_when_its_folder_is_given_too() {
     let dir = folder(&["a.jpg", "b.txt"]);
     let listed = list(&[
