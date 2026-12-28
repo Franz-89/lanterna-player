@@ -4,9 +4,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Mutex, OnceLock};
 
 use lanterna_core::common::download::FetchError;
 use lanterna_core::common::messages::{Word, format_one_decimal};
@@ -37,6 +37,8 @@ pub struct CliPlatform {
     ffmpeg: Option<PathBuf>,
     /// The bytes of the download last asked about, for the progress in megabytes.
     download: AtomicU64,
+    /// The parts of that download, by their ids.
+    parts: Mutex<Vec<&'static str>>,
 }
 
 impl CliPlatform {
@@ -45,6 +47,7 @@ impl CliPlatform {
             events,
             ffmpeg,
             download: AtomicU64::new(0),
+            parts: Mutex::default(),
         }
     }
 
@@ -52,7 +55,14 @@ impl CliPlatform {
         self.download.load(Ordering::SeqCst)
     }
 
-    fn asked(&self, components: &[&Component]) {
+    /// The ids of what was last asked about.
+    pub fn parts(&self) -> Vec<&'static str> {
+        self.parts.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn asked(&self, components: &[&'static Component]) {
+        *self.parts.lock().unwrap_or_else(|e| e.into_inner()) =
+            components.iter().map(|c| c.id).collect();
         self.download
             .store(catalog::total_bytes(components), Ordering::SeqCst);
     }

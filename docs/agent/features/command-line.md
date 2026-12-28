@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T16:04:54+01:00
+timestamp: 2026-12-28T17:08:27+01:00
 covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift, linux/tests/command_line.rs]
-src_hash: 57f6e6a7d64a
+src_hash: 3d0a853d5700
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`); the Linux app calls `run` from `main` in `linux/src/main.rs` when `is_command`, before anything of GTK
@@ -47,6 +47,7 @@ RULES:
 - `info`: audio tracks are numbered from 1 in the order of the file (the N of `--track`), video and subtitle tracks have numbers of their own; unknown facts are `null` in JSON; a picture says only whether it has a place, never where; a folder or a 3D model is a failure of that file; depth and HDR are of the main video only
 - Never a line of a transcript or of a translation on standard output or standard error
 - Downloads: asked on a terminal, accepted with `--yes`, else refused with names and sizes (exit 1); no model is ever deleted
+- With `--translate`, one question before the recognition lists what it and the translation lack, with the total (`Engines::agree_on_all`, over `Runner::recognition_downloads` and `translation_downloads`); the questions of the runs are then answered from what was accepted. With nobody to ask and the recognition ready, it goes on: the speech may be in the target already
 - Results go to standard output, everything else to standard error; a closed pipe is no error
 - A missing file given to a command is wrong usage (exit 2); given to the player it is a failure (exit 1)
 - Originals are only read, no file is replaced, `settings.toml` is never written
