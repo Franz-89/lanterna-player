@@ -106,7 +106,11 @@ fn run() -> Result<(), String> {
     }
     let lib = mpv::dll().ok_or("libmpv not found")?;
     let lib = MpvLib::load(&lib).map_err(|e| e.to_string())?;
-    let choice = Choice { format, quality };
+    let choice = Choice {
+        format,
+        quality,
+        size: Default::default(),
+    };
     let (files, reference) = survey(folder, choice, &ffmpeg, &lib)?;
     let choices = Choices {
         audio: choice,

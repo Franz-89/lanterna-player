@@ -29,7 +29,11 @@ fn args(
     rate: u32,
     depth: u8,
 ) -> (String, Sound) {
-    let choice = Choice { format, quality };
+    let choice = Choice {
+        format,
+        quality,
+        size: Default::default(),
+    };
     let sound = sound_args(
         &track(codec_name, rate, depth),
         &codec,
@@ -201,6 +205,7 @@ fn laid_out(format: Format, layout: Option<&str>, channels: u8) -> (String, Soun
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let codec = AudioCodec::Other("wavpack".into());
     let sound = sound_args(&source, &codec, channels, choice, format);
@@ -422,6 +427,7 @@ fn a_video_container_takes_the_sound_that_suits_it() {
     let choice = Choice {
         format: Format::Mp4,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     let source = track("ac3", 48_000, 16);
     for (container, encoder) in [

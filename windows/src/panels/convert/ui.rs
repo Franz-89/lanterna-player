@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, KillTimer, PostMessageW, SW_RESTORE, SetTimer, ShowWindow,
 };
 
-use super::{BlockKind, ConvertPanel, Outcome, Part, drop_target, finished_notice, frame_wait};
+use super::{ConvertPanel, Outcome, Part, drop_target, finished_notice, frame_wait};
 use crate::app::{
     App, TIMER_CONVERT, WM_CONVERT, WM_CONVERT_CLOSE, WM_CONVERT_DROP, WM_FILE_PICKED,
 };
@@ -244,18 +244,18 @@ impl App {
         let view = session.view();
         let listening = crate::a11y::uia::clients_are_listening();
         let before = listening.then(|| self.convert_snapshots());
-        let asked_before = self.convert_cannot_write_said();
+        let mut said = Vec::new();
         self.with_ui(|ui| {
             if let Some(panel) = ui.convert_mut() {
-                panel.update(view);
+                said = panel.update(view);
             }
             Ok(())
         });
         self.dirty_settings = true;
         if let Some(before) = before {
             self.convert_raise(&before);
-            if !asked_before && self.convert_cannot_write_said() {
-                self.uia_announce(text_of("convert_cannot_write"));
+            for text in said {
+                self.uia_announce(&text);
             }
         }
         // Another part may now lie under a pointer that did not move.
@@ -263,19 +263,6 @@ impl App {
             let (x, y) = self.mouse;
             self.overlay_hover(x, y, Ui::convert_hit, Self::convert_model);
         }
-    }
-
-    fn convert_cannot_write_said(&self) -> bool {
-        let text = text_of("convert_cannot_write");
-        self.ui
-            .as_ref()
-            .and_then(Ui::convert_ref)
-            .is_some_and(|panel| {
-                panel
-                    .blocks()
-                    .iter()
-                    .any(|b| b.kind == BlockKind::Warning && b.text == text)
-            })
     }
 
     /// A thread of the session has something: it is taken in now, or with the next frame.
@@ -346,26 +333,22 @@ impl App {
                 let chosen = self.settings.convert_folder.clone();
                 dialogs::pick_folder(self.hwnd, WM_FILE_PICKED, PickKind::ConvertTarget, chosen);
             }
-            Outcome::Choose(kind, format) => {
-                self.convert_session().choose(kind, format);
-                self.convert_keep();
-            }
-            Outcome::Quality(kind, quality) => {
-                self.convert_session().set_quality(kind, quality);
-                self.convert_keep();
-            }
-            Outcome::Beside => {
-                self.convert_session().set_destination(Destination::Beside);
-                self.convert_keep();
+            outcome @ (Outcome::Choose(..)
+            | Outcome::Quality(..)
+            | Outcome::Size(..)
+            | Outcome::Beside
+            | Outcome::Cancel
+            | Outcome::Again) => {
+                if self.convert_session().take(&outcome) {
+                    self.convert_keep();
+                }
             }
             Outcome::Convert => {
                 let heard = self.convert_heard();
                 super::start(self.convert_session(), heard);
                 self.convert_keep();
             }
-            Outcome::Cancel => self.convert_session().cancel(),
             Outcome::ShowFolder(file) => show_in_folder(file),
-            Outcome::Again => self.convert_session().clear(),
         }
         self.convert_sync();
         self.dirty_settings = true;

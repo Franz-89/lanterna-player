@@ -53,15 +53,23 @@ pub(super) fn is_live(facts: &Facts) -> bool {
 impl Session {
     /// What the files of `kind` become, when that format is offered.
     pub fn choose(&mut self, kind: Kind, format: Format) {
-        if !self.running() && self.offered(kind).contains(&format) {
-            self.saved.choices.of_mut(kind).format = format;
-            self.recount();
+        if self.offered(kind).contains(&format) {
+            self.change(kind, |choice| choice.format = format);
         }
     }
 
     pub fn set_quality(&mut self, kind: Kind, quality: Quality) {
+        self.change(kind, |choice| choice.quality = quality);
+    }
+
+    pub fn set_size(&mut self, kind: Kind, size: Size) {
+        self.change(kind, |choice| choice.size = size);
+    }
+
+    /// Changes what is chosen for `kind`, unless the files are being converted.
+    fn change(&mut self, kind: Kind, set: impl FnOnce(&mut Choice)) {
         if !self.running() {
-            self.saved.choices.of_mut(kind).quality = quality;
+            set(self.saved.choices.of_mut(kind));
             self.recount();
         }
     }

@@ -32,7 +32,7 @@ use crate::image::decoder::{self, Decoder, Which};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples, grey_levels};
 use crate::image::format::ImageFormat;
 use crate::image::meta;
-use crate::image::orientation::find_tiff_orientation;
+use crate::image::orientation::{find_tiff_orientation, swaps_sides};
 use crate::image::prepare;
 
 pub(super) mod containers;
@@ -306,7 +306,7 @@ fn read_png(path: &Path, env: &Env) -> Result<Source> {
         extras.lost.push(Dropped::Comments);
     }
     // The physical size turns with the picture.
-    if orientation >= 5
+    if swaps_sides(orientation)
         && let Some(dims) = extras.png.pixel_dims.as_mut()
     {
         std::mem::swap(&mut dims.xppu, &mut dims.yppu);

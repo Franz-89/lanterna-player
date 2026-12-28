@@ -102,3 +102,37 @@ fn old_temporary_files_of_an_interrupted_write_are_swept() {
     assert_eq!(sweep_stale_tmp(dir.path(), Duration::ZERO), 1);
     assert!(!tmp.exists() && other.exists() && keep.exists());
 }
+
+#[test]
+fn square_pixels_keep_the_encoded_size() {
+    assert_eq!(display_size(1920, 1080, Some(1.0)), (1920, 1080));
+}
+
+#[test]
+fn dvd_16_9_widens_to_1024x576() {
+    assert_eq!(display_size(720, 576, Some(64.0 / 45.0)), (1024, 576));
+}
+
+#[test]
+fn hdv_widens_to_1920x1080() {
+    assert_eq!(display_size(1440, 1080, Some(4.0 / 3.0)), (1920, 1080));
+}
+
+#[test]
+fn missing_or_invalid_par_falls_back_to_square_pixels() {
+    for par in [
+        None,
+        Some(0.0),
+        Some(-1.0),
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+    ] {
+        assert_eq!(display_size(720, 576, par), (720, 576), "{par:?}");
+    }
+}
+
+#[test]
+fn a_ratio_of_whole_numbers_rounds_a_half_up() {
+    // 1000 * 0.5005 is 500.5, which the ratio as one float falls short of.
+    assert_eq!(stretched(1000, 10, 5005.0, 10_000.0), (501, 10));
+}

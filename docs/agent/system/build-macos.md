@@ -5,9 +5,9 @@ description: How Lanterna.app is built on macOS: Rust FFI crate, generated Swift
 tags: [macos, build, swiftpm, uniffi, libmpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T17:46:09+01:00
+timestamp: 2026-12-27T18:54:11+01:00
 covers: [macos/Package.swift, macos/Info.plist, macos/build.sh, macos/THIRD-PARTY-NOTICES.template.txt, macos/Assets/**, macos/tools/build-deps.sh, macos/tools/build-speech-runtime.sh, macos/tools/bundle-libmpv.py, macos/tools/patches/**, macos/ffi/Cargo.toml, macos/ffi/Cargo.lock, macos/ffi/generate-swift.sh, macos/ffi/bindgen/**, macos/.gitignore]
-src_hash: 9045d240d779
+src_hash: e386fe53d17b
 ---
 PURPOSE: Produce `macos/build/Lanterna.app` (universal in release) from the Swift sources and the Rust FFI crate, with an LGPL libmpv bundled so the app runs without Homebrew.
 ENTRY: `bash macos/build.sh [debug|release] [--bundle|--no-bundle]` (default release); `bash macos/build.sh --check` (tests of the generators, then stops); `macos/ffi/generate-swift.sh [--debug|--release] [--universal]`

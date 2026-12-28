@@ -20,6 +20,24 @@ pub(crate) fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// The size a picture is shown at before rotation: the height is kept and the width is scaled by
+/// the pixel aspect ratio (mpv's convention), so 720x576 with PAR 64/45 gives 1024x576. A missing
+/// value counts as square pixels.
+pub(crate) fn display_size(w: u32, h: u32, par: Option<f64>) -> (u32, u32) {
+    par.map_or((w, h), |par| stretched(w, h, par, 1.0))
+}
+
+/// [`display_size`] of pixels `wide` by `tall`, kept apart so that a ratio of whole numbers rounds
+/// exactly. A non-finite or non-positive `wide` counts as square pixels.
+pub(crate) fn stretched(w: u32, h: u32, wide: f64, tall: f64) -> (u32, u32) {
+    if wide.is_finite() && wide > 0.0 && w > 0 {
+        let scaled = (f64::from(w) * wide / tall).round();
+        (scaled.clamp(1.0, f64::from(u32::MAX)) as u32, h)
+    } else {
+        (w, h)
+    }
+}
+
 /// Use the native separator without changing letter case or resolving the path.
 pub(crate) fn normalize_media_separators(path: &Path) -> PathBuf {
     if std::path::MAIN_SEPARATOR == '\\'

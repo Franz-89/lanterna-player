@@ -5,9 +5,9 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T16:04:06+01:00
+timestamp: 2026-12-27T17:36:44+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**, core/examples/picture_encoders.rs, core/examples/picture_encoders/**]
-src_hash: b301a1eab740
+src_hash: b0352821a729
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: the reading (`source::read`, `Facts`, `carry`) is shared with picture conversion (features/picture-conversion): `Env::kept` gives it a libmpv kept between pictures and `Env::whole` refuses a cut JPEG, `Env::converting` reads what the editor refuses (all off for the editor). `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path, stays_beside)` → folder, free `-edited` name and format for a save dialog, `None` when the copy can go beside the picture; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
@@ -30,6 +30,7 @@ RULES:
 - XMP (xmp.rs) is edited by name in plain well-formed XML: orientation, sizes, no `crs:`. A packet about a gain map, a clip or an extended part, or one the parser does not take, is left out whole.
 - IPTC captions, comments and PNG texts stay. A HEIC gain map that is recognised is `Dropped::GainMap` and does not count as another picture. What is left out is in `Saved::dropped`; `carry` in save.rs decides it for `save` and `will_lack` alike.
 - When the geometry changes, what says where things were goes: face and image regions and `GPano:` in the XMP (`Dropped::Regions`), SubjectArea and SubjectLocation in the EXIF.
+- A picture only made smaller (picture conversion) keeps what is told in pixels: `rescale` in save.rs, called after `carry`, brings SubjectArea and SubjectLocation (EXIF and XMP), the focal plane resolution, the interoperability size, the pixel fields of `GPano:` and `mwg-rs:AppliedToDimensions` to the new size; an mwg or IPTC region given in pixels goes (`Dropped::Regions`). Other regions are parts of the picture and stay. A source that was turned has lost its places in `carry` already, and loses the XMP subject too.
 - `picture_samples` (edit/pixels.rs) limits a picture to 2 GiB, before the rows of a PNG are read and before the result is made.
 GOTCHAS:
 - Not reported: other APP segments of a JPEG and bytes after its end; maker notes and technical fields of the formats with an allow-list. `will_lack` does not see PNG texts over the budget or what only a converter shows.

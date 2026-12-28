@@ -40,17 +40,25 @@ fn choice_text(choice: convert::Choice) -> String {
     format!("{}:{}", choice.format.id(), choice.quality.id())
 }
 
-/// The choice saved as `text` for files of `kind`, `default` when it cannot be read.
-fn choice_of(text: &str, kind: convert::Kind, default: convert::Choice) -> convert::Choice {
+/// The choice saved as `text` for files of `kind`, `default` when it cannot be read, at the size
+/// saved as `size`, the original one when that cannot be read.
+fn choice_of(
+    text: &str,
+    size: &str,
+    kind: convert::Kind,
+    default: convert::Choice,
+) -> convert::Choice {
+    let size = convert::Size::from_id(size).unwrap_or_default();
     text.split_once(':')
         .and_then(|(format, quality)| {
             Some(convert::Choice {
                 format: convert::Format::from_id(format)
                     .filter(|format| convert::Format::all_for(kind).contains(format))?,
                 quality: convert::Quality::from_id(quality)?,
+                size,
             })
         })
-        .unwrap_or(default)
+        .unwrap_or(convert::Choice { size, ..default })
 }
 
 /// A TV that was found on the network once.
@@ -236,6 +244,11 @@ pub struct Settings {
     pub convert_picture: String,
     /// The same for videos.
     pub convert_video: String,
+    /// The size converted pictures get (`original`, `1080p`, `custom:1600`). Apart from
+    /// `convert_picture`, which a version that knows no sizes still reads.
+    pub convert_picture_size: String,
+    /// The same for videos.
+    pub convert_video_size: String,
     /// Where converted files go; `None` is beside their originals.
     #[serde(skip_serializing_if = "not_text")]
     pub convert_folder: Option<PathBuf>,
@@ -305,6 +318,8 @@ impl Settings {
             convert_audio: choice_text(convert.audio),
             convert_picture: choice_text(convert.picture),
             convert_video: choice_text(convert.video),
+            convert_picture_size: convert.picture.size.id(),
+            convert_video_size: convert.video.size.id(),
             convert_folder: None,
             cast_known_tvs: Vec::new(),
             translation_cpu_check: None,
@@ -318,13 +333,20 @@ impl Settings {
         let default = convert::Choices::default();
         convert::Saved {
             choices: convert::Choices {
-                audio: choice_of(&self.convert_audio, convert::Kind::Audio, default.audio),
+                // Sound has no size, so none is saved for it.
+                audio: choice_of(&self.convert_audio, "", convert::Kind::Audio, default.audio),
                 picture: choice_of(
                     &self.convert_picture,
+                    &self.convert_picture_size,
                     convert::Kind::Picture,
                     default.picture,
                 ),
-                video: choice_of(&self.convert_video, convert::Kind::Video, default.video),
+                video: choice_of(
+                    &self.convert_video,
+                    &self.convert_video_size,
+                    convert::Kind::Video,
+                    default.video,
+                ),
             },
             folder: self.convert_folder.clone(),
         }
@@ -340,8 +362,16 @@ impl Settings {
             (&mut self.convert_picture, before.picture, now.picture),
             (&mut self.convert_video, before.video, now.video),
         ] {
-            if before != now {
+            if (before.format, before.quality) != (now.format, now.quality) {
                 *text = choice_text(now);
+            }
+        }
+        for (text, before, now) in [
+            (&mut self.convert_picture_size, before.picture, now.picture),
+            (&mut self.convert_video_size, before.video, now.video),
+        ] {
+            if before.size != now.size {
+                *text = now.size.id();
             }
         }
         self.convert_folder.clone_from(&saved.folder);

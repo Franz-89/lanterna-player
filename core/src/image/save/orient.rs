@@ -4,6 +4,7 @@ use rayon::prelude::*;
 
 use crate::error::Result;
 use crate::image::edit::{PixelBuf, Samples};
+use crate::image::orientation::swaps_sides;
 
 /// Where the pixel at (`x`, `y`) of the upright picture comes from in a picture of `width` x
 /// `height` stored with `orientation` (`1..=8`, as EXIF numbers them).
@@ -31,7 +32,7 @@ pub(in crate::image) fn upright(pixels: PixelBuf, orientation: u8) -> Result<Pix
         return Ok(pixels);
     }
     let (width, height) = (pixels.width() as usize, pixels.height() as usize);
-    let (out_width, out_height) = if orientation >= 5 {
+    let (out_width, out_height) = if swaps_sides(orientation) {
         (height, width)
     } else {
         (width, height)
@@ -50,7 +51,11 @@ fn turned<T: Copy + Default + Send + Sync>(
     orientation: u8,
     (width, height): (usize, usize),
 ) -> Vec<T> {
-    let out_width = if orientation >= 5 { height } else { width };
+    let out_width = if swaps_sides(orientation) {
+        height
+    } else {
+        width
+    };
     let mut out = vec![T::default(); data.len()];
     out.par_chunks_mut(out_width * channels)
         .enumerate()
@@ -83,7 +88,11 @@ pub(in crate::image) fn turn_here<T: Copy>(
     (width, height): (usize, usize),
     out: &mut [T],
 ) {
-    let out_width = if orientation >= 5 { height } else { width };
+    let out_width = if swaps_sides(orientation) {
+        height
+    } else {
+        width
+    };
     let rows = out.chunks_exact_mut(out_width * channels);
     for (y, row) in rows.enumerate() {
         turn_row(data, row, y, channels, orientation, (width, height));

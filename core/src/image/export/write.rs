@@ -61,6 +61,11 @@ impl Encoders {
     }
 }
 
+/// The longest side of a WebP.
+pub(super) const MOST_WEBP_SIDE: u32 = 16_383;
+/// The longest side of a file that says its size in 16 bits: JPEG, GIF and TGA.
+pub(super) const MOST_SIDE: u32 = 65_535;
+
 /// Whether a file of `format` can hold a picture of this size.
 pub(crate) fn fits(
     format: Format,
@@ -68,8 +73,8 @@ pub(crate) fn fits(
     encoders: &Encoders,
 ) -> Result<(), Refusal> {
     let holds = match format {
-        Format::WebP => width.max(height) <= 16_383,
-        Format::Jpg | Format::Gif | Format::Tga => width.max(height) <= 65_535,
+        Format::WebP => width.max(height) <= MOST_WEBP_SIDE,
+        Format::Jpg | Format::Gif | Format::Tga => width.max(height) <= MOST_SIDE,
         Format::Avif => avif::fits((width, height), encoders),
         _ => true,
     };
@@ -464,9 +469,7 @@ impl ToSrgb {
             Samples::Eight(_) => u16::from(u8::MAX),
             Samples::Sixteen(_) => u16::MAX,
         };
-        let linear = (0..=levels)
-            .map(|v| space.transfer().decode(f32::from(v) / f32::from(levels)))
-            .collect();
+        let linear = space.transfer().decode_table(levels);
         let encoded = (0..=u16::MAX)
             .map(|v| (Transfer::Srgb.encode(f32::from(v) / max) * max + 0.5) as u16)
             .collect();

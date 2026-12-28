@@ -34,11 +34,16 @@ fn settings() -> Settings {
 
 impl Bench {
     fn new(settings: Settings) -> Bench {
+        Bench::with_tools("no-libmpv".to_owned(), None, settings)
+    }
+
+    /// A converter with the libmpv at `mpv` and this `ffmpeg`.
+    fn with_tools(mpv: String, ffmpeg: Option<String>, settings: Settings) -> Bench {
         let dir = tempfile::tempdir().expect("a folder");
         let host = Arc::new(Host::default());
         let converter = Converter::new(
-            "no-libmpv".to_owned(),
-            None,
+            mpv,
+            ffmpeg,
             path_string(dir.path()),
             settings,
             Arc::clone(&host) as Arc<dyn ConvertHost>,
@@ -182,12 +187,95 @@ fn a_screen_reader_presses_a_part_by_its_id() {
     assert!(!bench.converter.press("part Gone".to_owned()).taken);
 }
 
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// The libmpv and the `ffmpeg` of this computer, when it has both.
+fn tools() -> Option<(String, String)> {
+    let tool = |variable: &str, usual: &str| {
+        let path = std::env::var(variable).unwrap_or_else(|_| usual.to_owned());
+        let there = Path::new(&path).exists();
+        if !there {
+            eprintln!("skipping: nothing at {path} (set {variable})");
+        }
+        there.then_some(path)
+    };
+    let mpv = tool("LANTERNA_MPV_DLL", "/opt/homebrew/lib/libmpv.2.dylib");
+    let ffmpeg = tool("LANTERNA_TEST_FFMPEG", "/opt/homebrew/bin/ffmpeg");
+    mpv.zip(ffmpeg)
+}
+
+/// The parts of the size have ids of their own, and a size pressed is kept.
+#[test]
+fn a_size_pressed_is_chosen_and_kept() {
+    let Some((mpv, ffmpeg)) = tools() else {
+        return;
+    };
+    let bench = Bench::with_tools(mpv, Some(ffmpeg), settings());
+    let picture = bench.file("photo.png");
+    // A picture of one pixel.
+    std::fs::write(&picture, PNG).expect("a picture");
+    bench.converter.open(Some(picture), 700.0, false);
+    bench.until(|scene| part(scene, "part Size(Picture, 0)").is_some());
+    assert!(
+        bench
+            .converter
+            .press("part Size(Picture, 4)".to_owned())
+            .taken
+    );
+    let larger = "part SizeStep(Picture, true)";
+    assert!(bench.converter.focus_part(larger.to_owned()));
+    assert!(bench.converter.press(larger.to_owned()).taken);
+    let scene = bench.scene();
+    assert_eq!(scene.focus, None);
+    assert!(part(&scene, "part SizeStep(Picture, false)").is_some());
+    let longest = |b: &ConvertSceneBlock| b.id == "block SizeLongest(Picture)";
+    assert!(scene.blocks.iter().any(longest));
+    let kept = bench.converter.keep(settings());
+    assert_eq!(kept.convert_picture_size, "custom:1920");
+    assert_eq!(kept.convert_video_size, "original");
+}
+
+/// No texts are handed over here: the warning reads as its id.
+#[test]
+fn a_folder_that_is_gone_is_said_once_each_time_the_panel_shows_it() {
+    let Some((mpv, ffmpeg)) = tools() else {
+        return;
+    };
+    let mut kept = settings();
+    kept.convert_folder = Some("/music/gone".to_owned());
+    let bench = Bench::with_tools(mpv, Some(ffmpeg), kept);
+    let picture = bench.file("photo.png");
+    std::fs::write(&picture, PNG).expect("a picture");
+    bench.converter.open(Some(picture), 700.0, false);
+    bench.until(|scene| part(scene, "part Convert").is_some_and(|part| part.enabled));
+    assert_eq!(bench.converter.said(), Vec::<String>::new());
+    assert!(bench.converter.press("part Convert".to_owned()).taken);
+    let refused = |b: &ConvertSceneBlock| b.id == "block CannotWrite";
+    bench.until(|scene| scene.blocks.iter().any(refused));
+    let nothing = Vec::<String>::new();
+    for _ in 0..2 {
+        assert_eq!(bench.converter.said(), ["convert_cannot_write"]);
+        bench.converter.hear(None);
+        assert_eq!(bench.converter.said(), nothing);
+        bench.converter.close();
+        bench.converter.open(None, 700.0, false);
+    }
+}
+
 #[test]
 fn every_saved_choice_reaches_the_session_and_comes_back() {
     let mut kept = settings();
     kept.convert_audio = "wav:small".to_owned();
     kept.convert_picture = "png:medium".to_owned();
     kept.convert_video = "mkv:small".to_owned();
+    kept.convert_picture_size = "1080p".to_owned();
+    kept.convert_video_size = "custom:800".to_owned();
     kept.convert_folder = Some("/music/out".to_owned());
     let bench = Bench::new(kept.clone());
     let back = bench.converter.keep(kept.clone());
@@ -209,6 +297,10 @@ fn every_saved_choice_reaches_the_session_and_comes_back() {
             &kept.convert_picture,
             &kept.convert_video
         )
+    );
+    assert_eq!(
+        (&back.convert_picture_size, &back.convert_video_size),
+        (&kept.convert_picture_size, &kept.convert_video_size)
     );
 }
 

@@ -17,8 +17,8 @@ use super::{BOTTOM_GAP, PanelKey, Scroll, WHEEL_STEP};
 use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_height};
 use crate::controls::Rect;
 use crate::convert::{
-    Destination, Failure, Format, Group, Kind, Loss, Notice, Phase, Progress, Quality, Summary,
-    View, Warning,
+    Destination, Failure, Format, Group, Kind, Loss, Notice, Phase, Progress, Quality, Session,
+    Size, Summary, View, Warning,
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
@@ -60,6 +60,8 @@ const QUALITIES: [(Quality, &str); 3] = [
     (Quality::Medium, "convert_medium"),
     (Quality::Small, "convert_small"),
 ];
+/// The sizes with a button each, in the order of the row; the button of Custom follows them.
+const SIZES: [Size; 4] = [Size::Original, Size::Uhd, Size::FullHd, Size::Hd];
 
 /// A part of the panel that takes the pointer or the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,6 +73,11 @@ pub enum Part {
     Format(Kind, usize),
     /// Quality `.1` of the group of this kind, from high to small.
     Quality(Kind, usize),
+    /// Size `.1` of the group of this kind: the original one, 4K, 1080p, 720p and Custom.
+    Size(Kind, usize),
+    /// A step of Custom in the group of this kind: to the next larger size when `.1`, else to
+    /// the next smaller one.
+    SizeStep(Kind, bool),
     Beside,
     ChooseFolder,
     Convert,
@@ -89,6 +96,7 @@ pub enum Outcome {
     AddFolder,
     Choose(Kind, Format),
     Quality(Kind, Quality),
+    Size(Kind, Size),
     Beside,
     ChooseFolder,
     Convert,
@@ -96,6 +104,17 @@ pub enum Outcome {
     /// One of the new files: the app shows its folder with the file selected.
     ShowFolder(PathBuf),
     Again,
+}
+
+/// What to read aloud after the panel changed from `before` to `after`, both given by
+/// [`ConvertPanel::custom_sides`]: the lines that are still there with another text. A line that
+/// only now shows says nothing, as the size that brought it was said by its own button.
+fn newly_said(before: &[(BlockId, String)], after: &[(BlockId, String)]) -> Vec<String> {
+    after
+        .iter()
+        .filter(|(id, text)| before.iter().any(|(was, old)| was == id && old != text))
+        .map(|(_, text)| text.clone())
+        .collect()
 }
 
 /// A part as it is drawn and as a screen reader is told of it.
@@ -133,6 +152,10 @@ pub enum BlockId {
     /// The line above the audio formats of a video.
     SoundOnly(Kind),
     Quality(Kind),
+    /// The line above the sizes of a group.
+    Size(Kind),
+    /// The longest side the chosen size gives.
+    SizeLongest(Kind),
     SaveIn,
     Folder,
     CannotWrite,
@@ -236,12 +259,17 @@ impl ConvertPanel {
     }
 
     /// Takes a new view of the session. The focus and the scroll stay, unless the phase changes
-    /// or a folder is asked for, which takes the focus to the button that chooses it. Convert
-    /// keeps the focus while it is greyed.
-    pub fn update(&mut self, view: View) {
+    /// or a folder is asked for, which takes the focus to the button that chooses it. Convert and
+    /// the steps of a size keep the focus while they are greyed.
+    ///
+    /// Returns what the app has a screen reader say of it: the side a step of a custom size led to,
+    /// and that the destination cannot be written, when that is new.
+    pub fn update(&mut self, view: View) -> Vec<String> {
         if view == self.view && (self.texts.setting)() == self.laid_in {
-            return;
+            return Vec::new();
         }
+        let sides = self.custom_sides();
+        let refused = self.cannot_write().is_some();
         let new_phase = discriminant(&view.phase) != discriminant(&self.view.phase);
         let asked = view.needs_folder && !self.view.needs_folder;
         let at = self.stops().iter().position(|p| *p == self.focus);
@@ -258,8 +286,10 @@ impl ConvertPanel {
             self.hot = self.hot.filter(there);
             self.pressed = self.pressed.filter(there);
             let stops = self.stops();
-            // Convert is greyed only for a while: elsewhere, Enter would do something else.
-            let waits = self.focus == Part::Convert && there(&self.focus);
+            // Convert is greyed only for a while, and a step at the end of the sizes: elsewhere,
+            // Enter would do something else.
+            let waits = matches!(self.focus, Part::Convert | Part::SizeStep(..));
+            let waits = waits && there(&self.focus);
             if !waits && !stops.contains(&self.focus) {
                 let near = at.unwrap_or(0).min(stops.len().saturating_sub(1));
                 self.focus = stops.get(near).copied().unwrap_or(Part::Close);
@@ -270,6 +300,11 @@ impl ConvertPanel {
             self.scroll_to_focus();
         }
         self.scroll_by(0.0);
+        let mut said = newly_said(&sides, &self.custom_sides());
+        if !refused {
+            said.extend(self.cannot_write().map(str::to_owned));
+        }
+        said
     }
 
     pub fn set_size(&mut self, width: f32, height: f32) {
@@ -283,6 +318,29 @@ impl ConvertPanel {
 
     pub fn title(&self) -> &'static str {
         (self.texts.text)("convert_title")
+    }
+
+    /// The line of the longest side of each group whose size is a custom one, with the block it
+    /// is. A screen reader is told of it when it moves ([`newly_said`]): a press of − or +
+    /// changes only that line and the names of the two buttons, which are not read again.
+    fn custom_sides(&self) -> Vec<(BlockId, String)> {
+        let custom = |id| match id {
+            BlockId::SizeLongest(kind) => self
+                .group(kind)
+                .is_some_and(|group| matches!(group.choice.size, Size::Custom(_))),
+            _ => false,
+        };
+        self.blocks
+            .iter()
+            .filter(|block| custom(block.id))
+            .map(|block| (block.id, block.text.clone()))
+            .collect()
+    }
+
+    /// The warning that the destination cannot be written, while it is shown.
+    pub fn cannot_write(&self) -> Option<&str> {
+        let warning = self.blocks.iter().find(|b| b.id == BlockId::CannotWrite)?;
+        Some(&warning.text)
     }
 
     /// Every part in Tab order, scrolled; the close button is fixed.
@@ -412,6 +470,16 @@ impl ConvertPanel {
             Part::Quality(kind, i) => QUALITIES.get(i).map_or(Outcome::None, |&(quality, _)| {
                 Outcome::Quality(kind, quality)
             }),
+            Part::Size(kind, i) => self.group(kind).map_or(Outcome::None, |group| {
+                // Past the fixed sizes stands Custom, which starts from the size of now.
+                let now = group.choice.size;
+                let size = SIZES.get(i).copied().unwrap_or_else(|| now.custom());
+                Outcome::Size(kind, size)
+            }),
+            Part::SizeStep(kind, larger) => self
+                .group(kind)
+                .and_then(|group| step(group.choice.size, larger))
+                .map_or(Outcome::None, |size| Outcome::Size(kind, size)),
             Part::Beside => Outcome::Beside,
             Part::ChooseFolder => Outcome::ChooseFolder,
             Part::Convert => Outcome::Convert,
@@ -434,8 +502,8 @@ impl ConvertPanel {
         key != PanelKey::Activate || self.focus_visible
     }
 
-    /// Up, down and Tab walk through the parts; left and right choose the format or the quality
-    /// beside the focused one.
+    /// Up, down and Tab walk through the parts; left and right choose the format, the quality or
+    /// the size beside the focused one.
     pub fn key(&mut self, key: PanelKey) -> Outcome {
         match key {
             PanelKey::Tab { backwards: true } | PanelKey::Up => self.move_focus(-1),
@@ -449,6 +517,7 @@ impl ConvertPanel {
                 let next = match self.focus {
                     Part::Format(kind, i) => step(i).map(|i| Part::Format(kind, i)),
                     Part::Quality(kind, i) => step(i).map(|i| Part::Quality(kind, i)),
+                    Part::Size(kind, i) => step(i).map(|i| Part::Size(kind, i)),
                     _ => None,
                 };
                 if let Some(next) = next {
@@ -554,6 +623,31 @@ impl ConvertPanel {
         self.content_h = page.y + BOTTOM_GAP;
         self.parts = page.parts;
         self.blocks = page.blocks;
+    }
+}
+
+/// The size a step of Custom leads to, `None` past an end of the list.
+fn step(size: Size, larger: bool) -> Option<Size> {
+    match larger {
+        true => size.larger(),
+        false => size.smaller(),
+    }
+}
+
+impl Session {
+    /// Does what `outcome` asks for when the session alone can do it. False for any other outcome,
+    /// which is left to the app.
+    pub fn take(&mut self, outcome: &Outcome) -> bool {
+        match *outcome {
+            Outcome::Choose(kind, format) => self.choose(kind, format),
+            Outcome::Quality(kind, quality) => self.set_quality(kind, quality),
+            Outcome::Size(kind, size) => self.set_size(kind, size),
+            Outcome::Beside => self.set_destination(Destination::Beside),
+            Outcome::Cancel => self.cancel(),
+            Outcome::Again => self.clear(),
+            _ => return false,
+        }
+        true
     }
 }
 

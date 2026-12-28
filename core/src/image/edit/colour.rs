@@ -28,6 +28,13 @@ impl Transfer {
         }
     }
 
+    /// The linear light of every value a file holds, from 0 to `most`.
+    pub(crate) fn decode_table(self, most: u16) -> Vec<f32> {
+        (0..=most)
+            .map(|v| self.decode(f32::from(v) / f32::from(most)))
+            .collect()
+    }
+
     /// The encoded value of linear light.
     pub fn encode(self, v: f32) -> f32 {
         let v = v.max(0.0);

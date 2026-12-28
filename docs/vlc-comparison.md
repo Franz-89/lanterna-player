@@ -4,6 +4,7 @@
 - Updated December 18, 2026: Lanterna 0.7.1 (Windows app), status verified in the code.
 - Fact check of December 19, 2026, against VLC 3.0.24 (latest stable, released September 22, 2026) and the VLC 4 nightly builds. VLC 4.0 has not been released: it exists only in nightly builds, so its features are marked as such. Claims about VLC come from VideoLAN's manual, source and changelogs; sources are listed at the end.
 - Updated December 26, 2026: file conversion, new in Lanterna 1.1.0; the VLC side was not checked again.
+- Updated December 27, 2026: the size of converted videos and pictures, new in Lanterna 1.2.0; the VLC side was not checked again.
 - New in this version: interesting features from other players (PotPlayer, MPC-HC and MPC-BE, mpv and mpv.net, SMPlayer, IINA, Infuse, Movist Pro, Plex, Jellyfin, Kodi, MX Player).
 
 ## At a glance
@@ -78,7 +79,7 @@ Legend: ✅ present, 🟡 partial or in development, ❌ absent. "Novità" indic
 | DLNA TVs | 🟡 VLC 3 browses UPnP servers and can stream and transcode by hand; renderer discovery and output only in VLC 4 | ✅ new: button, list, GPU conversion, subtitles | medium |
 | Chromecast | ✅ | 🟡 planned (3.N) | medium |
 | **VLC's long tail** | | | |
-| Conversion of video and audio files | ✅ | ✅ new in 1.1.0: a format and a quality, many files at once, no advanced settings; pictures too | low |
+| Conversion of video and audio files | ✅ | ✅ new in 1.1.0: a format and a quality, many files at once, no advanced settings; pictures too; a size for videos and pictures since 1.2.0 | low |
 | Discs, streaming, recording, capture, extensions, skins, web interface | ✅ | ❌ by choice | low |
 
 ## What VLC still does beyond Lanterna
@@ -167,7 +168,7 @@ Each item is checked against VLC 3.0.24 and the VLC 4 nightly builds (December 1
 
 - **Discs and capture:** DVD, Blu-ray, Audio CD and VCD/SVCD playback, capture devices, desktop recording.
 - **Network input:** opens network URLs and streams, browses NAS and UPnP sources, and sends to Chromecast. VLC 3.0.24 removed its bundled YouTube script, so generic URLs are the real strength.
-- **Streaming:** stream output and VLM for multiple streams. File conversion is in both players; Lanterna offers only a format and a quality, with no codec, bitrate or resolution settings, and does not cut or join files.
+- **Streaming:** stream output and VLM for multiple streams. File conversion is in both players; Lanterna offers only a format, a quality and, for videos and pictures, a smaller size, with no codec, bitrate or frame rate settings, and does not cut or join files.
 - **Queue and navigation tools:** playlist files, editable and saveable queues, bookmarks, jump to a time, codec information.
 - **Audio and video controls:** 10-band equalizer, spatializer, HDMI passthrough, arbitrary rotation, more picture filters.
 - **Extensions and control:** Lua extensions, skins, customizable hotkeys, mouse gestures, web interface. The VLSub extension searches OpenSubtitles, with results depending on the service.

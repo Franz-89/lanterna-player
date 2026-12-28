@@ -503,6 +503,38 @@ pub(in crate::image) fn carry(
     Carried { dropped, exif, xmp }
 }
 
+/// Brings what the metadata of `carried` says in pixels from a picture of `from` to the same
+/// picture made `to`: the subject, the resolution of the sensor, the panorama and the size face
+/// regions were marked on. What cannot be brought is taken out, and told where it is a region. A
+/// picture that was not `upright` in its file has lost its places already, but for the subject in
+/// the XMP, which goes.
+pub(in crate::image) fn rescale(
+    carried: &mut Carried,
+    from: (u32, u32),
+    to: (u32, u32),
+    upright: bool,
+) {
+    if let Some(block) = &mut carried.exif {
+        exif::scale_places(block, from, to);
+    }
+    if let Some(packet) = carried.xmp.take() {
+        let made = if upright {
+            xmp::scaled(&packet, from, to)
+        } else {
+            xmp::without_subject(&packet).map(|packet| (packet, false))
+        };
+        match made {
+            Ok((packet, left_out)) => {
+                if left_out {
+                    note(&mut carried.dropped, Dropped::Regions);
+                }
+                carried.xmp = Some(packet);
+            }
+            Err(_) => note(&mut carried.dropped, Dropped::Xmp),
+        }
+    }
+}
+
 /// What the picture at `path` will lack when it is saved with `adjustments`, from what the file
 /// says before the picture is decoded: the same decisions as [`Saved::dropped`], so that an app can
 /// warn before it replaces a file. Texts of a PNG that do not fit the budget, and what only a

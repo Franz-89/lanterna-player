@@ -7,12 +7,13 @@ use crate::convert::plan::{Lane, Loss, Task, Work, plan_media};
 use crate::convert::read::{Colour, DolbyVision};
 use crate::convert::video::tests::{AMF, NONE, caps, film};
 use crate::convert::video::tonemap::Curve;
-use crate::convert::{Choice, Quality};
+use crate::convert::{Choice, Quality, Size};
 
 fn planned(facts: &MediaFacts) -> Plan {
     let choice = Choice {
         format: Format::Gif,
         quality: Quality::High,
+        size: Default::default(),
     };
     plan_media(facts, choice, &caps(), &NONE, None)
 }
@@ -316,6 +317,7 @@ fn what_cannot_be_read_as_a_picture_is_not_offered() {
     let choice = Choice {
         format: Format::Gif,
         quality: Quality::High,
+        size: Default::default(),
     };
     let without = Capabilities::default();
     let planned = plan_media(&film(), choice, &without, &AMF, None);
@@ -329,4 +331,39 @@ fn a_gif_of_an_hdr_video_loses_the_hdr() {
     }
     // Under Dolby Vision over normal colours there was none.
     assert_eq!(work(&hdr(Hdr::DolbyVision, Some((8, Some(2))))).0.lost, []);
+}
+
+#[test]
+fn a_gif_is_at_most_480_wide_and_within_the_size() {
+    let sized = |width, height, size| {
+        let mut facts = film();
+        let picture = facts.media.video.as_mut().unwrap();
+        (picture.width, picture.height) = (width, height);
+        let choice = Choice {
+            format: Format::Gif,
+            quality: Quality::High,
+            size,
+        };
+        let Plan::Work(work) = plan_media(&facts, choice, &caps(), &NONE, None) else {
+            panic!("no work");
+        };
+        let Task::Gif(gif) = work.task.clone() else {
+            panic!("{:?}", work.task);
+        };
+        (work.bytes.unwrap(), said(&gif))
+    };
+    // Already within the size, the arguments are those of the original one.
+    assert_eq!(sized(640, 360, Size::Hd), sized(640, 360, Size::Original));
+    let original = sized(1080, 1920, Size::Original);
+    assert!(original.1.contains("scale=w='min(480,round(iw*"));
+    let small = sized(1080, 1920, Size::Custom(640));
+    assert!(
+        small.1.contains(
+            "scale=w='max(1,min(min(480,round(iw*if(gt(sar,0),sar,1))),\
+                       floor(640*min(1,iw*if(gt(sar,0),sar,1)/ih))))'"
+        ),
+        "{}",
+        small.1
+    );
+    assert!(small.0 < original.0, "{} {}", small.0, original.0);
 }

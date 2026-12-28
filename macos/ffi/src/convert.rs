@@ -15,7 +15,7 @@ use lc::controls::Rect;
 use lc::convert::{Destination, Notice, Session, Tools};
 use lc::engine::mpv::MpvLib;
 use lc::panels::convert::{
-    BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
+    BlockId, BlockKind, ConvertPanel, Item, Outcome, Part, cut_path, finished_notice, frame_wait,
 };
 use lc::panels::settings::{NoteSetting, PanelTexts};
 use lc::panels::{PanelKey, Scroll, viewport_height};
@@ -189,6 +189,8 @@ struct State {
     session: Option<Session>,
     /// There while the panel is open.
     panel: Option<Owned>,
+    /// What the panel has VoiceOver say, until [`Converter::said`] takes it.
+    said: Vec<String>,
     /// Where the pointer is on the panel.
     pointer: Option<(f32, f32)>,
     /// When the session was last taken in.
@@ -207,7 +209,7 @@ impl State {
         let (Some(session), Some(panel)) = (&self.session, &mut self.panel) else {
             return;
         };
-        panel.0.update(session.view());
+        self.said.extend(panel.0.update(session.view()));
         self.hover();
     }
 
@@ -250,14 +252,18 @@ impl State {
                     path: path_string(&file),
                 });
             }
-            Outcome::Choose(kind, format) => session.choose(kind, format),
-            Outcome::Quality(kind, quality) => session.set_quality(kind, quality),
-            Outcome::Beside => session.set_destination(Destination::Beside),
+            outcome @ (Outcome::Choose(..)
+            | Outcome::Quality(..)
+            | Outcome::Size(..)
+            | Outcome::Beside
+            | Outcome::Cancel
+            | Outcome::Again) => {
+                // Swift saves the choices after every call, see `Converter::keep`.
+                session.take(&outcome);
+            }
             Outcome::Convert => {
                 session.start();
             }
-            Outcome::Cancel => session.cancel(),
-            Outcome::Again => session.clear(),
         }
         self.sync();
         None
@@ -311,7 +317,8 @@ impl Converter {
     fn scene_of(&self, c: &ConvertPanel) -> ConvertScene {
         let parts = c.parts();
         let blocks = c.blocks();
-        let block_id = |i: usize| format!("block {:?}", blocks[i].id);
+        let named = |id: BlockId| format!("block {id:?}");
+        let block_id = |i: usize| named(blocks[i].id);
         let order = c
             .reading_order()
             .into_iter()
@@ -416,6 +423,7 @@ impl Converter {
             state: Mutex::new(State {
                 session: Some(session),
                 panel: None,
+                said: Vec::new(),
                 pointer: None,
                 drawn: None,
                 player: None,
@@ -437,6 +445,12 @@ impl Converter {
             session.panel_opened(current.as_deref().map(Path::new));
             let mut panel = ConvertPanel::new(session.view(), SETTINGS_W, height as f32, texts);
             panel.focus_visible = keyboard;
+            // A warning that is there from the start is said too.
+            s.said = panel
+                .cannot_write()
+                .map(str::to_owned)
+                .into_iter()
+                .collect();
             s.panel = Some(Owned(panel));
             s.pointer = None;
         });
@@ -466,6 +480,11 @@ impl Converter {
     /// The panel as it is now; `None` while it is closed.
     pub fn scene(&self) -> Option<ConvertScene> {
         self.with(|s| s.panel().map(|panel| self.scene_of(panel)))
+    }
+
+    /// What to say aloud since the last call, in order.
+    pub fn said(&self) -> Vec<String> {
+        self.with(|s| std::mem::take(&mut s.said))
     }
 
     pub fn set_height(&self, height: f64) {
@@ -645,7 +664,7 @@ impl Converter {
         });
     }
 
-    /// `settings` with what the panel chose: the formats, the qualities and the folder.
+    /// `settings` with what the panel chose: the formats, the qualities, the sizes and the folder.
     pub fn keep(&self, settings: Settings) -> Settings {
         let Some(saved) = self.with(|s| s.session.as_ref().map(Session::saved)) else {
             return settings;

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use super::*;
-use crate::convert::{Capabilities, Quality};
+use crate::convert::{Capabilities, Quality, Size};
 use crate::image::export::picture_facts;
 
 /// The facts of a 40x30 picture `name`, written by the writer of its extension.
@@ -19,6 +19,7 @@ fn facts_of(dir: &Path, name: &str, alpha: bool) -> PictureFacts {
     let choice = Choice {
         format,
         quality: Quality::High,
+        size: Default::default(),
     };
     let to = dir.join("made");
     readers
@@ -29,7 +30,15 @@ fn facts_of(dir: &Path, name: &str, alpha: bool) -> PictureFacts {
 }
 
 fn planned(facts: &PictureFacts, format: Format, quality: Quality) -> Plan {
-    plan_picture(facts, Choice { format, quality }, &Encoders::default())
+    plan_picture(
+        facts,
+        Choice {
+            format,
+            quality,
+            size: Default::default(),
+        },
+        &Encoders::default(),
+    )
 }
 
 #[test]
@@ -109,6 +118,7 @@ fn a_gone_file_is_missing_and_the_reader_stays() {
     let choice = Choice {
         format: Format::Jpg,
         quality: Quality::High,
+        size: Default::default(),
     };
     for _ in 0..2 {
         let done = readers.convert(
@@ -131,7 +141,7 @@ fn the_memory_is_not_under_what_was_measured_and_lets_two_photos_run() {
     let dir = tempfile::tempdir().unwrap();
     let caps = Capabilities::from_lists(" V....D libsvtav1   AV1", "");
     let svt = Encoders::of(Path::new("ffmpeg"), &caps);
-    let mib = |facts: &PictureFacts, format| memory(facts, format, &svt).unwrap() >> 20;
+    let mib = |facts: &PictureFacts, format| memory(facts, format, None, &svt).unwrap() >> 20;
     let mut photo = facts_of(dir.path(), "a.jpg", false);
     // Two phone photos of 12 megapixels fit in the gigabyte together, whatever they become.
     photo.size = Some((4032, 3024));
@@ -164,7 +174,7 @@ fn what_libmpv_reads_takes_what_was_measured_of_it() {
         facts.size = Some(size);
         facts.transparent = Some(transparent);
         facts.sixteen = sixteen;
-        memory(&facts, Format::Jpg, &Encoders::default()).unwrap() >> 20
+        memory(&facts, Format::Jpg, None, &Encoders::default()).unwrap() >> 20
     };
     let (phone, iphone, large) = ((4032, 3024), (8064, 6048), (8000, 6000));
     // The peaks measured into JPG, in MiB, and not much more.
@@ -207,6 +217,7 @@ fn readers_are_kept_from_file_to_file_and_are_no_more_than_work_at_once() {
         let choice = Choice {
             format: Format::Jpg,
             quality: Quality::High,
+            size: Default::default(),
         };
         let cancel = AtomicBool::new(false);
         let to = dir.path().join(name);
@@ -243,8 +254,9 @@ fn a_still_webp_takes_what_was_measured_of_it_and_an_animated_one_that_of_libmpv
     let mut facts = facts_of(dir.path(), "a.png", false);
     facts.format = ImageFormat::Webp;
     facts.size = Some((8000, 6000));
-    let mib =
-        |facts: &PictureFacts| memory(facts, Format::Jpg, &Encoders::default()).unwrap() >> 20;
+    let mib = |facts: &PictureFacts| {
+        memory(facts, Format::Jpg, None, &Encoders::default()).unwrap() >> 20
+    };
     // The peaks into JPG, in MiB, of a file of so many bytes: lossless opaque, lossless and
     // lossy with transparency.
     for (transparent, bytes, peak) in [
@@ -287,6 +299,7 @@ fn an_animation_is_planned_by_its_canvas() {
         let choice = Choice {
             format: Format::WebP,
             quality: Quality::Medium,
+            size: Default::default(),
         };
         match plan_picture(&facts, choice, &Encoders::default()) {
             Plan::Work(Work {
@@ -305,4 +318,126 @@ fn an_animation_is_planned_by_its_canvas() {
     let two = plan(2);
     assert_eq!(plan(2000), two);
     assert!(two < 64 << 20, "{two}");
+}
+
+fn planned_at(facts: &PictureFacts, format: Format, size: Size) -> Plan {
+    let choice = Choice {
+        format,
+        quality: Quality::High,
+        size,
+    };
+    plan_picture(facts, choice, &Encoders::default())
+}
+
+#[test]
+fn a_picture_over_the_size_is_made_again_and_one_within_it_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut jpg = facts_of(dir.path(), "a.jpg", false);
+    let skipped = Plan::Skip(Skip::SameFormat);
+    for (size, over) in [
+        ((4032, 3024), true),
+        ((3024, 4032), true),
+        ((800, 600), false),
+    ] {
+        jpg.size = Some(size);
+        let plan = planned_at(&jpg, Format::Jpg, Size::FullHd);
+        assert_eq!(matches!(plan, Plan::Work(_)), over, "{size:?}");
+        assert_eq!(plan == skipped, !over, "{size:?}");
+    }
+    // Lossless too, where the quality says nothing.
+    let mut png = facts_of(dir.path(), "a.png", false);
+    png.size = Some((4032, 3024));
+    assert!(matches!(
+        planned_at(&png, Format::Png, Size::Hd),
+        Plan::Work(_)
+    ));
+    assert_eq!(planned_at(&png, Format::Png, Size::Original), skipped);
+    // Not known until it is decoded, it is not passed over.
+    png.size = None;
+    assert!(matches!(
+        planned_at(&png, Format::Png, Size::Hd),
+        Plan::Work(_)
+    ));
+    assert_eq!(planned_at(&png, Format::Png, Size::Original), skipped);
+}
+
+#[test]
+fn the_limits_of_a_format_and_the_memory_are_those_of_the_new_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut facts = facts_of(dir.path(), "a.png", false);
+    facts.size = Some((20_000, 1000));
+    assert_eq!(
+        planned_at(&facts, Format::WebP, Size::Original),
+        Plan::Refuse(Refusal::TooLarge)
+    );
+    assert!(matches!(
+        planned_at(&facts, Format::WebP, Size::FullHd),
+        Plan::Work(_)
+    ));
+    // Uncompressed: the bytes of the new pixels.
+    facts.size = Some((4000, 3000));
+    let Plan::Work(work) = planned_at(&facts, Format::Bmp, Size::Custom(800)) else {
+        panic!("not planned");
+    };
+    assert_eq!(work.bytes, Some(800 * 600 * 3));
+    // Read at its own size, written at the new one.
+    facts.size = Some((8000, 6000));
+    let takes = |smaller| memory(&facts, Format::WebP, smaller, &Encoders::default()).unwrap();
+    let (whole, small) = (takes(None), takes(Some((1920, 1440))));
+    assert!(small < whole, "{small} and {whole}");
+    let (pixels, new) = (8000 * 6000u64, 1920 * 1440u64);
+    let filter = export::shrink_memory((8000, 6000), (1920, 1440));
+    assert!(filter > 1 << 20 && filter < 4 << 20, "{filter}");
+    assert!(small >= (pixels + new) * 3, "{small}");
+}
+
+#[test]
+fn an_animation_over_the_size_is_made_again_and_holds_both_canvases() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut facts = facts_of(dir.path(), "a.gif", false);
+    facts.frames = 3;
+    facts.size = Some((4000, 3000));
+    let held = |format, size| match planned_at(&facts, format, size) {
+        Plan::Work(Work {
+            task: Task::Picture { memory, .. },
+            seconds,
+            bytes,
+            ..
+        }) => {
+            assert_eq!((seconds, bytes), (Some(1.0), None));
+            memory.unwrap()
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        planned_at(&facts, Format::Gif, Size::Original),
+        Plan::Skip(Skip::SameFormat)
+    );
+    let (small, whole) = (
+        held(Format::Gif, Size::Hd),
+        held(Format::WebP, Size::Original),
+    );
+    assert!(small < whole, "{small} and {whole}");
+    let (pixels, new) = (4000 * 3000u64, 1280 * 960u64);
+    let filter = export::shrink_memory((4000, 3000), (1280, 960));
+    // The canvas drawn on and two more of the source; two frames, what is shown and the frame
+    // being filtered of the new size.
+    assert!(small >= pixels * 12 + new * 16 + filter, "{small}");
+    assert!(held(Format::WebP, Size::Hd) < whole);
+    // A format of 16383 takes it once it is small enough.
+    facts.size = Some((20_000, 1000));
+    assert!(matches!(
+        planned_at(&facts, Format::WebP, Size::Hd),
+        Plan::Work(_)
+    ));
+    // Within the size it is as before.
+    facts.size = Some((800, 600));
+    assert_eq!(
+        planned_at(&facts, Format::Gif, Size::Hd),
+        Plan::Skip(Skip::SameFormat)
+    );
+    assert_eq!(
+        planned_at(&facts, Format::Gif, Size::Original),
+        Plan::Skip(Skip::SameFormat)
+    );
 }

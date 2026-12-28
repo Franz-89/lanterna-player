@@ -4,13 +4,13 @@
 use std::path::Path;
 
 use super::args::{Args, deinterlacing, set_colours, turning, unturned};
-use super::{CAMERA_360, Deinterlace, colour_of};
+use super::{CAMERA_360, Deinterlace, Scale, above_1080p, colour_of, no_base};
 
 use super::tonemap::{Curve, Tone, lut};
 use crate::cast::media::Hdr;
 use crate::convert::plan::{Lane, Loss, Plan, Task, Work};
 use crate::convert::read::{Colour, MediaFacts};
-use crate::convert::{Capabilities, Format, Refusal};
+use crate::convert::{Capabilities, Format, Refusal, Size};
 
 #[cfg(test)]
 mod tests;
@@ -50,6 +50,8 @@ pub(crate) struct Gif {
     /// As the file holds the picture, before it is turned.
     pub width: u32,
     pub height: u32,
+    /// The longest side asked for, when it is shorter than that of the source.
+    pub longest: Option<u32>,
     /// Bytes of working memory the conversion takes.
     pub memory: u64,
     /// How long the picture plays, in milliseconds.
@@ -58,8 +60,8 @@ pub(crate) struct Gif {
     pub choosing_secs: u32,
 }
 
-/// The plan of the GIF of the video in `facts`.
-pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
+/// The plan of the GIF of the video in `facts`, within `size`.
+pub(super) fn plan(facts: &MediaFacts, size: Size, caps: &Capabilities) -> Plan {
     if CAMERA_360.contains(&facts.video_facts.extension.as_str()) {
         return Plan::Refuse(Refusal::Camera360);
     }
@@ -75,7 +77,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         return unreadable("no stream number");
     };
     let dolby = facts.video_facts.dolby_vision;
-    if dolby.is_some_and(|d| !d.has_base) {
+    if no_base(dolby) {
         return Plan::Refuse(Refusal::DolbyVisionOnly);
     }
     // Under Dolby Vision over normal colours there is no HDR. `ffmpeg` cannot map HDR to normal
@@ -132,7 +134,12 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         _ => (picture.width, picture.height),
     };
     // The size of the GIF, taking the pixels for square: the file does not always say.
-    let wide = u64::from(width.min(WIDEST));
+    let longest = Scale::of(facts, (picture.width, picture.height), size).map(|scale| scale.limit);
+    let mut wide = u64::from(width.min(WIDEST));
+    if let Some(limit) = longest {
+        let most = u64::from(limit) * u64::from(width) / u64::from(width.max(height));
+        wide = wide.min(most).max(1);
+    }
     let tall = (wide * u64::from(height)).div_ceil(u64::from(width));
     let rate = picture.fps.map_or(RATE, |fps| fps.min(RATE));
     let pictures = (seconds * rate).ceil() as u64;
@@ -170,6 +177,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
             fast: picture.fps.is_some_and(|fps| fps >= RATE),
             width: picture.width,
             height: picture.height,
+            longest,
             memory,
             length_ms: (seconds * 1000.0).round() as u32,
             choosing_secs: u32::try_from(drawn / SLOWEST_DRAWN).unwrap_or(u32::MAX),
@@ -179,7 +187,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
 
 impl Gif {
     pub(in crate::convert) fn above_1080p(&self) -> bool {
-        u64::from(self.width) * u64::from(self.height) > 1920 * 1088
+        above_1080p((self.width, self.height))
     }
 
     /// What `ffmpeg` is given before the input and after it; the output follows. `cube` is the file
@@ -214,8 +222,16 @@ impl Gif {
             Some(_) => "+accurate_rnd+full_chroma_int,format=gbrp16le",
             None => "",
         };
+        let wide = format!("min({WIDEST},round(iw*{aspect}))");
+        // Within the longest side too, which is the height of a picture that stands upright.
+        let wide = match self.longest {
+            Some(limit) => {
+                format!("max(1,min({wide},floor({limit}*min(1,iw*{aspect}/ih))))")
+            }
+            None => wide,
+        };
         filters.push(format!(
-            "scale=w='min({WIDEST},round(iw*{aspect}))':h='max(1,round(ow*ih/(iw*{aspect})))'\
+            "scale=w='{wide}':h='max(1,round(ow*ih/(iw*{aspect})))'\
              :flags=lanczos{narrowed}{fine}"
         ));
         if let Some(cube) = cube {

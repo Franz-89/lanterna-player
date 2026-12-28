@@ -13,6 +13,7 @@ use crate::convert::read::{AudioFacts, MediaFacts, VideoFacts};
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
 use crate::media::encoders::{HwEncoder, HwSupport, OutVideo};
+use crate::panels::convert::Outcome;
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -919,6 +920,7 @@ fn a_format_gone_from_the_build_falls_back() {
     saved.choices.audio = Choice {
         format: Format::Flac,
         quality: Quality::Medium,
+        size: Default::default(),
     };
     let mut bench = Bench::new(Fake::default(), saved.clone(), None);
     bench.until(|view| view.ready);
@@ -929,7 +931,8 @@ fn a_format_gone_from_the_build_falls_back() {
         view.groups[0].choice,
         Choice {
             format: Format::Wav,
-            quality: Quality::Medium
+            quality: Quality::Medium,
+            size: Default::default(),
         }
     );
     assert_eq!(view.groups[1].formats, Format::all_for(Kind::Picture));
@@ -2177,4 +2180,49 @@ fn a_folder_of_the_open_file_that_never_answers_holds_convert_for_the_limit_only
     bench.until(|view| !matches!(view.phase, Phase::Choosing));
     assert!(before.elapsed() < LONGEST / 2, "{:?}", before.elapsed());
     held.open("r-dead");
+}
+
+#[test]
+fn a_size_is_chosen_for_each_kind() {
+    let mut bench = Bench::ready(None);
+    bench.session.add(&bench.files(&["a.png"]));
+    bench.settle();
+    bench.session.set_size(Kind::Picture, Size::Hd);
+    let choices = bench.session.saved().choices;
+    assert_eq!(choices.picture.size, Size::Hd);
+    assert_eq!(choices.video.size, Size::Original);
+    assert_eq!(bench.session.view().groups[0].choice.size, Size::Hd);
+}
+
+#[test]
+fn the_session_takes_the_choices_of_the_panel() {
+    let mut bench = Bench::ready(None);
+    bench.session.add(&bench.files(&["a.png"]));
+    bench.settle();
+    for outcome in [
+        Outcome::Choose(Kind::Picture, Format::Jpg),
+        Outcome::Quality(Kind::Picture, Quality::Small),
+        Outcome::Size(Kind::Picture, Size::Custom(800)),
+    ] {
+        assert!(bench.session.take(&outcome), "{outcome:?}");
+    }
+    let choice = bench.session.saved().choices.picture;
+    assert_eq!(
+        (choice.format, choice.quality, choice.size),
+        (Format::Jpg, Quality::Small, Size::Custom(800))
+    );
+    let folder = Destination::Folder(bench.dir.path().to_path_buf());
+    bench.session.set_destination(folder);
+    assert!(bench.session.take(&Outcome::Beside));
+    assert_eq!(bench.session.saved().folder, None);
+    let before = bench.session.saved();
+    assert!(bench.session.take(&Outcome::Cancel));
+    for outcome in [Outcome::None, Outcome::ChooseFolder, Outcome::Convert] {
+        assert!(!bench.session.take(&outcome), "{outcome:?}");
+    }
+    assert_eq!(bench.session.saved(), before);
+    assert!(!bench.session.running());
+    assert!(bench.session.take(&Outcome::Again));
+    assert!(bench.session.view().groups.is_empty());
+    assert_eq!(bench.session.saved(), before);
 }
