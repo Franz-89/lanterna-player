@@ -30,7 +30,7 @@
 - Branches: `initial-development-command-line` holds the design and this plan. From it `initial-development-command-line-step1-core`, then `-step2-convert-info`, `-step3-installers`, `-step4-speech`, `-step5-docs`, each from the one before, so that nobody waits for a merge.
 - The pull request of a phase is opened as a draft at its first commit, for CI. When CI is green it stops being a draft and gets a comment that starts with **Ready for Windows**: the commit, what to run, what is expected, what is known to be missing.
 - The Windows session answers with **Windows: passed** or **Windows: failed** and, for each failure, the command, the output and what was expected. The Mac session fixes on the branch of that phase and brings the fix into the later ones with a merge.
-- The Mac session merges into `initial-development`, in order, when CI is green and the Windows session has answered; never into `main`.
+- The Windows session merges into `initial-development`, in order, each phase after its tests on the PC have passed; never into `main`. The Mac session does not merge.
 - A box is checked by the Mac session, the ones done by hand on Windows only after the answer in the pull request.
 
 ## Review Focus
