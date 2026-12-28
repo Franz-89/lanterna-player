@@ -77,6 +77,15 @@ Pictures can be saved as new files; the originals are only read. They are made i
 - **Not converted,** with the reason: OpenEXR, Radiance, DPX, PFM and JPEG in CMYK; JPEG XR outside Windows; HDR pictures with a PQ or HLG curve; damaged or cut files; a picture larger than the new format holds (16383 a side for WebP, 65535 for JPG, GIF and TGA; for AVIF, beyond what the fast encoder takes, more than 24 megapixels).
 - **Speed and memory.** Several pictures at once, within an eighth of the memory of the computer (1 to 4 GiB); a picture that needs more runs alone.
 
+## Command line
+
+`lanterna convert`, `info`, `subtitles` and `transcribe` run with no window, on the three systems, whether or not the player is open; files and no command open the player. They use the engines, formats, qualities, models and caches of the app.
+
+- **For scripts.** The files made are the only thing on standard output; progress and messages go to standard error. `--json` prints one JSON document at the end, `--quiet` shows no progress. Exit codes: 0 done (a file already in the format counts as done), 1 something failed, 2 wrong usage, 130 stopped. Ctrl+C removes what is half written.
+- **Safe.** Originals are only read and no file is replaced. A transcript or a translation is only saved, never printed. The settings of the app are read and never written.
+- **Downloads** are asked on the terminal with names and sizes; without a terminal nothing is downloaded unless `--yes` is given. An old model is never deleted.
+- **Same result every time:** `convert` starts from high quality and original size, not from the last choice of the panel.
+
 ## File associations
 
 Every app registers Lanterna for the video, audio and picture extensions of the core lists so that it is offered in "Open with" and in the system's default-apps list. Lanterna never makes itself the default for a type and never changes the user's choice. SVG, SVGZ and PSD, which another program normally edits, are in "Open with" only on Windows.

@@ -24,7 +24,7 @@ import shutil
 import sys
 from pathlib import Path
 
-PAGES = ["index.html", "compare.html", "formats.html", "news.html", "privacy.html"]
+PAGES = ["index.html", "compare.html", "formats.html", "news.html", "privacy.html", "command-line.html"]
 ORIGIN = "https://lanternaplayer.com/"
 # Folders taken whole: (attribute on a page, folder holding one sub-folder per value).
 DYNAMIC = [("data-ui", "assets/ui"), ("data-fx", "assets/effects"), ("data-moment", "assets/moments")]
