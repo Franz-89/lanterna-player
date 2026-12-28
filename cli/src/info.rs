@@ -2,12 +2,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use lanterna_core::cast::{Container, Hdr};
 use lanterna_core::convert::{Failure, MediaFacts, Reader, TrackFacts};
-use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::image::{
     self, InfoFacts, InfoField, InfoValue, Sniffed, Taken, info_rows, meta,
 };
@@ -117,10 +115,10 @@ impl Media<'_> {
         let reader = match &mut self.reader {
             Some(reader) => reader,
             None => {
-                let lib = MpvLib::load(self.libmpv).map_err(|e| {
+                let lib = crate::mpv::load(self.libmpv).map_err(|e| {
                     refused("convert_error", format!("libmpv cannot be loaded: {e}"))
                 })?;
-                let reader = Reader::new(&Arc::clone(&lib)).map_err(why)?;
+                let reader = Reader::new(&lib).map_err(why)?;
                 self.reader.insert(reader)
             }
         };

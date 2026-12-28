@@ -5,12 +5,12 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:47:47+01:00
-covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift]
-src_hash: 714533b0f184
+timestamp: 2026-12-28T12:57:43+01:00
+covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift, linux/tests/command_line.rs]
+src_hash: 94e3829063bf
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
-ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`)
+ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`); the Linux app calls `run` from `main` in `linux/src/main.rs` when `is_command`, before anything of GTK
 FLOW:
 1. `run` → no command first (`is_command`) → `open::open_files` → `Host::open`
 2. A command → `args::Cli` (clap; values checked through core) → `dispatch` → one module per command
@@ -32,6 +32,7 @@ CONTRACT:
 - `convert` output: the new files, one per line, in their folder as written; failures, losses and a last line on standard error
 - `convert --json`: `made`, `skipped` (already in the format, or of another kind in a folder), `failed` (`source`, `reason`, `message`), `lost` (`source`, `what`, `message`), `left`, `cancelled`; paths absolute
 - macOS script: its second line is `CommandLineTool.marker`, by which ours is recognised; `install` leaves any other file or link, refuses a translocated, disk-image or non-`.app` bundle, and asks the administrator (`do shell script`) only when the folder cannot be written; the privileged command checks for a stranger's file again (exit 3)
+- `sandbox::refusal(folders)`: `None` outside a Flatpak or when every folder can be written, else the folders refused and the one message to print (with `Pictures/Lanterna` and the `flatpak override` line); a command asks it before long work with the folders its new files would go to
 - `output::Output`: `line`/`path` (text results), `document` (`--json`), `progress`, `message`
 - `stop::on_ctrl_c()` the flag a long command looks at
 - `running::Running` holds the mutex `core::CLI_WORKING_MUTEX` while a command works (Windows): the player puts its update off
@@ -46,6 +47,7 @@ RULES:
 - Results go to standard output, everything else to standard error; a closed pipe is no error
 - A missing file given to a command is wrong usage (exit 2); given to the player it is a failure (exit 1)
 - Originals are only read, no file is replaced, `settings.toml` is never written
+- What the sandbox refuses is told once, not with each file: a refused `--out` ends `convert` before any work; beside the originals the other folders are still converted and the refused files count as failed (their `--json` entries stay)
 - A named file that cannot become the format is a failure; one found in a folder is left out
 - `convert` uses the app's conversion cache folder, so either removes what the other left half written
 - Few dependencies: the Linux and macOS apps link the library with their own lock files
@@ -58,6 +60,7 @@ GOTCHAS:
 - Pictures need libmpv too, to be decoded
 - The tests of `info` run the built program; on Windows it takes libmpv from beside itself, so the test copies both into a folder
 - `systemd-inhibit` is refused to a session with no seat (ssh): then nothing holds the computer awake
+- The `/tmp` and `/var/tmp` of a Flatpak are its own: writing there succeeds and nothing reaches the user, so they count as refused unless given to the app
 - `files::expand` is called on Windows only; its tests run everywhere
 - A file with no duration is refused: a run over it never ends
 - libmpv is never unloaded: its threads can outlive the last instance, and `dlclose` then crashes the command as it ends (seen on Linux)

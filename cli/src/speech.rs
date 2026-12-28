@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::common::is_writable;
 use lanterna_core::convert::{self, MediaFacts, Reader};
-use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::media::tracks::{Track, TrackKind, TrackPrefs, choose_tracks};
 use lanterna_core::settings::Settings;
 use lanterna_core::speech::SubtitleCache;
@@ -35,7 +34,7 @@ use self::platform::CliPlatform;
 use crate::args::{Common, Speech};
 use crate::dirs::Dirs;
 use crate::output::Output;
-use crate::{DONE, FAILED, Host, STOPPED, USAGE, awake, files, stop};
+use crate::{DONE, FAILED, Host, STOPPED, USAGE, awake, files, mpv, sandbox, stop};
 
 /// How often the stop flag is looked at while a run is waited for.
 const POLL: Duration = Duration::from_millis(100);
@@ -116,6 +115,11 @@ pub fn run<P: Product>(
         }
         return USAGE;
     }
+    // A sandbox refuses in words of its own, said once and before long work.
+    if let Some(refusal) = refused_by_the_sandbox(args, &given) {
+        out.message(&refusal.message);
+        return FAILED;
+    }
     if let Some(folder) = &args.out
         && let Err(e) = std::fs::create_dir_all(folder).and_then(|()| probe(folder))
     {
@@ -170,6 +174,19 @@ pub fn run<P: Product>(
     }
     out.document(&document(&made, &failed));
     code
+}
+
+/// What a Flatpak says of the folders the new files would go to.
+fn refused_by_the_sandbox(args: &Speech, files: &[PathBuf]) -> Option<sandbox::Refusal> {
+    let whole = |path: &Path| std::path::absolute(path).ok();
+    let folders: Vec<PathBuf> = match &args.out {
+        Some(folder) => whole(folder).into_iter().collect(),
+        None => files
+            .iter()
+            .filter_map(|file| Some(whole(file)?.parent()?.to_path_buf()))
+            .collect(),
+    };
+    sandbox::refusal(folders.iter().map(PathBuf::as_path))
 }
 
 fn name_of(file: &Path) -> String {
@@ -311,11 +328,8 @@ impl Engines {
     fn new(common: &Common, host: &Host, stop: Arc<AtomicBool>) -> Result<Engines, String> {
         let dirs = Dirs::of(common.profile_dir.as_deref());
         let (settings, _) = Settings::load_without_writing(&dirs.config, None);
-        let lib = MpvLib::load(&host.libmpv)
+        let lib = mpv::load(&host.libmpv)
             .map_err(|e| format!("cannot load {}: {e}", host.libmpv.display()))?;
-        // Never unloaded: threads of libmpv and its libraries can outlive the last instance, and
-        // unmapping their code under them crashes the command as it ends.
-        std::mem::forget(Arc::clone(&lib));
         let reader = Reader::new(&lib).map_err(|e| format!("cannot start libmpv: {e:?}"))?;
         let (sender, events) = channel();
         let platform = Arc::new(CliPlatform::new(sender, host.ffmpeg.clone()));
