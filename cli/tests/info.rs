@@ -159,6 +159,13 @@ fn a_video_with_two_sounds_and_subtitles() {
         assert!(Path::new(film["source"].as_str().unwrap()).is_absolute());
         assert_eq!(film["kind"], "video");
         assert_eq!(film["container"], "matroska");
+        // The reader names the speakers of the track it opens alone: one channel is mono in both.
+        for track in film["audio"].as_array().unwrap() {
+            assert_eq!(
+                (&track["channels"], &track["layout"]),
+                (&json!(1), &json!("mono"))
+            );
+        }
         assert_eq!(film["title"], "The film");
         assert_eq!(
             film["bytes"],
