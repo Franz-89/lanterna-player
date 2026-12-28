@@ -104,8 +104,9 @@ With the player installed by Setup.
 
 - [ ] In a new PowerShell and a new Command Prompt, `lanterna --version` answers; a terminal opened before the installation does not know it. After uninstalling, a new terminal does not know it either.
 - [ ] In a folder of HEIC photos, `lanterna convert *.heic --to jpg` converts them all, in both terminals; names with accents or Japanese letters stay intact, also with `> list.txt` in the Command Prompt, and in PowerShell once `[Console]::OutputEncoding` is UTF-8, as the site page says.
-- [ ] Ctrl+C in a long `lanterna convert`: it stops with exit code 130, no half-written file is left and no `ffmpeg.exe` stays.
-- [ ] `lanterna film.mkv` with Lanterna closed opens it; with Lanterna open the running one takes the file and comes to the front.
+- [x] Ctrl+C in a long `lanterna convert`: it stops with exit code 130, no half-written file is left and no `ffmpeg.exe` stays.
+- [x] `lanterna film.mkv` with Lanterna closed opens it; with Lanterna open the running one takes the file and comes to the front.
+- [ ] With no speech or translation model, `lanterna transcribe film.mp4 --translate it`: one question for everything, both downloads after "y", then only the translated file.
 - [ ] `lanterna subtitles` on a video with the real model: it asks before downloading, writes the file, and the computer does not sleep meanwhile.
 - [ ] While a command works, an automatic update of the player waits.
 

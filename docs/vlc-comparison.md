@@ -5,6 +5,7 @@
 - Fact check of December 19, 2026, against VLC 3.0.24 (latest stable, released September 22, 2026) and the VLC 4 nightly builds. VLC 4.0 has not been released: it exists only in nightly builds, so its features are marked as such. Claims about VLC come from VideoLAN's manual, source and changelogs; sources are listed at the end.
 - Updated December 26, 2026: file conversion, new in Lanterna 1.1.0; the VLC side was not checked again.
 - Updated December 27, 2026: the size of converted videos and pictures, new in Lanterna 1.2.0; the VLC side was not checked again.
+- Updated December 28, 2026: the commands in a terminal, new in Lanterna 1.3.0; for VLC only the [manual page on converting from a terminal](https://docs.videolan.me/vlc-user/desktop/3.0/en/advanced/transcode/transcode_and_save.html) and the [list of its options](https://wiki.videolan.org/VLC_command-line_help/) were read.
 - New in this version: interesting features from other players (PotPlayer, MPC-HC and MPC-BE, mpv and mpv.net, SMPlayer, IINA, Infuse, Movist Pro, Plex, Jellyfin, Kodi, MX Player).
 
 ## At a glance
@@ -80,6 +81,7 @@ Legend: ✅ present, 🟡 partial or in development, ❌ absent. "Novità" indic
 | Chromecast | ✅ | 🟡 planned (3.N) | medium |
 | **VLC's long tail** | | | |
 | Conversion of video and audio files | ✅ | ✅ new in 1.1.0: a format and a quality, many files at once, no advanced settings; pictures too; a size for videos and pictures since 1.2.0 | low |
+| Commands in a terminal | ✅ plays, streams and converts, with many options | ✅ new in 1.3.0: `convert`, `info`, `subtitles`, `transcribe`, with no window; few options | low |
 | Discs, streaming, recording, capture, extensions, skins, web interface | ✅ | ❌ by choice | low |
 
 ## What VLC still does beyond Lanterna

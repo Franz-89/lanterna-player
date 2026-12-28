@@ -43,7 +43,7 @@ Plays almost everything through [libmpv](https://mpv.io/). It leaves out what mo
 
 ## Command line
 
-The next version, after 1.2.0, also works from a terminal, with no window; version 1.2.0 and earlier do not have this.
+From version 1.3, Lanterna also works from a terminal, with no window.
 
 ```
 lanterna convert <file|folder>... --to <format>
