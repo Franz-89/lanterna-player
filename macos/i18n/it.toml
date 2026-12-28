@@ -12,6 +12,13 @@ mac_hide_others = "Nascondi altre"
 mac_show_all = "Mostra tutte"
 mac_quit = "Esci da Lanterna"
 
+# The command line tool
+mac_install_cli = "Installa lo strumento da riga di comando…"
+mac_cli_installed = "Lo strumento da riga di comando è installato. Scrivi lanterna nel Terminale."
+mac_cli_foreign = "{path} esiste già e non è stato creato da Lanterna. Non è stato sostituito."
+mac_cli_move_app = "Sposta Lanterna nella cartella Applicazioni, aprila da lì e installa di nuovo lo strumento da riga di comando."
+mac_cli_failed = "Impossibile installare lo strumento da riga di comando: {error}"
+
 # Menu bar: File
 mac_file_menu = "File"
 mac_open = "Apri…"

@@ -98,6 +98,17 @@ Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines a
 - [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished. (done: SIGTERM leaves nothing behind; open: a real log out)
 - [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start. (done: "beside the originals" asks for a folder, a chosen one gets the files, also after a restart; open: files by picker and by drag)
 
+## Command line (macOS)
+
+With the app copied to Applications.
+
+- [ ] Lanterna ▸ "Install the command line tool…": the password is asked if `/usr/local/bin` needs it, a message says the tool is installed, and `lanterna --version` works in a new Terminal. Choosing it again says it is installed; Cancel on the password shows nothing.
+- [ ] With another file called `/usr/local/bin/lanterna` there, the menu says so and leaves it as it is.
+- [ ] Run a long `lanterna convert`: no Dock icon, no window, nothing in ⌘Tab. The app can be opened and used while it runs.
+- [ ] `lanterna film.mkv` with Lanterna closed opens it; with Lanterna open the running one takes the file and comes to the front. The same with an `https://` address.
+- [ ] Open Lanterna straight from the DMG and choose the menu item: it asks to move the app to Applications.
+- [ ] Move the app elsewhere and run `lanterna --version`: the message says to install the tool again.
+
 ## File conversion (macOS)
 
 Tried on 2026-12-26 in the background, on an isolated copy; the open lines are what is left.

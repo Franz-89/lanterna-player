@@ -345,7 +345,7 @@ fn a_stop_in_the_middle_leaves_nothing_behind() {
     let host = lanterna_cli::Host {
         libmpv: tools.libmpv,
         ffmpeg: Some(tools.ffmpeg),
-        open: |_| Ok(()),
+        open: Box::new(|_| Ok(())),
     };
     let said = Said::default();
     let mut out = lanterna_cli::output::Output::with(

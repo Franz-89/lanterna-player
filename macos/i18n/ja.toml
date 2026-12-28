@@ -12,6 +12,13 @@ mac_hide_others = "ほかを隠す"
 mac_show_all = "すべてを表示"
 mac_quit = "Lanternaを終了"
 
+# The command line tool
+mac_install_cli = "コマンドラインツールをインストール…"
+mac_cli_installed = "コマンドラインツールがインストールされました。ターミナルで lanterna と入力してください。"
+mac_cli_foreign = "{path} はすでに存在し、Lanterna によって作成されたものではありません。置き換えられていません。"
+mac_cli_move_app = "Lanterna を「アプリケーション」フォルダに移動し、そこから開いて、コマンドラインツールを再度インストールしてください。"
+mac_cli_failed = "コマンドラインツールをインストールできませんでした: {error}"
+
 # Menu bar: File
 mac_file_menu = "ファイル"
 mac_open = "開く…"

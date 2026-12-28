@@ -12,6 +12,13 @@ mac_hide_others = "Masquer les autres"
 mac_show_all = "Tout afficher"
 mac_quit = "Quitter Lanterna"
 
+# The command line tool
+mac_install_cli = "Installer l’outil en ligne de commande…"
+mac_cli_installed = "L’outil en ligne de commande est installé. Saisissez lanterna dans Terminal."
+mac_cli_foreign = "{path} existe déjà et n’a pas été créé par Lanterna. Il n’a pas été remplacé."
+mac_cli_move_app = "Déplacez Lanterna dans le dossier Applications, ouvrez-la depuis cet emplacement et installez à nouveau l’outil en ligne de commande."
+mac_cli_failed = "Impossible d’installer l’outil en ligne de commande : {error}"
+
 # Menu bar: File
 mac_file_menu = "Fichier"
 mac_open = "Ouvrir…"

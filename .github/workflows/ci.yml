@@ -284,6 +284,25 @@ jobs:
             exit 1
           fi
 
+      - name: Command line of the app
+        # The app's own program runs the commands: the `lanterna` script of its menu starts it like this.
+        working-directory: macos
+        run: |
+          deps="$HOME/Library/Caches/lanterna-deps/universal"
+          program="$(swift build --show-bin-path)/Lanterna"
+          work="$(mktemp -d)"
+          export LANTERNA_CLI=1 LANTERNA_MPV_DLL="$deps/lib/libmpv.2.dylib" LANTERNA_FFMPEG="$deps/bin/ffmpeg"
+          if ! "$program" --version | tee "$work/version" || ! grep -qx 'lanterna [0-9.]*' "$work/version"; then
+            echo "::error::The app's program did not print its version as a command"
+            exit 1
+          fi
+          # A second of silence, converted by the command.
+          python3 -c 'import sys, wave; w = wave.open(sys.argv[1], "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(bytes(16000)); w.close()' "$work/silence.wav"
+          if ! "$program" convert "$work/silence.wav" --to mp3 --out "$work/out" || [ ! -s "$work/out/silence.mp3" ]; then
+            echo "::error::The app's program did not convert a file"
+            exit 1
+          fi
+
       - name: Upload the pictures of the GL checks
         if: ${{ always() }}
         uses: actions/upload-artifact@v7

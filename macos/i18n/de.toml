@@ -12,6 +12,13 @@ mac_hide_others = "Andere ausblenden"
 mac_show_all = "Alle einblenden"
 mac_quit = "Lanterna beenden"
 
+# The command line tool
+mac_install_cli = "Befehlszeilenprogramm installieren…"
+mac_cli_installed = "Das Befehlszeilenprogramm ist installiert. Gib lanterna im Terminal ein."
+mac_cli_foreign = "{path} ist bereits vorhanden und wurde nicht von Lanterna erstellt. Das Objekt wurde nicht ersetzt."
+mac_cli_move_app = "Bewege Lanterna in den Ordner „Programme“, öffne die App von dort und installiere das Befehlszeilenprogramm erneut."
+mac_cli_failed = "Das Befehlszeilenprogramm konnte nicht installiert werden: {error}"
+
 # Menu bar: File
 mac_file_menu = "Ablage"
 mac_open = "Öffnen…"

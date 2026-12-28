@@ -5,28 +5,30 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:23:26+01:00
-covers: [cli/**]
-src_hash: 807dcb1d87a4
+timestamp: 2026-12-28T12:28:56+01:00
+covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift]
+src_hash: 127846aa82e8
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
-ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version)
+ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`)
 FLOW:
 1. `run` → no command first (`is_command`) → `open::open_files` → `Host::open`
 2. A command → `args::Cli` (clap; values checked through core) → `dispatch` → one module per command
 3. `convert::run`: `files::given` → files sorted by kind against `--to` → `convert::Batch` of core, polled for progress and Ctrl+C → report
 4. `info` (`info.rs`): for each file, a picture (`image::sniff` for names that may be one; `image::picture_shape`, `image::meta::read`, the rows of `image::info_rows`) or a video or song (`convert::Reader`, libmpv loaded on the first one); one block of text per file, or `{"files":[...],"failed":[{source,reason,message}]}` with `--json`
 5. `subtitles` and `transcribe` answer "this command is not ready yet" (exit 1)
+6. macOS: `/usr/local/bin/lanterna` (script written by Lanterna ▸ Install the command line tool…, `CommandLineTool.installFromMenu`) sets `LANTERNA_CLI=1` and runs the app's program, which removes the variable, runs the command and exits before `NSApplication`; files are opened with `open -a <bundle>`
 DATA:
 - `dirs::Dirs::of(profile)`: the app's settings, data, models, subtitle cache and conversion cache folders; `--profile-dir` holds all of them
 - `settings.toml` is only read (`Settings::load_without_writing`)
 CONTRACT:
-- `Host { libmpv, ffmpeg, open }`; the exit codes `DONE`, `FAILED`, `USAGE`, `STOPPED`
+- `Host { libmpv, ffmpeg, open }` (`open` is a boxed closure); the exit codes `DONE`, `FAILED`, `USAGE`, `STOPPED`
 - `files::given`: what every command takes its files with, `expand` (patterns, Windows) then `list` (folders through `convert::folder_files`)
 - `awake::hold()`: a guard a long command keeps (`caffeinate`, `systemd-inhibit`, `SetThreadExecutionState`)
 - `words::text/count/of_one_file`: the English texts of `shared/i18n/en.toml`, by the ids of `panels::failure_id` and `loss_id`
 - `convert` output: the new files, one per line, in their folder as written; failures, losses and a last line on standard error
 - `convert --json`: `made`, `skipped` (already in the format, or of another kind in a folder), `failed` (`source`, `reason`, `message`), `lost` (`source`, `what`, `message`), `left`, `cancelled`; paths absolute
+- macOS script: its second line is `CommandLineTool.marker`, by which ours is recognised; `install` leaves any other file or link, refuses a translocated, disk-image or non-`.app` bundle, and asks the administrator (`do shell script`) only when the folder cannot be written; the privileged command checks for a stranger's file again (exit 3)
 - `output::Output`: `line`/`path` (text results), `document` (`--json`), `progress`, `message`
 - `stop::on_ctrl_c()` the flag a long command looks at
 - `running::Running` holds the mutex `core::CLI_WORKING_MUTEX` while a command works (Windows): the player puts its update off
@@ -42,6 +44,7 @@ RULES:
 - Few dependencies: the Linux and macOS apps link the library with their own lock files
 GOTCHAS:
 - A speech server beside the player is not found from `bin\`: the search looks beside the running program
+- On macOS the command runs inside the Swift program: `run_command` ignores SIGPIPE and flushes Rust's standard output itself; `LANTERNA_CLI` must be removed before any child starts
 - Closing the console of Windows ends the process as soon as the handler returns: nothing is cleaned then
 - The handler of `stop` also takes SIGHUP; ignored at start (`nohup`), it is ignored again after
 - Ctrl+C in a terminal reaches the `ffmpeg` children too: a tool failure after a stop counts as not done, not failed

@@ -42,12 +42,14 @@
 //!   `menuAvailability(facts:)`, `gearContent(page:state:)`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
+//! - The command line: `runCommand(args:libmpv:ffmpeg:bundle:)`.
 
 mod about;
 mod address;
 mod audio_width;
 mod bar;
 mod chapters;
+mod cli;
 mod controls;
 mod convert;
 mod error;
@@ -98,6 +100,7 @@ pub use address::*;
 pub use audio_width::*;
 pub use bar::*;
 pub use cast::*;
+pub use cli::*;
 pub use controls::*;
 pub use convert::*;
 pub use error::*;

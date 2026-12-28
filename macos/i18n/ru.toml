@@ -12,6 +12,13 @@ mac_hide_others = "Скрыть остальные"
 mac_show_all = "Показать все"
 mac_quit = "Завершить Lanterna"
 
+# The command line tool
+mac_install_cli = "Установить инструмент командной строки…"
+mac_cli_installed = "Инструмент командной строки установлен. Введите lanterna в Терминале."
+mac_cli_foreign = "{path} уже существует и был создан не в Lanterna. Он не был заменён."
+mac_cli_move_app = "Переместите Lanterna в папку «Программы», откройте приложение из этой папки и установите инструмент командной строки ещё раз."
+mac_cli_failed = "Не удалось установить инструмент командной строки: {error}"
+
 # Menu bar: File
 mac_file_menu = "Файл"
 mac_open = "Открыть…"

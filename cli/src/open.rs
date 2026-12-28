@@ -9,7 +9,7 @@ use crate::{DONE, FAILED, USAGE};
 
 /// Opens the player with what `args` name. A file that is not there is said, and the others are
 /// opened all the same; a lone word that is no file is taken for a command written wrong.
-pub(crate) fn open_files(args: &[OsString], open: fn(&[PathBuf]) -> io::Result<()>) -> i32 {
+pub(crate) fn open_files(args: &[OsString], open: &dyn Fn(&[PathBuf]) -> io::Result<()>) -> i32 {
     let given: Vec<PathBuf> = args.iter().map(PathBuf::from).collect();
     // The shells of Windows pass a pattern as it is.
     #[cfg(windows)]

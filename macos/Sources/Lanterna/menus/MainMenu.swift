@@ -90,6 +90,10 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(.separator())
             add(menu, Strings.settings, #selector(showSettings(_:)), command: .settings)
             menu.addItem(.separator())
+            let tool = menu.addItem(
+                withTitle: Strings.text(.macInstallCli), action: #selector(installCommandLineTool(_:)), keyEquivalent: "")
+            tool.target = self
+            menu.addItem(.separator())
             menu.addItem(withTitle: Strings.hide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
             let others = menu.addItem(
                 withTitle: Strings.hideOthers, action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

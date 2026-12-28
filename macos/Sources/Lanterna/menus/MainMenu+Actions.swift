@@ -9,6 +9,7 @@ extension MainMenu {
 
     @objc func showAbout(_ sender: Any?) { controls.showAbout() }
     @objc func showConvert(_ sender: Any?) { controls.showConvert() }
+    @objc func installCommandLineTool(_ sender: Any?) { MainActor.assumeIsolated { CommandLineTool.installFromMenu() } }
     @objc func openAddress(_ sender: Any?) { openAddressSheet() }
     @objc func showStatistics(_ sender: Any?) { controls.toggleStatistics() }
     @objc func showImageInfo(_ sender: Any?) { controls.toggleImageInfo() }

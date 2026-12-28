@@ -12,6 +12,13 @@ mac_hide_others = "기타 가리기"
 mac_show_all = "모두 보기"
 mac_quit = "Lanterna 종료"
 
+# The command line tool
+mac_install_cli = "명령어 라인 도구 설치…"
+mac_cli_installed = "명령어 라인 도구가 설치되었습니다. 터미널에서 lanterna를 입력하십시오."
+mac_cli_foreign = "{path}이(가) 이미 존재하며 Lanterna에서 생성한 항목이 아닙니다. 대치되지 않았습니다."
+mac_cli_move_app = "Lanterna를 응용 프로그램 폴더로 이동하고 해당 위치에서 연 다음 명령어 라인 도구를 다시 설치하십시오."
+mac_cli_failed = "명령어 라인 도구를 설치할 수 없습니다: {error}"
+
 # Menu bar: File
 mac_file_menu = "파일"
 mac_open = "열기…"

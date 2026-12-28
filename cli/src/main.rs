@@ -46,7 +46,7 @@ fn host() -> Host {
     Host {
         libmpv: named("LANTERNA_MPV_DLL").unwrap_or_else(|| dir.join("libmpv-2.dll")),
         ffmpeg: named("LANTERNA_FFMPEG").or(ffmpeg),
-        open,
+        open: Box::new(open),
     }
 }
 
@@ -104,7 +104,7 @@ fn host() -> Host {
     Host {
         libmpv: named("LANTERNA_MPV_DLL").unwrap_or(libmpv),
         ffmpeg: named("LANTERNA_FFMPEG").or(ffmpeg),
-        open,
+        open: Box::new(open),
     }
 }
 
