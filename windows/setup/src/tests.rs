@@ -42,6 +42,9 @@ fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
     assert!(engine.paths().install_dir.exists());
     // The sandbox registry subtree must not outlive the test.
     engine.registry.clear_sandbox().unwrap();
+    // The installation moved the process into the sandbox, and Windows keeps the folder it is in.
+    std::env::set_current_dir(std::env::temp_dir()).unwrap();
+    fs::remove_dir_all(scratch.path()).unwrap();
 }
 
 #[test]

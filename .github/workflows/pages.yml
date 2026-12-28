@@ -10,6 +10,11 @@ name: Deploy site to GitHub Pages
 # the draft with the owner's token, which fires the release event). A latest
 # release without Linux bundles deploys the site without the repository.
 #
+# The Windows installers of the last releases are copied under /windows, because the
+# Microsoft Store refuses an address that redirects, as every GitHub download does.
+# The Store installs from the address of the version it last approved: that file must
+# stay online, unchanged, until a newer version is approved.
+#
 # A push to main does not deploy: Pages names a deployment after its commit and
 # reports success without replacing anything when that commit was deployed before,
 # so the release event, which runs on the same commit, would publish nothing.
@@ -128,6 +133,22 @@ jobs:
           fi
           rm -rf "$GNUPGHOME"
 
+      - name: Add the Windows installers for the Microsoft Store
+        shell: bash
+        run: |
+          # Releases before 1.2.0 were never sent to the Store.
+          tags=$(jq -r 'sort_by(.publishedAt) | reverse | .[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            | select((ltrimstr("v") | split(".") | map(tonumber)) >= [1, 2, 0])' "$RUNNER_TEMP/releases.json" | head -n 8)
+          mkdir -p _site/windows
+          for tag in $tags; do
+            name="Lanterna-Setup-${tag#v}-x64.exe"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir _site/windows
+            digest=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq ".assets[] | select(.name == \"$name\") | .digest")
+            echo "${digest#sha256:}  _site/windows/$name" | sha256sum --check --strict
+          done
+          ls -l _site/windows
+
       - uses: actions/upload-pages-artifact@v5
         if: env.DRY_RUN_ID == ''
         with:
@@ -156,6 +177,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # No --location: a redirect must fail here, as it does in the Store.
+      - name: Check the installer for the Microsoft Store
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          url="https://lanternaplayer.com/windows/Lanterna-Setup-${tag#v}-x64.exe"
+          code=$(curl -s -I -o /dev/null -w '%{http_code}' "$url")
+          [ "$code" = 200 ] || { echo "::error::$url returned HTTP $code"; exit 1; }
+
       - name: Install Flatpak
         run: |
           sudo apt-get update -q
