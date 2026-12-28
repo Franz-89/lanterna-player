@@ -196,9 +196,9 @@ pub fn path_without(current: &str, dir: &Path) -> Option<String>;  // None: not 
 - [ ] Failing tests: install adds, install again does not add twice, uninstall removes; type and other entries unchanged
 - [ ] Failing test: `is_player_image` accepts `<dir>\bin\lanterna.exe`; the update is put off while the mutex exists
 - [ ] Implement; `test-install.ps1` runs `bin\lanterna.exe --version` and a small `convert` from the installed folder
-- [ ] `sign-release.ps1` checks the signature of `bin\lanterna.exe` too
+- [x] `sign-release.ps1` checks the signature of `bin\lanterna.exe` too
 - [ ] Windows session, with the owner's yes to install: a new PowerShell and a new `cmd` find `lanterna`; `lanterna film.mkv` opens the player and gives the prompt back
-- [ ] Commit `Windows: the command line comes with Setup`
+- [x] Commit `Windows: the command line comes with Setup`
 
 ### Task 9: Linux
 
@@ -207,10 +207,10 @@ pub fn path_without(current: &str, dir: &Path) -> Option<String>;  // None: not 
 - First lines of `main`: when `lanterna_cli::is_command(first argument)`, return the code of `lanterna_cli::run`, before `timing::init` and GTK. `Host::ffmpeg` is `cast::find_ffmpeg()`.
 - In the sandbox, a destination that cannot be written says which folders can be (`Pictures/Lanterna`) and the `flatpak override --user --filesystem=<folder>` command.
 
-- [ ] Failing test: the built program with `--version` and no `DISPLAY` or `WAYLAND_DISPLAY` prints the version and exits 0
+- [x] Failing test: the built program with `--version` and no `DISPLAY` or `WAYLAND_DISPLAY` prints the version and exits 0
 - [ ] Implement; regenerate the crate list; the Flatpak builds in CI
-- [ ] In the Flatpak: `convert` into `Pictures/Lanterna`, and the message for another folder
-- [ ] Commit `Linux: commands without a window`
+- [x] In the Flatpak: `convert` into `Pictures/Lanterna`, and the message for another folder
+- [x] Commit `Linux: commands without a window`
 
 ### Task 10: macOS
 
@@ -222,11 +222,11 @@ pub fn path_without(current: &str, dir: &Path) -> Option<String>;  // None: not 
 - The menu writes the script itself when the folder can be written, else through `do shell script … with administrator privileges`. Another `lanterna` found there that is not our script is not replaced: a message says so.
 - New texts in ten languages: translated by Codex, as the owner's rules say.
 
-- [ ] Failing tests: the script for a path with spaces and quotes; ours is recognised, a stranger's is not
+- [x] Failing tests: the script for a path with spaces and quotes; ours is recognised, a stranger's is not
 - [ ] Failing test in CI: `LANTERNA_CLI=1 …/Lanterna --version` prints the version and exits 0; a `convert` of a sample works
 - [ ] Implement; the macOS job passes
 - [ ] By hand on a real Mac (added to `docs/user-checks.md`): the menu, the password, no icon in the Dock during a command, a file opened in a running Lanterna
-- [ ] Commit `macOS: a command line tool from the menu`
+- [x] Commit `macOS: a command line tool from the menu`
 
 ## Phase 4: subtitles and transcribe
 

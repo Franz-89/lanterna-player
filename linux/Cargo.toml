@@ -13,6 +13,8 @@ name = "lanterna"
 path = "src/main.rs"
 
 [dependencies]
+# The commands that run with no window.
+lanterna-cli = { path = "../cli" }
 lanterna-core = { path = "../core", features = ["https-download", "subtitle-sync"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }

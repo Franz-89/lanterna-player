@@ -17,6 +17,7 @@ mod mpv;
 mod open;
 pub mod output;
 mod running;
+pub mod sandbox;
 pub mod stop;
 mod words;
 

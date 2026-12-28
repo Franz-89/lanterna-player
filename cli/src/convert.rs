@@ -18,6 +18,7 @@ use serde_json::json;
 
 use crate::files::{self, Listed};
 use crate::output::Output;
+use crate::sandbox::{self, Refusal as Sandboxed};
 use crate::{DONE, FAILED, Host, STOPPED, USAGE, args, awake, dirs, mpv, stop, words};
 
 /// How often the batch is looked at, and with it whether it was asked to stop.
@@ -38,6 +39,15 @@ pub fn run(args: &args::Convert, host: &Host, out: &mut Output, stop: &AtomicBoo
             return USAGE;
         }
     };
+    // Before the folder is made, which a sandbox refuses in words of its own.
+    let chosen = args
+        .out
+        .as_deref()
+        .and_then(|folder| std::path::absolute(folder).ok());
+    if let Some(refusal) = chosen.as_deref().and_then(|f| sandbox::refusal([f])) {
+        out.message(&refusal.message);
+        return FAILED;
+    }
     let destination = match destination(args.out.as_deref()) {
         Ok(destination) => destination,
         Err(e) => {
@@ -63,6 +73,8 @@ pub fn run(args: &args::Convert, host: &Host, out: &mut Output, stop: &AtomicBoo
             _ => None,
         })
         .collect();
+    let mut denied = Denied::beside(&files, args);
+    denied.tell_ahead(&files, args.to, out);
     let (tools, no_mpv) = tools(host, args, batch.is_empty());
     let summary = convert(batch, choices, destination, Arc::clone(&tools), out, stop);
     let explain = Explain {
@@ -71,7 +83,62 @@ pub fn run(args: &args::Convert, host: &Host, out: &mut Output, stop: &AtomicBoo
         to: args.to,
     };
     let report = Report::of(files, summary, &explain, stop.load(Ordering::SeqCst));
-    report.say(args, out)
+    report.say(args, &mut denied, out)
+}
+
+/// The folders of the originals that the sandbox will not let new files into. It is said once,
+/// not with each file.
+struct Denied {
+    refusal: Option<Sandboxed>,
+    told: bool,
+}
+
+impl Denied {
+    fn beside(files: &[File], args: &args::Convert) -> Denied {
+        let folders = files
+            .iter()
+            .filter(|file| matches!(file.what, What::Convert(_)))
+            .filter_map(|file| file.source.parent());
+        Denied {
+            // A chosen folder has had its own answer.
+            refusal: args
+                .out
+                .is_none()
+                .then(|| sandbox::refusal(folders))
+                .flatten(),
+            told: false,
+        }
+    }
+
+    fn holds(&self, source: &Path) -> bool {
+        source.parent().is_some_and(|folder| {
+            self.refusal
+                .as_ref()
+                .is_some_and(|refusal| refusal.folders.iter().any(|f| f == folder))
+        })
+    }
+
+    /// Before the work, when a file there is of another format and so has to be written.
+    fn tell_ahead(&mut self, files: &[File], to: Format, out: &mut Output) {
+        let must_be_written = |file: &File| {
+            matches!(file.what, What::Convert(_))
+                && self.holds(&file.source)
+                && !file
+                    .source
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(to.extension()))
+        };
+        if files.iter().any(must_be_written) {
+            self.tell(out);
+        }
+    }
+
+    fn tell(&mut self, out: &mut Output) {
+        if let Some(refusal) = self.refusal.as_ref().filter(|_| !self.told) {
+            out.message(&refusal.message);
+            self.told = true;
+        }
+    }
 }
 
 /// Where the new files go, the folder asked for made if it is not there.
@@ -358,11 +425,17 @@ impl Report {
         }
     }
 
-    fn say(&self, args: &args::Convert, out: &mut Output) -> i32 {
+    fn say(&self, args: &args::Convert, denied: &mut Denied, out: &mut Output) -> i32 {
         for made in &self.made {
             out.path(&self.shown(made, args.out.as_deref()));
         }
+        let refused = failure_id(&Failure::CannotWrite);
         for note in self.failed.iter().chain(&self.lost) {
+            if note.id == refused && denied.holds(&note.source) {
+                // Not said ahead: the new file was to be of the same format.
+                denied.tell(out);
+                continue;
+            }
             out.message(&format!("{}: {}", note.shown.display(), note.message));
         }
         if self.not_smaller > 0 {
