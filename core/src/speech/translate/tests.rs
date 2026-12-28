@@ -377,7 +377,7 @@ fn a_line_that_stays_untranslated_is_flagged_so_that_it_can_be_retried() {
         Ok("garbage\n7. x".into()),
     ]);
     let out = client
-        .translate_cues_detailed(&[], &cues(2), "Italian", |_| {})
+        .translate_cues_detailed(&Sentences::read(&[]), &[], &cues(2), &[], "Italian", |_| {})
         .unwrap();
     assert_eq!(
         out.iter()
@@ -388,7 +388,7 @@ fn a_line_that_stays_untranslated_is_flagged_so_that_it_can_be_retried() {
     let (client, _t) = scripted(vec![Ok("1. uno\n2. due".into())]);
     assert!(
         client
-            .translate_cues_detailed(&[], &cues(2), "Italian", |_| {})
+            .translate_cues_detailed(&Sentences::read(&[]), &[], &cues(2), &[], "Italian", |_| {})
             .unwrap()
             .iter()
             .all(|t| t.done)
@@ -495,4 +495,129 @@ fn a_chatty_answer_for_a_single_line_is_not_taken_as_its_translation() {
     assert!(check_single_answer(&line, &s(&["Ciao a tutti"])).is_ok());
     // A batch of several lines is checked by its numbering, not by length.
     assert!(check_single_answer(&s(&["a", "b"]), &chatty).is_ok());
+}
+
+fn timed(texts: &[&str]) -> Vec<Cue> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Cue::new(i as f64 * 3.0, i as f64 * 3.0 + 3.0, *t))
+        .collect()
+}
+
+fn texts(cues: &[Cue]) -> Vec<&str> {
+    cues.iter().map(|c| c.text.as_str()).collect()
+}
+
+const SEA: &str =
+    "Aveva il mare, gli uccelli e una piccola radio che funzionava solo quando pioveva.";
+
+#[test]
+fn a_sentence_cut_over_lines_is_sent_whole_and_comes_back_on_the_same_lines() {
+    let (client, t) = scripted(vec![Ok(format!("1. Era solo?\n2. {SEA}"))]);
+    let source = timed(&[
+        "Was he lonely?",
+        "He had the sea,",
+        "the birds, and a small radio that worked only when it",
+        "rained.",
+    ]);
+    let mut done = Vec::new();
+    let out = client
+        .translate_cues(&source, "Italian", |n| done.push(n))
+        .unwrap();
+    assert_eq!(
+        texts(&out),
+        [
+            "Era solo?",
+            "Aveva il mare,",
+            "gli uccelli e una piccola radio che funzionava solo quando",
+            "pioveva.",
+        ]
+    );
+    assert!(
+        out.iter()
+            .zip(&source)
+            .all(|(a, b)| (a.start, a.end) == (b.start, b.end))
+    );
+    assert_eq!(done, [4]);
+    assert!(t.1.lock().unwrap()[0].ends_with(
+        "Lines to translate:\n1. Was he lonely?\n\
+         2. He had the sea, the birds, and a small radio that worked only when it rained.\n"
+    ));
+}
+
+#[test]
+fn a_sentence_that_crosses_the_border_is_translated_whole_and_only_the_asked_lines_come_back() {
+    let (client, t) = scripted(vec![Ok(format!("1. {SEA}"))]);
+    let all = timed(&[
+        "He had the sea,",
+        "the birds, and a small radio that worked only when it",
+        "rained.",
+    ]);
+    let out = client
+        .translate_cues_detailed(
+            &Sentences::read(&all),
+            &all[..1],
+            &all[1..2],
+            &all[2..],
+            "Italian",
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(out.len(), 1);
+    assert_eq!(
+        out[0].cue,
+        Cue::new(
+            3.0,
+            6.0,
+            "gli uccelli e una piccola radio che funzionava solo quando"
+        )
+    );
+    assert!(t.1.lock().unwrap()[0].contains("1. He had the sea, the birds, and a small radio"));
+}
+
+#[test]
+fn an_answer_with_a_long_line_given_twice_is_a_bad_batch() {
+    let lines = s(&["He kept the lamp for 32 years.", "He climbed 180 steps."]);
+    let twice = s(&[
+        "Saliva 180 gradini ogni sera.",
+        "Saliva 180 gradini ogni sera.",
+    ]);
+    assert!(matches!(
+        check_repeats(&lines, &twice),
+        Err(SpeechError::BadBatch(_))
+    ));
+    // Short answers may be the same, and so may the answers to the same line.
+    assert!(check_repeats(&s(&["Thanks.", "Thank you."]), &s(&["Grazie.", "Grazie."])).is_ok());
+    assert!(check_repeats(&s(&["Go up there.", "go up there."]), &twice).is_ok());
+}
+
+#[test]
+fn a_padded_batch_is_redone_one_by_one_and_a_copied_answer_is_asked_again_without_context() {
+    let copied = "Non conosceva il suo nome.";
+    let (client, t) = scripted(vec![
+        Ok(format!("1. {copied}\n2. {copied}")),
+        Ok(format!("1. {copied}")),
+        Ok(format!("1. {copied}")),
+        Ok("1. Vengo ancora qui la domenica.".into()),
+    ]);
+    let source = timed(&["He never knew his name.", "I still come here on Sundays."]);
+    let out = client.translate_cues(&source, "Italian", |_| {}).unwrap();
+    assert_eq!(texts(&out), [copied, "Vengo ancora qui la domenica."]);
+    let prompts = t.1.lock().unwrap();
+    assert!(prompts[2].contains("Context (do not translate):\n> He never knew his name.\n"));
+    assert!(!prompts[3].contains("Context (do not translate)"));
+}
+
+#[test]
+fn a_sentence_that_cannot_be_shared_out_is_translated_line_by_line() {
+    let (client, _) = scripted(vec![
+        Ok("1. Vattene.".into()),
+        Ok("1. Vai".into()),
+        Ok("1. via.".into()),
+    ]);
+    let out = client
+        .translate_cues(&timed(&["Go", "away."]), "Italian", |_| {})
+        .unwrap();
+    assert_eq!(texts(&out), ["Vai", "via."]);
 }
