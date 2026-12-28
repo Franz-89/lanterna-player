@@ -24,6 +24,9 @@ pub struct RecognitionRequest {
     pub language: Option<String>,
     /// The longest line wanted, in characters; `None` leaves the lines as the recognizer cuts them.
     pub max_line: Option<u32>,
+    /// A name for lines of another shape, which get a saved entry of their own; `None` for the
+    /// entry the applications share.
+    pub variant: Option<&'static str>,
 }
 
 /// A translation to start.

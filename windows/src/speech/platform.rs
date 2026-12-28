@@ -1,27 +1,25 @@
-//! What the speech worker threads of the core get from Windows: servers in a job object, questions
-//! shown by the thread that asks, the hardware, the interface texts, WinHTTP downloads, the system's
-//! `tar.exe` and the licence the llama.cpp archive lacks.
+//! What the speech worker threads of the core get from the Windows app: questions shown by the thread
+//! that asks, the interface texts and WinHTTP downloads; processes, hardware and unpacking are
+//! `lanterna_core::speech::host`.
 
 use std::io;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use lanterna_core::common::download::FetchError;
-use lanterna_core::speech::catalog::{Component, ComponentKind};
+use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::host;
 use lanterna_core::speech::model_policy::TranslationPolicy;
-use lanterna_core::speech::platform::{Ask, Platform, Sentence, run_tar};
+use lanterna_core::speech::platform::{Ask, Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{AskKind, SpeechEvent};
 use lanterna_core::speech::texts;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use super::procs::{Job, start_in_job};
-use super::{gpu, translate};
+use super::translate;
 use crate::dialogs::{self, Buttons};
 use crate::strings::{self, Key};
 use crate::updates::download::fetch_verified;
@@ -44,32 +42,9 @@ impl WindowsPlatform {
     }
 }
 
-/// The MIT licence of llama.cpp (its release archives do not include it).
-const LLAMA_CPP_LICENCE: &str = include_str!("llama-cpp-LICENSE.txt");
-
-/// Writes `LICENSE` in `dir` unless the folder already has a file of that name.
-fn ensure_licence(dir: &Path, text: &str) {
-    let file = dir.join("LICENSE");
-    if !file.exists()
-        && let Err(e) = std::fs::write(&file, text)
-    {
-        log::warn!("speech: cannot write {}: {e}", file.display());
-    }
-}
-
-/// The `tar.exe` that ships with Windows 10 (1809) and later, without a console window.
-fn tar() -> Command {
-    let system = std::env::var_os("SystemRoot")
-        .map_or_else(|| "C:/Windows".into(), std::path::PathBuf::from);
-    let mut tar = Command::new(system.join("System32").join("tar.exe"));
-    tar.creation_flags(CREATE_NO_WINDOW.0);
-    tar
-}
-
 impl Platform for WindowsPlatform {
-    type Server = TiedChild<Job>;
-    /// The translation runs on the processor when the graphics card cannot hold the light model.
-    const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
+    type Server = TiedChild<host::Tie>;
+    const TRANSLATION_POLICY: TranslationPolicy = host::TRANSLATION_POLICY;
 
     fn send(&self, event: SpeechEvent) {
         self.events.push(CoreEvent::Speech(event));
@@ -108,16 +83,16 @@ impl Platform for WindowsPlatform {
         dialogs::ask_unless_stopped(HWND(self.owner as *mut _), &ask.text, buttons, stop)
     }
 
-    fn start_server(&self, launch: &ServerLaunch) -> io::Result<TiedChild<Job>> {
-        start_in_job(launch.command())
+    fn start_server(&self, launch: &ServerLaunch) -> io::Result<TiedChild<host::Tie>> {
+        host::start_server(launch)
     }
 
     fn start_tool(&self, command: &mut Command) -> io::Result<Child> {
-        command.creation_flags(CREATE_NO_WINDOW.0).spawn()
+        host::start_tool(command)
     }
 
     fn hardware(&self) -> Reading {
-        gpu::read()
+        host::hardware()
     }
 
     fn ffmpeg(&self) -> Option<PathBuf> {
@@ -125,7 +100,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn available_ram(&self) -> u64 {
-        gpu::available_ram()
+        host::available_ram()
     }
 
     fn fetch(
@@ -138,14 +113,8 @@ impl Platform for WindowsPlatform {
         fetch_verified(c.url, version, dest, c.size, c.sha256, progress)
     }
 
-    fn unpack(&self, archive: &Path, staging: &Path) -> Result<(), String> {
-        run_tar(tar(), archive, staging)
-    }
-
     fn unpacked(&self, component: &Component, target: &Path) {
-        if component.kind == ComponentKind::TranslationEngine {
-            ensure_licence(target, LLAMA_CPP_LICENCE);
-        }
+        host::unpacked(component, target);
     }
 }
 

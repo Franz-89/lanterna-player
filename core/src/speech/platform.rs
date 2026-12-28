@@ -144,7 +144,7 @@ pub trait Platform: Send + Sync + 'static {
 
     /// Unpacks `archive` into the empty folder `staging`.
     fn unpack(&self, archive: &Path, staging: &Path) -> Result<(), String> {
-        run_tar(Command::new("tar"), archive, staging)
+        super::host::unpack(archive, staging)
     }
 
     /// The archive of `component` was unpacked into `target`.

@@ -46,6 +46,7 @@ fn generation(fake: &Fake, session: u64) -> Work {
             turbo_rtf: None,
             language: None,
             max_line: None,
+            variant: None,
         },
         save_next_to_video: false,
     }
@@ -144,6 +145,7 @@ fn lookups_answer_also_when_nothing_is_saved() {
         file: 3,
         audio_index: 1,
         spoken: None,
+        variant: None,
     }));
     let found = wait(&fake, |e| matches!(e, SpeechEvent::Cached { .. }));
     let nothing = SpeechEvent::Cached {

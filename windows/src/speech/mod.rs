@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 pub mod credential;
 pub mod speech_ui;
 
-pub mod gpu;
 pub mod logic;
 pub mod platform;
 pub mod procs;

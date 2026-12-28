@@ -1,5 +1,5 @@
-//! What the speech worker threads of the core get from the Mac: servers watched by a small shell so
-//! that they end with Lanterna, the facts of the chip, the interface texts and the `ureq` downloads.
+//! What the speech worker threads of the core get from the Mac app: the interface texts and the
+//! `ureq` downloads; processes and hardware are `lanterna_core::speech::host`.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use lanterna_core::common::download::{FetchError, fetch_verified};
 use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::host;
 use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
@@ -16,7 +17,7 @@ use lanterna_core::speech::run::SpeechEvent;
 use lanterna_core::speech::texts;
 
 use super::models::{self, Capacity, Why};
-use super::{Events, gpu, procs, translate};
+use super::{Events, translate};
 use crate::strings::{self, Key};
 
 /// This application, as the worker threads see it.
@@ -79,37 +80,24 @@ impl Platform for MacPlatform {
         text(sentence)
     }
 
-    /// The variables of the launch pick a Vulkan device: the engines here run on Metal, so the server
-    /// gets the environment of the app as it is.
     fn start_server(&self, launch: &ServerLaunch) -> io::Result<TiedChild> {
-        let launch = ServerLaunch {
-            envs: &[],
-            ..*launch
-        };
-        let child = launch.command().spawn()?;
-        procs::die_with_parent(&child);
-        Ok(TiedChild::new(child, ()))
+        host::start_server(launch)
     }
 
-    // A chunk takes seconds and ends when its pipe closes: no watchdog is needed.
     fn start_tool(&self, command: &mut Command) -> io::Result<Child> {
-        command.spawn()
+        host::start_tool(command)
     }
 
     fn hardware(&self) -> Reading {
-        Reading {
-            hardware: gpu::hardware(),
-            definitive: true,
-        }
+        host::hardware()
     }
 
     fn ffmpeg(&self) -> Option<PathBuf> {
         self.ffmpeg.clone()
     }
 
-    /// Only the processor path of the translation asks, and the Mac has none.
     fn available_ram(&self) -> u64 {
-        0
+        host::available_ram()
     }
 
     fn fetch(

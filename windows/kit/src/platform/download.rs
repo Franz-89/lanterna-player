@@ -1,4 +1,4 @@
-//! WinHTTP downloads, shared by the automatic updates and the speech components. WinHTTP is the
+//! WinHTTP downloads, for the automatic updates and the speech components. WinHTTP is the
 //! transport of the pinned download that lives in core (`common::download`): the system proxy
 //! and the certificate store keep working. The partial file, resume, size and SHA-256 rules are
 //! core's; this file only fetches bytes.
@@ -29,7 +29,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::platform::util::wide;
 
-pub use lanterna_kit::platform::hex::encode_hex;
+pub use crate::platform::hex::encode_hex;
 
 /// Each connect, send and receive step may take this long: a connection that sends no byte for it
 /// ends the call.

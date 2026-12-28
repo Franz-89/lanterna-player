@@ -1341,6 +1341,7 @@ version = "1.2.0"
 dependencies = [
  "lanterna-core",
  "log",
+ "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "windows",
  "windows-core 0.101.0",

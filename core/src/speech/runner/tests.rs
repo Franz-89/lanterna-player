@@ -72,6 +72,7 @@ fn the_line_length_of_a_request_reaches_the_recognizer() {
         turbo_rtf: None,
         language: None,
         max_line: Some(400),
+        variant: None,
     };
     runner.recognise(request, crate::subtitles::caller(false));
     let sent = requests.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -95,6 +96,7 @@ fn a_partial_entry_is_found_with_its_percent() {
             file: 1,
             audio_index: 0,
             spoken: None,
+            variant: None,
         };
         match worker::look_up(&subtitles, lookup) {
             SpeechEvent::Cached {

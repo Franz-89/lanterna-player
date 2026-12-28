@@ -1,15 +1,43 @@
-//! The hardware for the speech recognition and the local translation. The graphics card is read
-//! through Vulkan by `lanterna_core::speech::hardware`; the processor facts (name, logical
-//! processors, vector instructions, system memory) come from `/proc`, which the Flatpak sandbox
-//! leaves readable.
+//! Linux: the servers the kernel ends with the program, and the processor facts (name, logical
+//! processors, vector instructions, system memory) from `/proc`, which the Flatpak sandbox leaves
+//! readable. The graphics card is read through Vulkan by [`crate::speech::hardware`].
 
-use lanterna_core::speech::hardware::{self, Reading};
-use lanterna_core::speech::model_policy::CpuInfo;
+#![allow(unsafe_code)]
+
+use std::io;
+use std::path::Path;
+use std::process::{Child, Command};
+
+use crate::common::process::pdeathsig::die_with_parent;
+use crate::speech::catalog::Component;
+use crate::speech::hardware::{self, Reading};
+use crate::speech::model_policy::{CpuInfo, TranslationPolicy};
+use crate::speech::platform::run_tar;
+use crate::speech::process::{ServerLaunch, TiedChild};
+
+/// Nothing is held: the kernel ties the server to the program.
+pub type Tie = ();
+
+/// The translation runs on the processor when the graphics card cannot hold the light model.
+pub const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
+
+/// Starts a server that ends with the program, a crash of it included.
+pub fn start_server(launch: &ServerLaunch) -> io::Result<TiedChild<Tie>> {
+    let mut command = launch.command();
+    die_with_parent(&mut command);
+    Ok(TiedChild::new(command.spawn()?, ()))
+}
+
+/// Starts a tool that lives for a moment (ffmpeg).
+pub fn start_tool(command: &mut Command) -> io::Result<Child> {
+    die_with_parent(command);
+    command.spawn()
+}
 
 /// The hardware of this computer and whether the answer is definitive, read once. Loads the graphics
 /// driver, so call it from a worker thread; a card that cannot be listed for now is not kept as "no
 /// card".
-pub fn read() -> Reading {
+pub fn hardware() -> Reading {
     hardware::read(probe_cpu)
 }
 
@@ -89,6 +117,14 @@ fn parse_cpu_name(text: &str) -> String {
         _ => "Unknown processor".to_string(),
     }
 }
+
+/// Unpacks `archive` into the empty folder `staging`.
+pub fn unpack(archive: &Path, staging: &Path) -> Result<(), String> {
+    run_tar(Command::new("tar"), archive, staging)
+}
+
+/// The archives of this system bring all they need.
+pub fn unpacked(_component: &Component, _target: &Path) {}
 
 #[cfg(test)]
 mod tests;

@@ -46,6 +46,7 @@ fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f6
         turbo_rtf: None,
         language: None,
         max_line: None,
+        variant: None,
         position: Arc::default(),
         handle: handle.clone(),
         feed_run: feed.started(),
@@ -428,6 +429,7 @@ fn when_the_file_changes_the_old_run_ends_and_writes_nothing_more() {
             file: 1,
             audio_index: 0,
             spoken: None,
+            variant: None,
         };
         match look_up(&cfg.dirs.subtitles, lookup) {
             SpeechEvent::Cached { srt, .. } => srt,
@@ -471,6 +473,7 @@ fn every_lookup_answers_and_only_a_saved_entry_is_found() {
             file: 7,
             audio_index,
             spoken: spoken.map(str::to_string),
+            variant: None,
         };
         match look_up(&subtitles, lookup) {
             SpeechEvent::Cached {

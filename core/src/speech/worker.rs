@@ -40,6 +40,7 @@ pub struct Config<P: Platform> {
     pub language: Option<String>,
     /// The longest line wanted, in characters; `None` leaves it to the recognizer.
     pub max_line: Option<u32>,
+    pub variant: Option<&'static str>,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: Arc<AtomicU64>,
     /// What the window keeps to stop the run.
@@ -169,6 +170,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         duration: cfg.duration,
         audio_index: cfg.audio_index,
         language: cfg.language.as_deref(),
+        variant: cfg.variant,
         max_line: cfg.max_line,
         phrases: cfg.caller.phrases,
         model,
@@ -301,12 +303,14 @@ pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
         file,
         audio_index,
         spoken,
+        variant,
     } = lookup;
     let found = lookup_generation_cache(
         subtitles,
         Path::new(&path),
         audio_index,
         spoken.as_deref(),
+        variant,
         duration,
     );
     let (percent, complete) = found

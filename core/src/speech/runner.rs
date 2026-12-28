@@ -115,6 +115,7 @@ impl<P: Platform> Runner<P> {
             turbo_rtf: request.turbo_rtf,
             language: request.language,
             max_line: request.max_line,
+            variant: request.variant,
             position: Arc::clone(&self.position),
             handle,
             feed: Arc::clone(&self.feed),

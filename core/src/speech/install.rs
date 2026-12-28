@@ -4,6 +4,7 @@
 //! runtime until its marker file is there, and its publication by a rename.
 
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,10 +107,54 @@ pub fn verify_component(
         && sha256_file(&path).is_ok_and(|d| d == expected)
 }
 
+/// The file in the models folder that an installation holds locked. It is never deleted: whoever
+/// waits on the deleted one and whoever creates a new one would not exclude each other.
+const LOCK_FILE: &str = "install.lock";
+
+/// How often a waiting installation looks whether it was stopped.
+const LOCK_POLL: Duration = Duration::from_millis(200);
+
+/// Takes the turn to install into `root`, waiting while another installation, here or in another
+/// program, has it; it lasts as long as the file returned. `None` where the folder or its file
+/// system allows no lock: the installation goes on without one.
+fn lock_root(root: &Path, stop: &AtomicBool) -> Result<Option<File>, InstallError> {
+    let unlocked = |e: io::Error| {
+        log::warn!("speech: cannot lock {}: {e}", root.display());
+        Ok(None)
+    };
+    if stop.load(Ordering::SeqCst) {
+        return Err(InstallError::Cancelled);
+    }
+    let opened = std::fs::create_dir_all(root).and_then(|()| {
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(LOCK_FILE))
+    });
+    let file = match opened {
+        Ok(file) => file,
+        Err(e) => return unlocked(e),
+    };
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
+            Err(TryLockError::Error(e)) => return unlocked(e),
+        }
+        if stop.load(Ordering::SeqCst) {
+            return Err(InstallError::Cancelled);
+        }
+    }
+}
+
 /// Downloads every component in turn into `request.root`, verifies it and unpacks archives.
 /// `report(part, percent)` gets the percent of the whole download, with the file being fetched.
 /// Anything not pinned is refused before the first byte is fetched. `published(component)` runs as
 /// soon as a component is complete on disk (an archive: unpacked), whatever happens to the rest.
+/// One installation at a time works in a folder; what another one installed in the meantime is not
+/// downloaded again.
 pub fn install_components(
     request: &InstallRequest,
     backend: &mut impl InstallBackend,
@@ -124,6 +169,7 @@ pub fn install_components(
     if components.iter().any(|c| !c.is_pinned()) {
         return Err(InstallError::Unavailable);
     }
+    let _turn = lock_root(root, stop)?;
     // What a download that was killed left behind.
     let swept = backend.remove_stale_parts(root, Duration::from_secs(24 * 60 * 60));
     if swept > 0 {
@@ -132,11 +178,17 @@ pub fn install_components(
             root.display()
         );
     }
-    let total = total_bytes(components);
+    // Looked at with the turn taken: another installation may have just finished some of them.
+    let (there, missing): (Vec<&Component>, Vec<&Component>) =
+        components.iter().copied().partition(|c| c.installed(root));
+    for c in there {
+        published(c);
+    }
+    let total = total_bytes(&missing);
     // Refuse before the first byte when the volume cannot hold everything, instead of filling the
     // disk and failing at the end. An archive needs its unpacked copy next to it: reserve the
     // largest archive again as an estimate of that.
-    let unpacking = components
+    let unpacking = missing
         .iter()
         .filter(|c| c.zip)
         .map(|c| c.size)
@@ -153,7 +205,7 @@ pub fn install_components(
         return Err(InstallError::Disk);
     }
     let mut before = 0u64;
-    for c in components {
+    for c in missing {
         if stop.load(Ordering::SeqCst) {
             return Err(InstallError::Cancelled);
         }

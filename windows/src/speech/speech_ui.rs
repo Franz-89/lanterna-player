@@ -22,9 +22,10 @@ use crate::dialogs::{self, Buttons};
 use crate::menus::menu::{SpeechMenu, SpeechRun, TranslateMenu, TranslateRun};
 use crate::panels::settings::settings_panel::ModelsView;
 use crate::speech::platform::WindowsPlatform;
-use crate::speech::{self, Dirs, Phase, SpeechEvent, TPhase, TranslateEvent, gpu, logic};
+use crate::speech::{self, Dirs, Phase, SpeechEvent, TPhase, TranslateEvent, logic};
 use crate::strings::{self, Key};
 use crate::video::engine::{CoreEvent, Events};
+use lanterna_core::speech::host;
 
 pub(crate) mod words;
 
@@ -355,7 +356,7 @@ impl App {
             self.settings.translation_cpu_check.as_ref(),
             speech.session_check(),
         );
-        ModelsView::from_hardware(speech.hardware().cloned(), gpu::available_ram(), check)
+        ModelsView::from_hardware(speech.hardware().cloned(), host::available_ram(), check)
             .with_calibrating(speech.calibrating())
     }
 }

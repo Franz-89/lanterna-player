@@ -1,5 +1,5 @@
-//! What the speech worker threads of the core get from Linux: servers the kernel ends with Lanterna,
-//! the hardware, the interface texts and the `ureq` downloads.
+//! What the speech worker threads of the core get from the Linux app: the interface texts and the
+//! `ureq` downloads; processes and hardware are `lanterna_core::speech::host`.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,16 +7,16 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
-use lanterna_core::common::process::pdeathsig::die_with_parent;
 use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::host;
 use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::SpeechEvent;
 use lanterna_core::speech::texts;
 
-use super::{Events, gpu, translate};
+use super::{Events, translate};
 use crate::i18n::{self, Key};
 
 /// This application, as the worker threads see it.
@@ -35,8 +35,7 @@ pub type Handle = lanterna_core::speech::run::Handle<TiedChild>;
 
 impl Platform for LinuxPlatform {
     type Server = TiedChild;
-    /// The translation runs on the processor when the graphics card cannot hold the light model.
-    const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
+    const TRANSLATION_POLICY: TranslationPolicy = host::TRANSLATION_POLICY;
 
     fn send(&self, event: SpeechEvent) {
         self.events.push(event);
@@ -67,18 +66,15 @@ impl Platform for LinuxPlatform {
     }
 
     fn start_server(&self, launch: &ServerLaunch) -> io::Result<TiedChild> {
-        let mut command = launch.command();
-        die_with_parent(&mut command);
-        Ok(TiedChild::new(command.spawn()?, ()))
+        host::start_server(launch)
     }
 
     fn start_tool(&self, command: &mut Command) -> io::Result<Child> {
-        die_with_parent(command);
-        command.spawn()
+        host::start_tool(command)
     }
 
     fn hardware(&self) -> Reading {
-        gpu::read()
+        host::hardware()
     }
 
     fn ffmpeg(&self) -> Option<PathBuf> {
@@ -86,7 +82,7 @@ impl Platform for LinuxPlatform {
     }
 
     fn available_ram(&self) -> u64 {
-        gpu::available_ram()
+        host::available_ram()
     }
 
     fn fetch(
