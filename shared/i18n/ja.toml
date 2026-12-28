@@ -317,6 +317,7 @@ setup_fixture = "このテストビルドには Lanterna のプログラム フ�
 setup_finish_actions_failed = "Lanterna はインストールされましたが、選択した操作を完了できませんでした。"
 setup_error_access = "操作の完了に必要なアクセスが Windows によって拒否されました。"
 setup_error_busy = "Lanterna のファイルはまだ使用中です。"
+setup_error_command = "ターミナルで Lanterna のコマンドがまだ実行中です。終了してからもう一度お試しください。"
 setup_error_space = "ディスクの空き領域が不足しています。"
 setup_error_payload = "インストール ファイルが破損しています。"
 setup_error_restart = "Lanterna のファイルが使用中かどうかを確認できませんでした。"
