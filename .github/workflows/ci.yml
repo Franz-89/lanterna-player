@@ -254,7 +254,7 @@ jobs:
         # The library of the commands, which the macOS app links.
         run: |
           deps="$HOME/Library/Caches/lanterna-deps/universal"
-          if ! cargo clippy --locked -p lanterna-cli --all-targets -- -D warnings; then
+          if ! cargo clippy --locked -p lanterna-cli --no-deps --all-targets -- -D warnings; then
             echo "::error::cargo clippy reported warnings in cli"
             exit 1
           fi
@@ -365,7 +365,7 @@ jobs:
       - name: Command line (clippy, tests)
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: |
-          cargo clippy --locked -p lanterna-cli --all-targets --color never -- -D warnings
+          cargo clippy --locked -p lanterna-cli --no-deps --all-targets --color never -- -D warnings
           cargo test --locked -p lanterna-cli --color never -- --test-threads=1
       - name: Format
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}

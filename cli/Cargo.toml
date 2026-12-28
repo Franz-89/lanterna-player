@@ -5,7 +5,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
-lanterna-core = { path = "../core" }
+# `pinned-download`: what the system gives the speech runs, `ffmpeg` tied to the program among it.
+lanterna-core = { path = "../core", features = ["pinned-download"] }
 # Few features: the Linux and macOS apps link this library, each with its own lock file.
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 # `termination`: SIGTERM and closing the console stop a command as Ctrl+C does.
