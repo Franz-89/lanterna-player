@@ -4,6 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -294,41 +295,52 @@ fn may_lose(facts: &Facts, kind: Kind, capabilities: &Capabilities, ffmpeg: Opti
     })
 }
 
-/// The files of `dir` that are of one of `kinds`, or all that can be converted when it has none
-/// of those; by name.
+/// The files of `dir` that [`folder_files`] gives, by path, each with its key.
 pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
+    let found = match folder_files(dir, kinds) {
+        Ok(found) => found,
         Err(e) => {
             log::warn!("convert: cannot list a folder: {e}");
             return Vec::new();
         }
     };
     let canonical = canonical(dir);
-    let mut files: Vec<_> = entries
+    let mut files: Vec<_> = found
+        .into_iter()
+        .map(|(path, kind)| {
+            let key = key(&canonical, &path);
+            (path, kind, key)
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
+}
+
+/// The files directly in `dir` that are of one of `kinds`, or all that can be converted when it
+/// has none of those, in no order: without the hidden ones and the clips of the Live Photos
+/// listed.
+pub fn folder_files(dir: &Path, kinds: &[Kind]) -> io::Result<Vec<(PathBuf, Kind)>> {
+    let mut files: Vec<_> = fs::read_dir(dir)?
         .flatten()
         .filter(|entry| !is_hidden(entry))
         .filter_map(|entry| {
             let path = entry.path();
             let kind = convertible(&path)?;
-            (path.is_file() && is_accepted_media_file(&path)).then(|| {
-                let key = key(&canonical, &path);
-                (path, kind, key)
-            })
+            (path.is_file() && is_accepted_media_file(&path)).then_some((path, kind))
         })
         .collect();
-    if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
-        files.retain(|(_, kind, _)| kinds.contains(kind));
+    if files.iter().any(|(_, kind)| kinds.contains(kind)) {
+        files.retain(|(_, kind)| kinds.contains(kind));
     }
     // The clip of a Live Photo goes with its photo, which says it is left behind: it is left out
     // only when the photo is listed too.
     let mut photos: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
-    for (path, kind, _) in &files {
+    for (path, kind) in &files {
         if *kind == Kind::Picture {
             photos.entry(stem_of(path)).or_default().push(path.clone());
         }
     }
-    files.retain(|(path, kind, _)| {
+    files.retain(|(path, kind)| {
         *kind != Kind::Video
             || !photos.get(&stem_of(path)).is_some_and(|named| {
                 photos_beside(path, named)
@@ -336,8 +348,7 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
                     .any(|photo| clip_belongs_to(path, photo))
             })
     });
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    files
+    Ok(files)
 }
 
 /// The name of `path` without its extension, in one case, as [`photos_beside`] compares it.
@@ -346,7 +357,7 @@ fn stem_of(path: &Path) -> OsString {
 }
 
 /// A name starting with a dot, or what the system marks as hidden or its own.
-fn is_hidden(entry: &fs::DirEntry) -> bool {
+pub fn is_hidden(entry: &fs::DirEntry) -> bool {
     if entry.file_name().as_encoded_bytes().starts_with(b".") {
         return true;
     }

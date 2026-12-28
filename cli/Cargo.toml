@@ -1,0 +1,17 @@
+[package]
+name = "lanterna-cli"
+version = "1.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+lanterna-core = { path = "../core" }
+# Few features: the Linux and macOS apps link this library, each with its own lock file.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+# `termination`: SIGTERM and closing the console stop a command as Ctrl+C does.
+ctrlc = { version = "3", features = ["termination"] }
+dirs = "7.0.0"
+serde_json = "1.0.157"
+
+[dev-dependencies]
+tempfile = "3.27.0"

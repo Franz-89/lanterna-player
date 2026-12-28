@@ -104,7 +104,7 @@ pub fn entry_tag(language: Option<&str>, variant: Option<&str>) -> String;
 
 ### Task 4: The crate, its arguments and its files
 
-**Files:** create `cli/Cargo.toml`, `cli/src/{lib,args,files,output,stop}.rs`, `cli/src/bin/lanterna-cli.rs`, `cli/tests/usage.rs`, `docs/agent/features/command-line.md`; modify `Cargo.toml` (member), `tools/check-versions.sh`, `.github/workflows/ci.yml` (`--uncovered … cli` and tests), `AGENTS.md`
+**Files:** create `cli/Cargo.toml`, `cli/src/{lib,args,files,output,stop}.rs`, `cli/src/main.rs`, `cli/tests/usage.rs`, `docs/agent/features/command-line.md`; modify `Cargo.toml` (member), `tools/check-versions.sh`, `.github/workflows/ci.yml` (`--uncovered … cli` and tests), `AGENTS.md`
 
 **Produces:**
 
@@ -128,10 +128,10 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - `--profile-dir <dir>` is hidden from the help and moves settings, caches and models, as in the player.
 - A folder lists its own files sorted by name, without hidden ones and Live Photo clips: make public the filter of `core/src/convert/session/reading.rs` instead of a copy.
 
-- [ ] Failing tests of `expand`: `*.heic` finds `A.HEIC` and `b.heic`, in name order; a file really called `a[1].jpg` is found; a pattern with no match gives `Missing` and exit 2; `*` never matches a hidden file
-- [ ] Failing tests in `usage.rs`: `--version` prints `lanterna <version>` and exits 0; `convert` without `--to` exits 2; `--to xyz` exits 2 and lists the formats; with `--json`, standard output is one valid JSON document in UTF-8 with `città 日本.jpg` intact
+- [x] Failing tests of `expand`: `*.heic` finds `A.HEIC` and `b.heic`, in name order; a file really called `a[1].jpg` is found; a pattern with no match gives `Missing` and exit 2; `*` never matches a hidden file
+- [x] Failing tests in `usage.rs`: `--version` prints `lanterna <version>` and exits 0; `convert` without `--to` exits 2; `--to xyz` exits 2 and lists the formats; with `--json`, standard output is one valid JSON document in UTF-8 with `città 日本.jpg` intact
 - [ ] Implement; tests pass on the three systems in CI
-- [ ] Commit `Command line: arguments, files and output`
+- [x] Commit `Command line: arguments, files and output`
 
 ### Task 5: convert
 
@@ -177,7 +177,7 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 
 ### Task 8: Windows
 
-**Files:** modify `windows/installer/{build,test-install,sign-release}.ps1`, `windows/setup/src/{registry,restart}.rs`, `windows/setup/src/engine/{install,uninstall}.rs`, `windows/setup/src/tests.rs`, `windows/src/updates/update.rs`, `cli/src/bin/lanterna-cli.rs`
+**Files:** modify `windows/installer/{build,test-install,sign-release}.ps1`, `windows/setup/src/{registry,restart}.rs`, `windows/setup/src/engine/{install,uninstall}.rs`, `windows/setup/src/tests.rs`, `windows/src/updates/update.rs`, `cli/src/main.rs`
 
 **Produces:**
 

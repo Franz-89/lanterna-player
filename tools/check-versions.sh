@@ -16,10 +16,10 @@ if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 bad=0
-for f in core/Cargo.toml windows/setup/Cargo.toml windows/kit/Cargo.toml; do
+for f in core/Cargo.toml cli/Cargo.toml windows/setup/Cargo.toml windows/kit/Cargo.toml; do
   v=$(read_version "$f")
   if [ "$v" != "$version" ]; then
-    echo "::error file=$f,line=3::$f is at version '$v' but windows/Cargo.toml is at $version: bump all four Cargo.toml files together" >&2
+    echo "::error file=$f,line=3::$f is at version '$v' but windows/Cargo.toml is at $version: bump all five Cargo.toml files together" >&2
     bad=1
   fi
 done
