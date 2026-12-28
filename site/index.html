@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lanterna: one free player for video, music, photos and 3D models</title>
-<meta name="description" content="Lanterna plays videos, music and streams and opens photos and 3D models on Windows 10 and 11, macOS 14 or later and Linux. It has a photo editor, stitches raw Insta360, DJI and GoPro MAX 360° files and makes subtitles on your computer.">
+<meta name="description" content="Free player for video, music, photos and 3D models on Windows, macOS and Linux. Converts files, turns speech into subtitles and text, opens raw 360° camera files.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Lanterna: one free player for video, music, photos and 3D models">
-<meta property="og:description" content="Lanterna plays videos, music and streams and opens photos and 3D models on Windows 10 and 11, macOS 14 or later and Linux. It has a photo editor, stitches raw Insta360, DJI and GoPro MAX 360° files and makes subtitles on your computer.">
+<meta property="og:description" content="Free player for video, music, photos and 3D models on Windows, macOS and Linux. Converts files, turns speech into subtitles and text, opens raw 360° camera files.">
 <meta property="og:url" content="https://lanternaplayer.com/">
 <meta property="og:image" content="https://lanternaplayer.com/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -88,7 +88,9 @@
               <p class="t-label">Beyond playback</p>
               <a href="#photos">Photos and 3D models<span>Viewer, editor, RAW, Blender files</span></a>
               <a href="#cameras">360° cameras<span>Insta360, DJI and GoPro MAX files</span></a>
+              <a href="#convert">Convert files<span>Video, music and photos, many at once</span></a>
               <a href="#subtitles">Subtitles from speech<span>Generated, synced and translated locally</span></a>
+              <a href="#transcript">Audio to text<span>Interviews and podcasts, with translation</span></a>
               <a href="#cast">Cast to a TV<span>DLNA smart TVs at home</span></a>
             </div>
             <div class="menu-col span-3">
@@ -124,7 +126,7 @@
       <div class="hero-text">
         <div class="hero__c">
           <h1 id="hero-h">One free player for video, music, photos and 3D models</h1>
-          <p class="hero__lead">For Windows, Mac and Linux. Plays video, music and streams, opens photos and 3D models, stitches raw 360° camera files and makes subtitles on your computer.</p>
+          <p class="hero__lead">For Windows, Mac and Linux. Plays video, music and streams, opens photos and 3D models, stitches raw 360° camera files, converts files and turns speech into subtitles and text, all on your computer.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="#download" data-download-btn>Download Lanterna<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
             <a class="btn btn--secondary" href="formats.html">See supported formats</a>
@@ -469,6 +471,45 @@
     </div>
   </section>
 
+  <!-- CONVERT: copy beside the Convert files panel, with the words and the order of the app -->
+  <section class="section fit" id="convert" aria-labelledby="convert-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4 cv-copy">
+          <h2 id="convert-h">Convert a whole folder at once</h2>
+          <p class="t-lead muted">Choose Convert…, add files or a folder, pick a format, and Lanterna makes new files. Your originals are never changed.</p>
+          <ul class="rows cv-rows" aria-label="How conversion works">
+            <li><span class="rows__name">Video</span><span class="rows__value">To MP4, MKV, MOV, WebM or a short GIF, or only its sound</span></li>
+            <li><span class="rows__name">Audio</span><span class="rows__value">To MP3, M4A, FLAC, ALAC, Opus, OGG, WAV or AIFF</span></li>
+            <li><span class="rows__name">Photos</span><span class="rows__value">From HEIC, camera RAW and more to JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, TGA or QOI</span></li>
+            <li><span class="rows__name">Size</span><span class="rows__value">Original, 4K, 1080p, 720p or your own, for videos and photos; nothing is made larger</span></li>
+            <li><span class="rows__name">Many at once</span><span class="rows__value">Several files at a time, while you go on watching</span></li>
+            <li><span class="rows__name">Not an editor</span><span class="rows__value">No cutting, joining or codec settings; raw 360° recordings give only their sound</span></li>
+          </ul>
+          <a class="link" href="formats.html#convert">Every conversion and its limits</a>
+        </div>
+        <div class="span-6 start-7 cv-demo ui" data-visual role="img" aria-label="The Convert files panel with three videos: MP4, High quality and 1080p are chosen, and the new files go beside the originals">
+          <div class="cv-panel" aria-hidden="true">
+            <p class="cv-title">Convert files</p>
+            <div class="cv-line"><span class="cv-btn">Add files</span><span class="cv-btn">Add a folder</span></div>
+            <p class="cv-head">Video (3)</p>
+            <div class="cv-grid"><span class="cv-btn is-on">MP4</span><span class="cv-btn">MKV</span><span class="cv-btn">MOV</span><span class="cv-btn">WebM</span><span class="cv-btn">GIF</span></div>
+            <p class="cv-label">Sound only</p>
+            <div class="cv-grid"><span class="cv-btn">MP3</span><span class="cv-btn">M4A (AAC)</span><span class="cv-btn">FLAC</span><span class="cv-btn">ALAC</span><span class="cv-btn">Opus</span><span class="cv-btn">OGG (Vorbis)</span><span class="cv-btn">WAV</span><span class="cv-btn">AIFF</span></div>
+            <p class="cv-label">Quality</p>
+            <div class="cv-seg"><span class="cv-btn is-on">High</span><span class="cv-btn">Medium</span><span class="cv-btn">Small file</span></div>
+            <p class="cv-label">Size</p>
+            <div class="cv-grid"><span class="cv-btn">Original</span><span class="cv-btn">4K</span><span class="cv-btn is-on">1080p</span><span class="cv-btn">720p</span><span class="cv-btn">Custom</span></div>
+            <p class="cv-note">Longest side: 1920 px</p>
+            <p class="cv-head">Save in</p>
+            <div class="cv-line"><span class="cv-btn is-on">Beside the originals</span><span class="cv-btn">Choose a folder</span></div>
+            <span class="cv-btn cv-btn--main">Convert</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- SUBTITLES FROM SPEECH (0.7.0): copy beside a still of the player and the real Subtitles menu items -->
   <section class="section" id="subtitles" aria-labelledby="subtitles-h">
     <div class="wrap">
@@ -481,7 +522,6 @@
             <li><span class="rows__name">Translation</span><span class="rows__value">Into your language, on your computer too (not in the Linux Flatpak)</span></li>
             <li><span class="rows__name">Two tracks &amp; sync</span><span class="rows__value">Show the original beside a translation, or sync lines to the audio</span></li>
             <li><span class="rows__name">Saved .srt files</span><span class="rows__value">Complete generated and translated tracks save next to the video</span></li>
-            <li><span class="rows__name">Audio files too</span><span class="rows__value">Read an interview or a podcast as text, then copy or save it</span></li>
             <li><span class="rows__name">Where &amp; downloads</span><span class="rows__value">Windows, Linux and Apple Silicon Macs; models download only when asked</span></li>
           </ul>
           <a class="link" href="#faq">Is my video sent anywhere?</a>
@@ -512,6 +552,40 @@
               <div class="lt-menu__item">French</div>
               <div class="lt-menu__item">German</div>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TRANSCRIPT OF AN AUDIO FILE: copy beside the compact audio player with its text, buttons named as in the app -->
+  <section class="section fit" id="transcript" aria-labelledby="transcript-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4 tx-copy">
+          <h2 id="transcript-h">Interviews and podcasts, written out</h2>
+          <p class="t-lead muted">Open an audio file, press Transcript and read what is said while you listen. It is all done on your computer: nothing is uploaded.</p>
+          <ul class="rows tx-rows" aria-label="How transcripts work">
+            <li><span class="rows__name">Follow</span><span class="rows__value">The line you are hearing is marked; click any line to jump there</span></li>
+            <li><span class="rows__name">Translation</span><span class="rows__value">Under each line, into ten languages (not in the Linux Flatpak)</span></li>
+            <li><span class="rows__name">Keep it</span><span class="rows__value">Copy the text, or save it as plain text or .srt subtitles</span></li>
+            <li><span class="rows__name">First use</span><span class="rows__value">Lanterna asks, then downloads a speech model of 574 MB, or 190 MB on less powerful computers; translation has its own</span></li>
+            <li><span class="rows__name">Where</span><span class="rows__value">Windows, Linux and Apple Silicon Macs</span></li>
+          </ul>
+          <a class="link" href="#faq">Is my audio sent anywhere?</a>
+        </div>
+        <div class="span-6 start-7 tx-demo ui" data-visual role="img" aria-label="An interview playing in Lanterna, with its text below: the line being heard is marked and each line has its Italian translation">
+          <div class="tx-player" aria-hidden="true">
+            <div class="tx-top"><span class="tx-cover"></span><span class="tx-name"><b>Lighthouse interview</b><span>interview.m4a</span></span></div>
+            <div class="tx-seek"><span>12:17</span><i></i><span>41:52</span></div>
+            <ol class="tx-lines">
+              <li><span class="tx-time">12:04</span><span class="tx-text">How long did you live in the lighthouse?<span class="tx-tr" lang="it">Per quanto tempo ha vissuto nel faro?</span></span></li>
+              <li><span class="tx-time">12:07</span><span class="tx-text">Eleven winters. The first one felt longer than all the others.<span class="tx-tr" lang="it">Undici inverni. Il primo mi è sembrato più lungo di tutti gli altri.</span></span></li>
+              <li><span class="tx-time">12:13</span><span class="tx-text">What did you miss most?<span class="tx-tr" lang="it">Che cosa le mancava di più?</span></span></li>
+              <li class="is-now"><span class="tx-time">12:15</span><span class="tx-text">Voices. The radio helped, but it never answered back.<span class="tx-tr" lang="it">Le voci. La radio aiutava, ma non rispondeva mai.</span></span></li>
+              <li><span class="tx-time">12:21</span><span class="tx-text">And what do you miss now?<span class="tx-tr" lang="it">E che cosa le manca adesso?</span></span></li>
+            </ol>
+            <div class="tx-foot"><span class="cv-btn">Spoken language: Automatic</span><span class="cv-btn">Translate…</span><span class="cv-btn is-on">Show translation</span><span class="cv-btn">Copy</span><span class="cv-btn">Save…</span></div>
           </div>
         </div>
       </div>
@@ -825,28 +899,6 @@
             </div>
           </article>
         </div>
-
-        <div class="grid">
-          <article class="card card--row m-nolift span-12">
-            <h3>Converts video, music and photos</h3>
-            <p>Many files at once: pick a format, a quality and, for videos and photos, a size. The originals are never changed.</p>
-            <div class="panel panel--flush">
-              <div class="dg" data-diagram><script type="application/json">{
-                "layout": "lanes",
-                "alt": "A folder of files enters Lanterna, which converts its videos, music and photos and makes new files beside the originals.",
-                "curve": "curve",
-                "input": { "label": "Folder", "kindCompact": "pill", "icon": "video", "meta": "Your files" },
-                "core": { "label": "Lanterna", "icon": "ui:film" },
-                "lanes": [
-                  { "label": "Video", "kindCompact": "pill", "icon": "ui:film", "meta": "MP4, MKV" },
-                  { "label": "Music", "kindCompact": "pill", "icon": "ui:play", "meta": "MP3, FLAC" },
-                  { "label": "Photos", "kindCompact": "pill", "icon": "ui:aperture", "meta": "JPG, WebP" }
-                ],
-                "output": { "label": "New files", "kindCompact": "pill", "icon": "ui:play", "done": true }
-              }</script></div>
-            </div>
-          </article>
-        </div>
       </div>
     </div>
   </section>
@@ -1078,7 +1130,7 @@
             <p>Not by default. Save a copy writes a new file named like the original with <code>-edited</code> added, next to it: a JPEG for JPEG, HEIC and RAW pictures, a PNG for the rest and for a HEIC with transparency. Overwrite replaces the original only for JPEG to JPEG and PNG to PNG, and always asks first. Camera RAW, HDR, motion photos and Live Photos are never overwritten. One thing does touch a JPEG, HEIC or TIFF: turning it with R saves its new orientation in the file, without recompressing the picture. Other formats turn in the view only.</p>
           </div>
           <div class="faq__item">
-            <h3>Does Lanterna send my videos anywhere to make subtitles?</h3>
+            <h3>Does Lanterna send my files anywhere to make subtitles or text?</h3>
             <p>No. Speech recognition, subtitle sync and translation all run on your computer. Complete generated and translated subtitles can save as .srt files next to the video for other players and Jellyfin. On a Mac, speech features need Apple Silicon; the Linux Flatpak generates subtitles without translation. The optional phone remote stays off until you open it and works only on your home network with a random session code.</p>
           </div>
           <div class="faq__item" id="faq-tv">
@@ -1117,7 +1169,7 @@
       <div class="grid">
         <div class="span-4 footer__col">
           <h3>Player</h3>
-          <ul><li><a href="#photos">Photos and 3D models</a></li><li><a href="#cameras">360° cameras</a></li><li><a href="#subtitles">Subtitles from speech</a></li><li><a href="#cast">Cast to a TV</a></li></ul>
+          <ul><li><a href="#photos">Photos and 3D models</a></li><li><a href="#cameras">360° cameras</a></li><li><a href="#convert">Convert files</a></li><li><a href="#subtitles">Subtitles from speech</a></li><li><a href="#transcript">Audio to text</a></li><li><a href="#cast">Cast to a TV</a></li></ul>
         </div>
         <div class="span-4 footer__col">
           <h3>Guides</h3>
