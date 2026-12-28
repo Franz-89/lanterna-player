@@ -104,7 +104,7 @@ pub fn entry_tag(language: Option<&str>, variant: Option<&str>) -> String;
 
 ### Task 4: The crate, its arguments and its files
 
-**Files:** create `cli/Cargo.toml`, `cli/src/{lib,args,files,output,stop}.rs`, `cli/src/bin/lanterna-cli.rs`, `cli/tests/usage.rs`, `docs/agent/features/command-line.md`; modify `Cargo.toml` (member), `tools/check-versions.sh`, `.github/workflows/ci.yml` (`--uncovered … cli` and tests), `AGENTS.md`
+**Files:** create `cli/Cargo.toml`, `cli/src/{lib,args,files,output,stop}.rs`, `cli/src/main.rs`, `cli/tests/usage.rs`, `docs/agent/features/command-line.md`; modify `Cargo.toml` (member), `tools/check-versions.sh`, `.github/workflows/ci.yml` (`--uncovered … cli` and tests), `AGENTS.md`
 
 **Produces:**
 
@@ -128,10 +128,10 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - `--profile-dir <dir>` is hidden from the help and moves settings, caches and models, as in the player.
 - A folder lists its own files sorted by name, without hidden ones and Live Photo clips: make public the filter of `core/src/convert/session/reading.rs` instead of a copy.
 
-- [ ] Failing tests of `expand`: `*.heic` finds `A.HEIC` and `b.heic`, in name order; a file really called `a[1].jpg` is found; a pattern with no match gives `Missing` and exit 2; `*` never matches a hidden file
-- [ ] Failing tests in `usage.rs`: `--version` prints `lanterna <version>` and exits 0; `convert` without `--to` exits 2; `--to xyz` exits 2 and lists the formats; with `--json`, standard output is one valid JSON document in UTF-8 with `città 日本.jpg` intact
+- [x] Failing tests of `expand`: `*.heic` finds `A.HEIC` and `b.heic`, in name order; a file really called `a[1].jpg` is found; a pattern with no match gives `Missing` and exit 2; `*` never matches a hidden file
+- [x] Failing tests in `usage.rs`: `--version` prints `lanterna <version>` and exits 0; `convert` without `--to` exits 2; `--to xyz` exits 2 and lists the formats; with `--json`, standard output is one valid JSON document in UTF-8 with `città 日本.jpg` intact
 - [ ] Implement; tests pass on the three systems in CI
-- [ ] Commit `Command line: arguments, files and output`
+- [x] Commit `Command line: arguments, files and output`
 
 ### Task 5: convert
 
@@ -145,10 +145,10 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - On Windows `speech::host::tie_children()` runs first.
 - JSON, from `Summary` as it is: `{"made":["<new file>"],"skipped":<count>,"failed":[{"source","reason","message"}],"lost":[{"source","what","message"}],"left":<count>,"cancelled":false}`; `reason` and `what` are the text ids.
 
-- [ ] Failing tests with real `ffmpeg` and libmpv: PNG to JPG beside the original; a second run gives `name (2).jpg`; `--out` is created; a named `.mp3` to `jpg` exits 1; the same file found in a folder is left out, counted, exit 0
-- [ ] Failing test: Ctrl+C (`stop` set from the test) during a batch leaves no `.converting.tmp`, no output and no `ffmpeg` child; exit 130
-- [ ] Implement; tests pass
-- [ ] Commit `Command line: convert`
+- [x] Failing tests with real `ffmpeg` and libmpv: PNG to JPG beside the original; a second run gives `name (2).jpg`; `--out` is created; a named `.mp3` to `jpg` exits 1; the same file found in a folder is left out, counted, exit 0
+- [x] Failing test: Ctrl+C (`stop` set from the test) during a batch leaves no `.converting.tmp`, no output and no `ffmpeg` child; exit 130
+- [x] Implement; tests pass
+- [x] Commit `Command line: convert`
 
 ### Task 6: info
 
@@ -159,9 +159,9 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 - Audio tracks are numbered from 1 in the order of the file: the `N` of `--track`.
 - JSON has the same facts with raw values: seconds, bytes, `hdr` as `null`, `"hdr10"`, `"hlg"` or `"dolby_vision"`; `"gps": true|false` for a picture.
 
-- [ ] Failing tests on the sample media: an MKV with two audio tracks and subtitles, an HDR10 file, a song with a cover, a JPEG with EXIF and GPS (no coordinate in the output), a HEIC (its size is there), a text file (exit 1)
-- [ ] Implement; tests pass
-- [ ] Commit `Command line: info`
+- [x] Failing tests on the sample media: an MKV with two audio tracks and subtitles, an HDR10 file, a song with a cover, a JPEG with EXIF and GPS (no coordinate in the output), a HEIC (its size is there), a text file (exit 1)
+- [x] Implement; tests pass
+- [x] Commit `Command line: info`
 
 ### Task 7: Awake while it works
 
@@ -169,15 +169,15 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 
 - `pub fn hold() -> Awake`, released on drop. Windows: `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on a thread that lives as long as the guard. macOS: a `/usr/bin/caffeinate -i -w <pid>` child. Linux: a `systemd-inhibit --what=sleep` child tied to the program; when it is missing, as in the Flatpak, nothing happens and nothing is said.
 
-- [ ] Implement; `convert`, `subtitles` and `transcribe` hold it, `info` does not
+- [x] Implement; `convert`, `subtitles` and `transcribe` hold it, `info` does not
 - [ ] Windows session: `powercfg /requests` shows it during a batch and not after (needs an administrator: ask the owner)
-- [ ] Commit `Command line: the computer stays awake`
+- [x] Commit `Command line: the computer stays awake`
 
 ## Phase 3: In the three installations
 
 ### Task 8: Windows
 
-**Files:** modify `windows/installer/{build,test-install,sign-release}.ps1`, `windows/setup/src/{registry,restart}.rs`, `windows/setup/src/engine/{install,uninstall}.rs`, `windows/setup/src/tests.rs`, `windows/src/updates/update.rs`, `cli/src/bin/lanterna-cli.rs`
+**Files:** modify `windows/installer/{build,test-install,sign-release}.ps1`, `windows/setup/src/{registry,restart}.rs`, `windows/setup/src/engine/{install,uninstall}.rs`, `windows/setup/src/tests.rs`, `windows/src/updates/update.rs`, `cli/src/main.rs`
 
 **Produces:**
 

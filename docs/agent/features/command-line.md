@@ -1,0 +1,52 @@
+---
+type: Agent Card
+title: Command line
+description: The library of the commands that run with no window, its arguments, files, output and folders, and the program of its own around it.
+tags: [command-line, cli, convert, transcribe]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-28T16:04:35+01:00
+covers: [cli/**]
+src_hash: b7398f1d303f
+---
+PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
+ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`)
+FLOW:
+1. `run` → no command first (`is_command`) → `open::open_files` → `Host::open`
+2. A command → `args::Cli` (clap; values checked through core) → `dispatch` → one module per command
+3. `convert::run`: `files::given` → files sorted by kind against `--to` → `convert::Batch` of core, polled for progress and Ctrl+C → report
+4. `info` (`info.rs`): for each file, a picture (`image::sniff` for names that may be one; `image::picture_shape`, `image::meta::read`, the rows of `image::info_rows`) or a video or song (`convert::Reader`, libmpv loaded on the first one); one block of text per file, or `{"files":[...],"failed":[{source,reason,message}]}` with `--json`
+5. `subtitles` and `transcribe` answer "this command is not ready yet" (exit 1)
+DATA:
+- `dirs::Dirs::of(profile)`: the app's settings, data, models, subtitle cache and conversion cache folders; `--profile-dir` holds all of them
+- `settings.toml` is only read (`Settings::load_without_writing`)
+CONTRACT:
+- `Host { libmpv, ffmpeg, open }`; the exit codes `DONE`, `FAILED`, `USAGE`, `STOPPED`
+- `files::given`: what every command takes its files with, `expand` (patterns, Windows) then `list` (folders through `convert::folder_files`; a file is listed once, by `canonicalize`)
+- `awake::hold()`: a guard a long command keeps (`caffeinate`, `systemd-inhibit`, `SetThreadExecutionState`)
+- `words::text/count/of_one_file`: the English texts of `shared/i18n/en.toml`, by the ids of `panels::failure_id` and `loss_id`
+- `convert` output: the new files, one per line, in their folder as written; failures, losses and a last line on standard error
+- `convert --json`: `made`, `skipped` (already in the format, or of another kind in a folder), `failed` (`source`, `reason`, `message`), `lost` (`source`, `what`, `message`), `left`, `cancelled`; paths absolute
+- `--json`: with exit code 0, 1 or 130 standard output always carries one document, whatever failed; a failure of the command as a whole (`--out` that cannot be made) is in `failed` with `source` null. Usage errors (2) are text only
+- `output::Output`: `line`/`path` (text results), `document` (`--json`), `progress`, `message`
+- `stop::on_ctrl_c()` the flag a long command looks at
+- The program takes `LANTERNA_MPV_DLL` and `LANTERNA_FFMPEG`
+RULES:
+- `info`: audio tracks are numbered from 1 in the order of the file (the N of `--track`), video and subtitle tracks have numbers of their own; unknown facts are `null` in JSON; a picture says only whether it has a place, never where; a folder or a 3D model is a failure of that file; depth and HDR are of the main video only
+- Results go to standard output, everything else to standard error; a closed pipe is no error
+- A missing file given to a command is wrong usage (exit 2); given to the player it is a failure (exit 1)
+- Originals are only read, no file is replaced, `settings.toml` is never written
+- Ctrl+C ends `info` between files (exit 130), its document holding what was read until then
+- A named file that cannot become the format is a failure; one found in a folder is left out
+- `convert` uses the app's conversion cache folder, so either removes what the other left half written
+- Few dependencies: the Linux and macOS apps link the library with their own lock files
+GOTCHAS:
+- Closing the console of Windows ends the process as soon as the handler returns: nothing is cleaned then
+- The handler of `stop` also takes SIGHUP; ignored at start (`nohup`), it is ignored again after
+- Ctrl+C in a terminal reaches the `ffmpeg` children too: a tool failure after a stop counts as not done, not failed
+- Pictures need libmpv too, to be decoded
+- The tests of `info` run the built program; on Windows it takes libmpv from beside itself, so the test copies both into a folder
+- `systemd-inhibit` is refused to a session with no seat (ssh): then nothing holds the computer awake
+- `files::expand` is called on Windows only; its tests run everywhere
+CHANGE: a new option → `args.rs` and `tests/usage.rs`; a command → its module and its arm in `dispatch`; verify with `cargo test -p lanterna-cli`
+SEE: features/file-conversion, features/speech-generation, system/release-ci

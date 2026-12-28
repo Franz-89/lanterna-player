@@ -25,7 +25,7 @@ mod text;
 pub mod transcript;
 
 pub use scroll::{Scroll, WHEEL_STEP, clamp_scroll, scroll_key_offset, scroll_thumb};
-pub use text::{SANDBOXED_ID, text_ids};
+pub use text::{SANDBOXED_ID, failure_id, loss_id, text_ids};
 
 /// Gives the text of a catalog entry by its name, in the interface language of the moment.
 pub type TextOf = fn(&'static str) -> &'static str;

@@ -20,7 +20,7 @@ pub(super) fn say<R>(text: Texts, message: impl FnOnce(Lookup) -> R) -> R {
 
 /// Why a file was not converted. A reason with no words of its own is only said not to have
 /// succeeded.
-pub(super) fn failure_id(failure: &Failure) -> &'static str {
+pub fn failure_id(failure: &Failure) -> &'static str {
     match failure {
         Failure::Refused(refusal) => match refusal {
             Refusal::NotMedia | Refusal::Unreadable(_) => "convert_unreadable",
@@ -50,7 +50,7 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
 }
 
 /// The text that counts the new files that will not have something of their originals.
-pub(super) fn loss_id(loss: Loss) -> &'static str {
+pub fn loss_id(loss: Loss) -> &'static str {
     match loss {
         Loss::Cover => "convert_lost_cover",
         Loss::Chapters => "convert_lost_chapters",

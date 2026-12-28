@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "windows", "windows/kit", "windows/setup"]
+members = ["core", "cli", "windows", "windows/kit", "windows/setup"]
 resolver = "3"
 
 # Panics unwind (the default, no panic = "abort"): core wraps mpv callbacks and workers in catch_unwind

@@ -1,0 +1,28 @@
+[package]
+name = "lanterna-cli"
+version = "1.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+# `pinned-download`: what the system gives the speech runs, `ffmpeg` tied to the program among it.
+lanterna-core = { path = "../core", features = ["pinned-download"] }
+# Few features: the Linux and macOS apps link this library, each with its own lock file.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+# `termination`: SIGTERM and closing the console stop a command as Ctrl+C does.
+ctrlc = { version = "3", features = ["termination"] }
+dirs = "7.0.0"
+serde_json = "1.0.157"
+toml = "1.2.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = ["Win32_System_Power"]
+
+[dev-dependencies]
+# The pictures the tests make themselves.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3.27.0"

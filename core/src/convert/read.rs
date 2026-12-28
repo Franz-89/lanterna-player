@@ -103,6 +103,28 @@ pub struct MediaFacts {
     pub chapters: Vec<Chapter>,
     pub bytes: u64,
     pub video_facts: VideoFacts,
+    /// The videos, pictures attached or beside the main one aside: the main one first.
+    pub videos: Vec<TrackFacts>,
+    /// One for each of `media.subtitles`, in the same order.
+    pub subtitles: Vec<TrackFacts>,
+}
+
+/// What a video or subtitle track says of itself, for who lists the tracks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TrackFacts {
+    /// The name of the decoder, as `ffmpeg` has it.
+    pub codec: String,
+    /// Of a video, as its decoder names it (`High`); `None` when nothing says.
+    pub profile: Option<String>,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub default: bool,
+    pub forced: bool,
+    /// The size of a video upright, zero when the header says none; zero of subtitles.
+    pub width: u32,
+    pub height: u32,
+    /// Pictures a second of a video.
+    pub fps: Option<f64>,
 }
 
 /// What a conversion needs to know of a video beyond [`CastMedia`], whose `video` is the main one.
@@ -539,7 +561,26 @@ impl Load<'_> {
                 gamma.as_deref().unwrap_or_default(),
             );
         }
+        // Only a decoder that has started says the profile, so the tracks are asked about again.
+        let decoded = self.mpv.get_property_node("track-list").map_err(tool)?;
+        let videos = decoded
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .filter(|t| text(t, "type") == Some("video") && !flag(t, "albumart"))
+            .enumerate()
+            // The main one is kept even when it is a single picture.
+            .filter(|(i, t)| *i == 0 || !flag(t, "image"))
+            .map(|(_, t)| track_facts(t))
+            .collect();
+        let subtitles = tracks
+            .iter()
+            .filter(|t| text(t, "type") == Some("sub"))
+            .map(track_facts)
+            .collect();
         Ok(MediaFacts {
+            videos,
+            subtitles,
             media,
             audio,
             cover,
@@ -676,6 +717,29 @@ impl Load<'_> {
         }
         while self.mpv.wait_event(Duration::ZERO) != MpvEvent::None {}
         self.mpv.set_property_string("aid", "auto").is_ok()
+    }
+}
+
+fn track_facts(track: &MpvNode) -> TrackFacts {
+    let number = |key: &str| track.get(key).and_then(MpvNode::as_i64).unwrap_or(0);
+    let side = |key| u32::try_from(number(key)).unwrap_or(0);
+    let (mut width, mut height) = (side("demux-w"), side("demux-h"));
+    if number("demux-rotation").rem_euclid(180) == 90 {
+        (width, height) = (height, width);
+    }
+    TrackFacts {
+        codec: text(track, "codec").unwrap_or_default().to_string(),
+        profile: text(track, "codec-profile").map(str::to_string),
+        language: text(track, "lang").map(str::to_string),
+        title: text(track, "title").map(str::to_string),
+        default: flag(track, "default"),
+        forced: flag(track, "forced"),
+        width,
+        height,
+        fps: track
+            .get("demux-fps")
+            .and_then(MpvNode::as_f64)
+            .filter(|&fps| fps > 0.0),
     }
 }
 

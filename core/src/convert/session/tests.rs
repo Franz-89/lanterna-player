@@ -1999,6 +1999,8 @@ fn a_batch_asks_anew_how_much_memory_is_free() {
 /// 0, the default, and six channels as stream 1, which only an MP3 of that track loses.
 fn read_with_two_tracks(session: &mut Session) {
     let mut facts = MediaFacts {
+        videos: Vec::new(),
+        subtitles: Vec::new(),
         media: CastMedia {
             container: Container::Matroska,
             duration: Some(10.0),

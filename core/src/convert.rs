@@ -33,8 +33,12 @@ pub use format::*;
 pub use lanes::Limits;
 pub use plan::{Lane, Loss};
 use plan::{Plan, plan_media};
-pub use read::{AudioFacts, Chapter, Cover, DolbyVision, MediaFacts, Reader, VideoFacts};
-pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
+pub use read::{
+    AudioFacts, Chapter, Cover, DolbyVision, MediaFacts, Reader, TrackFacts, VideoFacts,
+};
+pub use session::{
+    Added, Group, Notice, Phase, Saved, Session, Start, View, Warning, folder_files, is_hidden,
+};
 pub use size::Size;
 
 #[cfg(test)]
@@ -152,27 +156,49 @@ impl Capabilities {
 
     /// Whether `format` of sound can be written: the converter knows how, and the build has what it takes.
     fn writes(&self, format: Format) -> bool {
-        let (encoders, muxer): (&[&str], _) = match format {
-            Format::Mp3 => (&["libmp3lame"], "mp3"),
-            Format::M4a => (&["aac"], "ipod"),
-            Format::Flac => (&["flac"], "flac"),
-            Format::Alac => (&["alac"], "ipod"),
-            Format::Opus => (&["libopus"], "opus"),
-            Format::Ogg => (&["libvorbis"], "ogg"),
-            // Both depths, which of the two depending on the source.
-            Format::Wav => (&["pcm_s16le", "pcm_s24le"], "wav"),
-            Format::Aiff => (&["pcm_s16be", "pcm_s24be"], "aiff"),
-            // The sound that is not copied; for the picture there may be the graphics card.
-            Format::Mp4 => (&["aac"], "mp4"),
-            Format::Mkv => (&["aac"], "matroska"),
-            Format::Mov => (&["aac"], "mov"),
-            // AV1 by the processor wherever the picture is not copied.
-            Format::WebM => (&["libopus", "libsvtav1"], "webm"),
-            Format::Gif => (&["gif"], "gif"),
-            _ => return false,
-        };
-        encoders.iter().all(|&name| self.encoders.contains(name)) && self.muxers.contains(muxer)
+        needs(format).is_some() && self.lacks(format).is_empty()
     }
+
+    /// The encoders and the muxer that writing a sound or a video as `format` takes and that
+    /// this build does not have.
+    pub fn lacks(&self, format: Format) -> Vec<&'static str> {
+        let Some((encoders, muxer)) = needs(format) else {
+            return Vec::new();
+        };
+        let mut lacking: Vec<_> = encoders
+            .iter()
+            .copied()
+            .filter(|&name| !self.encoders.contains(name))
+            .collect();
+        if !self.muxers.contains(muxer) {
+            lacking.push(muxer);
+        }
+        lacking
+    }
+}
+
+/// The encoders and the muxer of `ffmpeg` that writing a sound or a video as `format` takes;
+/// `None` for the formats of pictures alone.
+fn needs(format: Format) -> Option<(&'static [&'static str], &'static str)> {
+    Some(match format {
+        Format::Mp3 => (&["libmp3lame"], "mp3"),
+        Format::M4a => (&["aac"], "ipod"),
+        Format::Flac => (&["flac"], "flac"),
+        Format::Alac => (&["alac"], "ipod"),
+        Format::Opus => (&["libopus"], "opus"),
+        Format::Ogg => (&["libvorbis"], "ogg"),
+        // Both depths, which of the two depending on the source.
+        Format::Wav => (&["pcm_s16le", "pcm_s24le"], "wav"),
+        Format::Aiff => (&["pcm_s16be", "pcm_s24be"], "aiff"),
+        // The sound that is not copied; for the picture there may be the graphics card.
+        Format::Mp4 => (&["aac"], "mp4"),
+        Format::Mkv => (&["aac"], "matroska"),
+        Format::Mov => (&["aac"], "mov"),
+        // AV1 by the processor wherever the picture is not copied.
+        Format::WebM => (&["libopus", "libsvtav1"], "webm"),
+        Format::Gif => (&["gif"], "gif"),
+        _ => return None,
+    })
 }
 
 /// The names of the decoders in the output of `ffmpeg -decoders`, with those of their codecs, which a line

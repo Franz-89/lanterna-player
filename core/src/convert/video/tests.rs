@@ -38,6 +38,8 @@ pub(super) const MF: EncoderCaps =
 /// Ten seconds of 1080p H.264 at 24 pictures a second with AAC sound, in a transport stream.
 pub(super) fn film() -> MediaFacts {
     let mut facts = MediaFacts {
+        videos: Vec::new(),
+        subtitles: Vec::new(),
         media: CastMedia {
             container: Container::MpegTs,
             duration: Some(10.0),

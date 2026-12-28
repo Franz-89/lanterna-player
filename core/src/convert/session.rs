@@ -40,6 +40,7 @@ use run::Known;
 #[cfg(test)]
 use reading::NO_THREADS;
 use reading::{Call, Scan, Shared, look, spawn};
+pub use reading::{folder_files, is_hidden};
 
 /// The order of the groups.
 const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
