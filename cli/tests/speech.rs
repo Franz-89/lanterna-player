@@ -198,12 +198,6 @@ fn a_translation_writes_only_the_translated_file_and_replaces_nothing() {
     assert!(setup.read("film.it.ai.srt").contains("IT: "));
 }
 
-/// `path` without the prefix that Windows gives a canonical path.
-fn plain(path: &Path) -> String {
-    let text = path.to_str().unwrap();
-    text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
-}
-
 #[test]
 fn a_translation_into_the_language_spoken_is_the_original() {
     let Some(setup) = Setup::with_models() else {
@@ -212,21 +206,20 @@ fn a_translation_into_the_language_spoken_is_the_original() {
     media::wav(&setup.path("memo.wav"), 8);
     let out = setup.ok(&["subtitles", "memo.wav", "--translate", "en", "--json"]);
     let out: Value = serde_json::from_str(&out).unwrap();
-    // The folder as the program sees it, which on a Mac is reached through a link.
-    let folder = setup.dir.path().canonicalize().unwrap();
-    let whole = |name: &str| plain(&folder.join(name));
-    assert_eq!(
-        out,
-        json!({
-            "files": [{
-                "source": whole("memo.wav"),
-                "output": whole("memo.en.srt"),
-                "language": "en",
-                "translated_from": null,
-            }],
-            "failed": [],
-        })
-    );
+    assert_eq!(out["failed"], json!([]));
+    let [file] = out["files"].as_array().unwrap().as_slice() else {
+        panic!("{out}");
+    };
+    assert_eq!(file["language"], "en");
+    assert_eq!(file["translated_from"], Value::Null);
+    // Whole paths. A folder has more names than one (a link on a Mac, a short name on Windows), so
+    // the files are compared where the disk says they are.
+    for (what, name) in [("source", "memo.wav"), ("output", "memo.en.srt")] {
+        let said = Path::new(file[what].as_str().unwrap());
+        assert!(said.is_absolute(), "{said:?}");
+        let there = setup.path(name).canonicalize().unwrap();
+        assert_eq!(said.canonicalize().unwrap(), there);
+    }
     assert_eq!(setup.started(), 1, "no translation server");
 }
 
