@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::common::download::FetchError;
+use crate::common::test_folder::Last;
 use crate::speech::catalog::{
     Component, UNPINNED_SIZE, WHISPER_RUNTIME, WHISPER_SMALL, WHISPER_TURBO,
 };
@@ -93,7 +94,7 @@ fn install(fake: &Fake, component: &Component) {
 fn a_run_asks_downloads_recognizes_and_covers_the_file() {
     let mut fake = Fake::new(heard);
     fake.engine = Resolution::Download(&WHISPER_RUNTIME);
-    let platform = Arc::new(fake);
+    let platform = Last(Arc::new(fake));
     let cfg = config(&platform, &Handle::new(), 60.0);
     let (handle, feed) = (cfg.handle.clone(), Arc::clone(&cfg.feed));
     spawn(Arc::clone(&platform), cfg).unwrap();
@@ -393,7 +394,7 @@ fn a_panic_ends_the_run_like_a_failure() {
             panic!("a fault while the server runs");
         }
     });
-    let platform = Arc::new(fake);
+    let platform = Last(Arc::new(fake));
     let cfg = config(&platform, &Handle::new(), 60.0);
     let (handle, feed) = (cfg.handle.clone(), Arc::clone(&cfg.feed));
     spawn(Arc::clone(&platform), cfg).unwrap();
