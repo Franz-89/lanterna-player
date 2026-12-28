@@ -5,9 +5,9 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:01:51+01:00
-covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
-src_hash: 4104447c124d
+timestamp: 2026-12-28T11:42:05+01:00
+covers: [windows/src/updates/**, windows/src/updates.rs, windows/kit/src/platform/download.rs, windows/kit/src/platform/download/**, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
+src_hash: e364be9e13d2
 ---
 PURPOSE: keep the installed Windows player current without a pop-up: download a newer installer in the background, install it silently when the player closes. Windows only; macOS (dmg) and Linux (the Flatpak updates from Lanterna's signed Flatpak repository through `flatpak update` or the software center) have no updater in the app by design.
 ENTRY: windows/src/app/lifecycle.rs sets TIMER_UPDATE 10 s after start (only when no file is opened at launch) → App::on_update_timer → App::trigger_update_tasks → thread `lanterna-update` → update::check_startup_version, update::check_and_download(data_dir, false)
@@ -34,10 +34,10 @@ RULES:
 - A missing installer, bad pending version or missing/mismatching hash clears `pending` (and deletes a mismatching file); a hash read error keeps it for the next exit.
 - Feed and download URLs are `https`; the plain `http://127.0.0.1:` feed override (`LANTERNA_UPDATE_FEED`) and `LANTERNA_UPDATE_VERSION` exist in debug builds only.
 GOTCHAS:
-- `windows/src/updates/download.rs` holds only the WinHTTP transport (system proxy and certificate store; only `https` addresses, in debug builds also plain `http` to this PC; WinHTTP's redirect policy is off and every redirect is followed by hand through core's `redirect_target`, `https` only) and the feed GET. The partial file, resume, size and SHA-256 rules are core's `fetch_verified_with`, shared with the Windows speech component installer (windows/src/speech/install.rs) and with Linux and macOS: a change there affects model downloads too. `parse_release` needs the asset's `size`; a release without it is ignored.
+- `windows/kit/src/platform/download.rs` (in the kit, so that programs other than the player can use it; the app names it `updates::download`) holds only the WinHTTP transport (system proxy and certificate store; only `https` addresses, in debug builds also plain `http` to this PC; WinHTTP's redirect policy is off and every redirect is followed by hand through core's `redirect_target`, `https` only) and the feed GET. The partial file, resume, size and SHA-256 rules are core's `fetch_verified_with`, shared with the Windows speech component installer (windows/src/speech/install.rs) and with Linux and macOS: a change there affects model downloads too. `parse_release` needs the asset's `size`; a release without it is ignored.
 - `parse_version` rejects tags with `-`: a tag `v0.7.0-rc1` is not a version.
 - State and installers live under the user data dir; with `--profile-dir` the data dir moves, which is another reason sandbox runs never update.
-- Tests: windows/src/updates/update/tests.rs, windows/src/updates/download/tests.rs.
+- Tests: windows/src/updates/update/tests.rs, windows/kit/src/platform/download/tests.rs.
 - Per platform, Windows: everything above. macOS and Linux have no updater: no Settings rows, `Settings.auto_update` unused.
 - Per platform, core/src/common/download.rs: the same pinned download (partial file, size, SHA-256, 60 s stall) for Linux and macOS speech components through the `ureq` transport (https-only redirects) (linux/src/speech/platform.rs, macos/ffi/src/speech/platform.rs); it never updates the app itself.
 CHANGE: new feed field or asset rule → `parse_release` (+ release.yml naming + installer name in windows/installer/Version.ps1). New update setting → windows/src/updates/tasks.rs and the settings row. Verify with `cargo test -p lanterna updates` on Windows and the sandboxed installer test (features/windows-installer).

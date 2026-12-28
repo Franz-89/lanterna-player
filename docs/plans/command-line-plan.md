@@ -77,7 +77,7 @@ pub fn unpacked(component: &Component, target: &Path);   // the llama.cpp licenc
 **Produces:** `lanterna_kit::platform::download::fetch_verified` with its present signature. Same proxy and certificates for app and command.
 
 - [ ] Move, keep the name re-exported where the app uses it, tests pass
-- [ ] Commit `Windows: the verified download lives in the kit`
+- [x] Commit `Windows: the verified download lives in the kit`
 
 ### Task 3: Separate entries for film and transcript lines, one install at a time
 
