@@ -317,6 +317,7 @@ setup_fixture = "Cette version de test ne contient pas les fichiers de Lanterna.
 setup_finish_actions_failed = "Lanterna est installée, mais les actions sélectionnées n’ont pas pu être effectuées."
 setup_error_access = "Windows a refusé l’accès nécessaire pour terminer l’opération."
 setup_error_busy = "Les fichiers de Lanterna sont toujours en cours d’utilisation."
+setup_error_command = "Une commande Lanterna est toujours en cours d’exécution dans un terminal. Réessayez lorsqu’elle sera terminée."
 setup_error_space = "L’espace disque est insuffisant."
 setup_error_payload = "Les fichiers d’installation sont endommagés."
 setup_error_restart = "Impossible de vérifier si les fichiers de Lanterna sont en cours d’utilisation."

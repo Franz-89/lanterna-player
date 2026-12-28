@@ -1188,7 +1188,7 @@ fn a_shortcut_staging_folder_left_by_a_killed_setup_is_removed_by_the_next_one()
 }
 
 #[test]
-fn a_silent_setup_leaves_a_running_command_alone() {
+fn a_setup_leaves_a_running_command_alone() {
     let (_sandbox, paths, engine) = shared_sandbox();
     engine.install(FIXTURE, &InstallOptions::default()).unwrap();
     let mut command = start_fake_app(&paths.install_dir.join("bin"));
