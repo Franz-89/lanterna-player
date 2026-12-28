@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:19:43+01:00
+timestamp: 2026-12-28T12:20:06+01:00
 covers: [cli/**]
-src_hash: 05ef5f44fed9
+src_hash: 5fd9cbb33e37
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`)
@@ -23,6 +23,7 @@ DATA:
 CONTRACT:
 - `Host { libmpv, ffmpeg, open }`; the exit codes `DONE`, `FAILED`, `USAGE`, `STOPPED`
 - `files::given`: what every command takes its files with, `expand` (patterns, Windows) then `list` (folders through `convert::folder_files`)
+- `awake::hold()`: a guard a long command keeps (`caffeinate`, `systemd-inhibit`, `SetThreadExecutionState`)
 - `words::text/count/of_one_file`: the English texts of `shared/i18n/en.toml`, by the ids of `panels::failure_id` and `loss_id`
 - `convert` output: the new files, one per line, in their folder as written; failures, losses and a last line on standard error
 - `convert --json`: `made`, `skipped` (already in the format, or of another kind in a folder), `failed` (`source`, `reason`, `message`), `lost` (`source`, `what`, `message`), `left`, `cancelled`; paths absolute
@@ -43,6 +44,7 @@ GOTCHAS:
 - Ctrl+C in a terminal reaches the `ffmpeg` children too: a tool failure after a stop counts as not done, not failed
 - Pictures need libmpv too, to be decoded
 - The tests of `info` run the built program; on Windows it takes libmpv from beside itself, so the test copies both into a folder
+- `systemd-inhibit` is refused to a session with no seat (ssh): then nothing holds the computer awake
 - `files::expand` is called on Windows only; its tests run everywhere
 CHANGE: a new option → `args.rs` and `tests/usage.rs`; a command → its module and its arm in `dispatch`; verify with `cargo test -p lanterna-cli`
 SEE: features/file-conversion, features/speech-generation, system/release-ci

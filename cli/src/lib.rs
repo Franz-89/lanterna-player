@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 pub mod args;
+pub mod awake;
 pub mod convert;
 pub mod dirs;
 pub mod files;

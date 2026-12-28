@@ -169,9 +169,9 @@ pub fn on_ctrl_c() -> Arc<AtomicBool>;                   // the second one exits
 
 - `pub fn hold() -> Awake`, released on drop. Windows: `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on a thread that lives as long as the guard. macOS: a `/usr/bin/caffeinate -i -w <pid>` child. Linux: a `systemd-inhibit --what=sleep` child tied to the program; when it is missing, as in the Flatpak, nothing happens and nothing is said.
 
-- [ ] Implement; `convert`, `subtitles` and `transcribe` hold it, `info` does not
+- [x] Implement; `convert`, `subtitles` and `transcribe` hold it, `info` does not
 - [ ] Windows session: `powercfg /requests` shows it during a batch and not after (needs an administrator: ask the owner)
-- [ ] Commit `Command line: the computer stays awake`
+- [x] Commit `Command line: the computer stays awake`
 
 ## Phase 3: In the three installations
 

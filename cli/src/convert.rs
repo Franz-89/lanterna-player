@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::files::{self, Listed};
 use crate::output::Output;
-use crate::{DONE, FAILED, Host, STOPPED, USAGE, args, dirs, stop, words};
+use crate::{DONE, FAILED, Host, STOPPED, USAGE, args, awake, dirs, stop, words};
 
 /// How often the batch is looked at, and with it whether it was asked to stop.
 const LOOK: Duration = Duration::from_millis(20);
@@ -170,6 +170,7 @@ fn convert(
             ..Summary::default()
         };
     }
+    let _awake = awake::hold();
     let events = EventQueue::new();
     let batch = Batch::start(files, choices, destination, tools, Arc::clone(&events));
     let mut cancelled = false;
