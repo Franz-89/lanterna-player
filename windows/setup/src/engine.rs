@@ -10,6 +10,7 @@ use super::options::PreviousChoices;
 use super::options::SilentOptions;
 use super::options::choose_silent;
 use super::options::is_downgrade;
+use super::paths::COMMAND_DIR;
 use super::paths::Environment;
 use super::paths::LINK;
 use super::paths::PLAYER;
@@ -20,8 +21,10 @@ use super::pathutil::path_key;
 use crate::fs_ops;
 use crate::fs_ops::Scratch;
 use crate::ownership;
+use crate::registry;
 use crate::registry::Registry;
 use crate::registry::{INNO_KEY, PRODUCT_KEY, UNINSTALL_KEY, Value};
+use crate::win::notify_environment;
 use lanterna_core::Settings;
 use lanterna_core::settings::SETTINGS_FILE;
 use lanterna_kit::util::os_languages;
@@ -251,6 +254,35 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// The folder of another install that the registry still names, if any.
+    pub(crate) fn previous_install_dir(&self) -> Option<PathBuf> {
+        let Ok(Some(Value::String(dir))) = self.registry.get(UNINSTALL_KEY, "InstallLocation")
+        else {
+            return None;
+        };
+        let other = Path::new(&dir).is_absolute()
+            && !matches!(self.registered_here(UNINSTALL_KEY), Ok(true));
+        other.then(|| dir.into())
+    }
+
+    /// Puts the command folder of `add` on the user's `PATH` and takes that of `remove` off it,
+    /// then tells the open programs. It never fails a setup: what cannot be changed is logged
+    /// and left as it is.
+    pub(crate) fn update_user_path(&self, add: Option<&Path>, remove: Option<&Path>) {
+        let changed = self.registry.edit_user_path(|current| {
+            let without =
+                remove.and_then(|dir| registry::path_without(current, &dir.join(COMMAND_DIR)));
+            let base = without.as_deref().unwrap_or(current);
+            add.and_then(|dir| registry::path_with(base, &dir.join(COMMAND_DIR)))
+                .or(without)
+        });
+        match changed {
+            Ok(true) => notify_environment(&self.registry),
+            Ok(false) => {}
+            Err(error) => log::warn!("The PATH of the user is left as it is: {error}"),
+        }
     }
 
     pub fn paths(&self) -> &Paths {

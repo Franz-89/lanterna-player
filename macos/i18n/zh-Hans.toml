@@ -12,6 +12,13 @@ mac_hide_others = "隐藏其他"
 mac_show_all = "全部显示"
 mac_quit = "退出 Lanterna"
 
+# The command line tool
+mac_install_cli = "安装命令行工具…"
+mac_cli_installed = "命令行工具已安装。请在“终端”中输入 lanterna。"
+mac_cli_foreign = "{path} 已存在，且并非由 Lanterna 创建。该项目未被替换。"
+mac_cli_move_app = "将 Lanterna 移到“应用程序”文件夹，从该位置打开，然后重新安装命令行工具。"
+mac_cli_failed = "无法安装命令行工具：{error}"
+
 # Menu bar: File
 mac_file_menu = "文件"
 mac_open = "打开…"

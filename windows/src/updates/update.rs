@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
+use lanterna_core::CLI_WORKING_MUTEX;
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
+use windows::Win32::System::Threading::OpenMutexW;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
-    STARTUPINFOW,
+    STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, PWSTR, w};
@@ -651,6 +653,11 @@ pub fn install_on_exit(data_dir: &Path, enabled: bool) {
         clear_pending(&updates);
         return;
     };
+    // Setup would replace the files under a command at work: the next exit tries again.
+    if mutex_exists(CLI_WORKING_MUTEX) {
+        log::info!("a command is running: update {ver_str} is left for later");
+        return;
+    }
     match sha256_file(&installer) {
         Ok(actual) if actual == expected => match launch_installer_detached(&installer) {
             // `pending` stays: the installer runs hidden and may fail (a lock held by an
@@ -676,6 +683,21 @@ pub fn install_on_exit(data_dir: &Path, enabled: bool) {
                 installer.display()
             );
         }
+    }
+}
+
+/// Whether a program of this Windows session holds the named mutex.
+fn mutex_exists(name: &str) -> bool {
+    let name = wide(name);
+    // SAFETY: the name is NUL terminated and outlives the call.
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) } {
+        Ok(mutex) => {
+            // SAFETY: the handle was just opened and is not used again.
+            let _ = unsafe { CloseHandle(mutex) };
+            true
+        }
+        // One that may not be opened is there all the same.
+        Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
     }
 }
 

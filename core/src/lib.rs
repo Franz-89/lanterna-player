@@ -26,6 +26,9 @@ pub mod theme;
 pub mod transcript;
 pub mod video360;
 
+/// The named mutex of a Windows session that a command of the command line holds while it works.
+pub const CLI_WORKING_MUTEX: &str = r"Local\Lanterna.Cli";
+
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
 pub use cast::{
     CastError, CastMedia, CastMode, CastPlan, CastPrefs, DeviceProfile, EncoderCaps,

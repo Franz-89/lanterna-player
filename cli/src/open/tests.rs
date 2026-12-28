@@ -17,7 +17,7 @@ fn record(files: &[PathBuf]) -> io::Result<()> {
 }
 
 fn open(args: &[OsString]) -> (i32, Vec<PathBuf>) {
-    let code = open_files(args, record);
+    let code = open_files(args, &record);
     (code, std::mem::take(&mut *OPENED.lock().unwrap()))
 }
 
@@ -63,5 +63,5 @@ fn a_player_that_cannot_be_started_fails() {
     fn broken(_: &[PathBuf]) -> io::Result<()> {
         Err(io::ErrorKind::NotFound.into())
     }
-    assert_eq!(open_files(&[], broken), 1);
+    assert_eq!(open_files(&[], &broken), 1);
 }

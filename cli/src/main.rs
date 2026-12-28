@@ -25,6 +25,12 @@ fn install_dir() -> PathBuf {
     }
 }
 
+/// Whether the two paths lead to one file that is there.
+#[cfg(windows)]
+fn same_file(one: &std::path::Path, other: &std::path::Path) -> bool {
+    matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
+}
+
 /// The path the environment variable `name` gives, as the tests do.
 fn named(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
@@ -40,7 +46,7 @@ fn host() -> Host {
     Host {
         libmpv: named("LANTERNA_MPV_DLL").unwrap_or_else(|| dir.join("libmpv-2.dll")),
         ffmpeg: named("LANTERNA_FFMPEG").or(ffmpeg),
-        open,
+        open: Box::new(open),
     }
 }
 
@@ -51,7 +57,15 @@ fn open(files: &[PathBuf]) -> std::io::Result<()> {
 
     const DETACHED_PROCESS: u32 = 0x8;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
-    let mut player = Command::new(install_dir().join("lanterna.exe"));
+    let player = install_dir().join("lanterna.exe");
+    // The command has the player's name: without the player beside it, it would start itself
+    // again and again.
+    if std::env::current_exe().is_ok_and(|own| same_file(&own, &player)) {
+        return Err(std::io::Error::other(
+            "the player is not installed with this command",
+        ));
+    }
+    let mut player = Command::new(player);
     for file in files {
         let address = file.to_str().is_some_and(|text| text.contains("://"));
         if address {
@@ -60,6 +74,7 @@ fn open(files: &[PathBuf]) -> std::io::Result<()> {
             player.arg(std::path::absolute(file)?);
         }
     }
+    keep_standard_handles();
     player
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -68,6 +83,32 @@ fn open(files: &[PathBuf]) -> std::io::Result<()> {
         .spawn()?;
     Ok(())
 }
+
+/// Keeps the pipes of this command from the programs it starts. Windows hands a child every
+/// handle that can be inherited, whatever its own streams are: a shell reading what the command
+/// says would wait for as long as the player stayed open.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn keep_standard_handles() {
+    use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
+    use windows::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
+    for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both calls take a handle of this process and write no memory of ours; a handle
+        // that is not there is an error, which leaves nothing to inherit.
+        unsafe {
+            if let Ok(handle) = GetStdHandle(stream) {
+                let _ = SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[path = "main/tests.rs"]
+mod tests;
 
 /// The libmpv and `ffmpeg` of the installed app, or those the environment names.
 #[cfg(not(windows))]
@@ -90,7 +131,7 @@ fn host() -> Host {
     Host {
         libmpv: named("LANTERNA_MPV_DLL").unwrap_or(libmpv),
         ffmpeg: named("LANTERNA_FFMPEG").or(ffmpeg),
-        open,
+        open: Box::new(open),
     }
 }
 

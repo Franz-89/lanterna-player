@@ -15,6 +15,9 @@ use crate::win::{wide, win32};
 pub const PRODUCT_KEY: &str = r"Software\Lanterna";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanterna";
 pub const INNO_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1";
+/// Where the user's own environment variables are.
+const ENVIRONMENT_KEY: &str = "Environment";
+const PATH_VALUE: &str = "Path";
 const CLASSES: &str = r"Software\Classes";
 const APPLICATION: &str = r"Software\Classes\Applications\lanterna.exe";
 const CAPABILITIES: &str = r"Software\Lanterna\Capabilities";
@@ -236,6 +239,57 @@ pub fn uninstall_plan() -> Vec<Removal> {
         Removal::Tree(UNINSTALL_KEY.into()),
     ]);
     removals
+}
+
+/// An entry of `PATH` as Windows compares folders: no quotes, no final separator, any case.
+fn path_entry(entry: &str) -> String {
+    let entry = entry.trim().trim_matches('"').replace('/', r"\");
+    entry.trim_end_matches('\\').to_lowercase()
+}
+
+/// `current`, a `PATH` value, with `dir` added after it; `None` when it is there already, or when
+/// its name cannot be one entry. Every other character stays as it is.
+pub fn path_with(current: &str, dir: &Path) -> Option<String> {
+    let dir = dir.to_str().filter(|text| !text.contains(';'))?;
+    let wanted = path_entry(dir);
+    if current.split(';').any(|entry| path_entry(entry) == wanted) {
+        return None;
+    }
+    Some(if current.is_empty() {
+        dir.to_owned()
+    } else if current.ends_with(';') {
+        format!("{current}{dir};")
+    } else {
+        format!("{current};{dir}")
+    })
+}
+
+/// `current` without the entries that name `dir`; `None` when there is none.
+pub fn path_without(current: &str, dir: &Path) -> Option<String> {
+    let wanted = path_entry(dir.to_str()?);
+    let entries: Vec<&str> = current.split(';').collect();
+    let kept: Vec<&str> = entries
+        .iter()
+        .copied()
+        .filter(|entry| path_entry(entry) != wanted)
+        .collect();
+    (kept.len() < entries.len()).then(|| kept.join(";"))
+}
+
+/// The text of a string value, without the NULs that end it; `None` when it is not whole text.
+fn path_text(bytes: &[u8]) -> Option<String> {
+    let (pairs, odd) = bytes.as_chunks::<2>();
+    if !odd.is_empty() {
+        return None;
+    }
+    let mut units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+    if units.contains(&0) {
+        return None;
+    }
+    String::from_utf16(&units).ok()
 }
 
 #[derive(Clone, Debug)]
@@ -487,6 +541,39 @@ impl Registry {
                 })
             }
         }
+    }
+
+    /// The user's `PATH` and the type it is stored with, `None` when there is none. A value of
+    /// another type, or that is not whole text, is an error: it must not be written over.
+    pub(crate) fn user_path(&self) -> io::Result<Option<(REG_VALUE_TYPE, String)>> {
+        let Some(raw) = self.raw(ENVIRONMENT_KEY, PATH_VALUE)? else {
+            return Ok(None);
+        };
+        let text = path_text(&raw.bytes).filter(|_| matches!(raw.kind, REG_SZ | REG_EXPAND_SZ));
+        match text {
+            Some(text) => Ok(Some((raw.kind, text))),
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the value is not a text that can be changed safely",
+            )),
+        }
+    }
+
+    /// Writes what `change` makes of the user's `PATH`, keeping the type of the value; a missing
+    /// one is created as `REG_EXPAND_SZ`. Gives whether anything was written.
+    pub(crate) fn edit_user_path(
+        &self,
+        change: impl FnOnce(&str) -> Option<String>,
+    ) -> io::Result<bool> {
+        let (kind, current) = self
+            .user_path()?
+            .unwrap_or_else(|| (REG_EXPAND_SZ, String::new()));
+        let Some(new) = change(&current) else {
+            return Ok(false);
+        };
+        let bytes = wide(new)?.into_iter().flat_map(u16::to_le_bytes).collect();
+        self.set_raw(ENVIRONMENT_KEY, PATH_VALUE, &RawValue { kind, bytes })?;
+        Ok(true)
     }
 
     /// Rolls back values already written if any registration step fails.

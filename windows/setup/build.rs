@@ -60,8 +60,9 @@ fn main() {
 }
 
 fn fixture_payload() -> Vec<u8> {
-    let files: [(&str, &[u8]); 5] = [
+    let files: [(&str, &[u8]); 6] = [
         ("lanterna.exe", b"fixture player"),
+        ("bin/lanterna.exe", b"fixture command line"),
         ("lanterna-uninstall.exe", b"fixture uninstaller"),
         ("libmpv-2.dll", b"fixture library"),
         ("licenses/nested/example.txt", b"fixture license"),

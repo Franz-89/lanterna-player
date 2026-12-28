@@ -9,7 +9,7 @@ timestamp: 2026-12-28T11:42:05+01:00
 covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs, windows/.gitignore]
 src_hash: 733e3fa8e30c
 ---
-PURPOSE: Build the Windows player (`lanterna.exe`) from the root cargo workspace and run it against a local libmpv; check the UI with real-input scripts that a headless CI runner cannot run.
+PURPOSE: Build the Windows player (`lanterna.exe`; the command line is `cargo build -p lanterna-cli`, features/command-line) from the root cargo workspace and run it against a local libmpv; check the UI with real-input scripts that a headless CI runner cannot run.
 ENTRY: `cargo build --release -p lanterna` → `target/release/lanterna.exe`; `windows/build.rs` (resources + staging); `windows/kit/build.rs` (generated tables); `windows/tools/*.ps1` (checks)
 FLOW:
 1. Prerequisites: Rust stable, Visual Studio Build Tools (C++), Windows SDK; libmpv in `vendor/libmpv/` (local staging): `libmpv-2.dll`, FFmpeg DLLs (`avcodec-N.dll`, ...), `ffmpeg.exe`, `licenses/`. Build it with `libmpv/build-libmpv.sh` (see system/release-ci) or download the pinned CI asset.

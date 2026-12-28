@@ -130,7 +130,7 @@ $distDir = @('windows\installer\dist', 'installer\dist') |
 if (-not $distDir) { throw "$installerName was not produced" }
 $exe = Join-Path $distDir $installerName
 $stage = Join-Path $src 'target\installer\stage'
-foreach ($name in 'lanterna.exe', 'lanterna-uninstall.exe', 'libmpv-2.dll', 'ffmpeg.exe') {
+foreach ($name in 'lanterna.exe', 'bin\lanterna.exe', 'lanterna-uninstall.exe', 'libmpv-2.dll', 'ffmpeg.exe') {
     if (-not (Test-Path (Join-Path $stage $name))) { throw "Missing $stage\$name" }
 }
 foreach ($file in @($exe) + @(Get-PeFile $stage)) {

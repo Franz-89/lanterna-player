@@ -1373,6 +1373,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dirs",
+ "embed-resource",
  "image",
  "lanterna-core",
  "libc",
