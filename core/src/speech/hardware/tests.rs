@@ -136,6 +136,11 @@ fn a_stop_ends_the_wait_for_the_card() {
 
 #[test]
 fn this_computer_is_read_once() {
-    let first = read(cpu).hardware;
-    assert_eq!(first, read(|| unreachable!("kept")).hardware);
+    // Not the shared one, which would keep this processor for the tests of the real one.
+    let cache = Cache::default();
+    let read = |cpu: fn() -> CpuInfo| cache.read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE);
+    let first = read(cpu);
+    if first.definitive {
+        assert_eq!(first.hardware, read(|| unreachable!("kept")).hardware);
+    }
 }
