@@ -3,13 +3,16 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::common::test_folder::Last;
 use crate::speech::platform::fake::{Behaviour, Fake, Reply};
 use crate::speech::request::{RecognitionRequest, TranslationLookup, TranslationRequest, Verdicts};
 use crate::speech::run::{Lookup, Outcome, Source, TOutcome, TPhase};
 
-fn driver(fake: Fake) -> (Driver<Fake>, Arc<Fake>) {
-    let (dirs, fake) = (fake.dirs(), Arc::new(fake));
-    (Driver::new(Arc::clone(&fake), dirs), fake)
+/// The [`Last`] waits for the threads that the driver starts.
+fn driver(fake: Fake) -> (Last<Fake>, Driver<Fake>) {
+    let (dirs, fake) = (fake.dirs(), Last(Arc::new(fake)));
+    let driver = Driver::new(Arc::clone(&fake), dirs);
+    (fake, driver)
 }
 
 fn heard(_: &str) -> Reply {
@@ -76,7 +79,7 @@ fn finished(session: u64) -> impl Fn(&SpeechEvent) -> bool {
 fn a_new_generation_ends_the_one_before_and_a_stop_ends_the_last() {
     let mut fake = Fake::new(heard);
     fake.server = Box::new(|_| Behaviour::Loads);
-    let (mut driver, fake) = driver(fake);
+    let (fake, mut driver) = driver(fake);
     driver.work(generation(&fake, 1));
     wait(&fake, |e| {
         matches!(e, SpeechEvent::Phase { session: 1, .. })
@@ -94,7 +97,7 @@ fn a_new_generation_ends_the_one_before_and_a_stop_ends_the_last() {
 
 #[test]
 fn a_translation_without_its_model_says_that_it_is_not_ready() {
-    let (mut driver, fake) = driver(Fake::new(heard));
+    let (fake, mut driver) = driver(Fake::new(heard));
     driver.work(translation(&fake, 4));
     let end = wait(&fake, |e| {
         matches!(e, SpeechEvent::Translate(TranslateEvent::Finished { .. }))
@@ -114,7 +117,7 @@ fn a_translation_without_its_model_says_that_it_is_not_ready() {
 fn a_deletion_waits_for_the_server_that_has_the_model_open() {
     let mut fake = Fake::new(heard);
     fake.server = Box::new(|_| Behaviour::Loads);
-    let (mut driver, fake) = driver(fake);
+    let (fake, mut driver) = driver(fake);
     driver.work(generation(&fake, 1));
     let deadline = Instant::now() + Duration::from_secs(30);
     while fake.launches().is_empty() {
@@ -133,7 +136,7 @@ fn a_deletion_waits_for_the_server_that_has_the_model_open() {
 
 #[test]
 fn lookups_answer_also_when_nothing_is_saved() {
-    let (mut driver, fake) = driver(Fake::new(heard));
+    let (fake, mut driver) = driver(Fake::new(heard));
     let path = fake.film().to_string_lossy().into_owned();
     driver.work(Work::LookUp(Lookup {
         path: path.clone(),
@@ -176,7 +179,7 @@ fn lookup(path: &str) -> TranslationLookup {
 
 #[test]
 fn a_command_the_player_drops_is_answered() {
-    let (driver, fake) = driver(Fake::new(heard));
+    let (fake, driver) = driver(Fake::new(heard));
     let swap = |title| PlayerWork::Swap {
         file: 9,
         title,
