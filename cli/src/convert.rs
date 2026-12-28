@@ -12,14 +12,13 @@ use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Refusal,
     Summary, Tools, kind_of,
 };
-use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::panels::{failure_id, loss_id};
 use lanterna_core::speech::events::EventQueue;
 use serde_json::json;
 
 use crate::files::{self, Listed};
 use crate::output::Output;
-use crate::{DONE, FAILED, Host, STOPPED, USAGE, args, awake, dirs, stop, words};
+use crate::{DONE, FAILED, Host, STOPPED, USAGE, args, awake, dirs, mpv, stop, words};
 
 /// How often the batch is looked at, and with it whether it was asked to stop.
 const LOOK: Duration = Duration::from_millis(20);
@@ -141,7 +140,7 @@ fn a_file_of(kind: Kind) -> &'static str {
 fn tools(host: &Host, args: &args::Convert, nothing: bool) -> (Arc<Tools>, Option<String>) {
     let mut no_mpv = None;
     let mpv = (!nothing)
-        .then(|| MpvLib::load(&host.libmpv))
+        .then(|| mpv::load(&host.libmpv))
         .and_then(|loaded| {
             loaded
                 .map_err(|e| no_mpv = Some(format!("libmpv cannot be loaded: {e}")))
