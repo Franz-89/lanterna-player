@@ -111,26 +111,6 @@ fn with_json_a_usage_error_is_still_text() {
 }
 
 #[test]
-fn a_command_that_is_not_ready() {
-    for args in [&[
-        "transcribe",
-        "a.mkv",
-        "--language",
-        "eng",
-        "--format",
-        "srt",
-    ]] {
-        let out = lanterna(args);
-        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
-        assert_eq!(text(&out.stdout), "");
-        assert_eq!(
-            text(&out.stderr),
-            "lanterna: this command is not ready yet\n"
-        );
-    }
-}
-
-#[test]
 fn a_word_that_is_nothing_names_the_commands() {
     for word in ["covnert", "--nothing"] {
         let said = wrong_usage(&[word]);

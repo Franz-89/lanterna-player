@@ -251,12 +251,12 @@ pub fn hear(job: &Job, cx: &Context) -> Result<Option<Heard>, SpeechFailure>;   
 - A translation that ends `UpTo` is a failure that says up to where; no file is written.
 - With `--out`, the names of `sidecar::candidate` are used in that folder.
 
-- [ ] Failing tests with the stand-in servers: `film.en.srt` beside the video; a second run starts no server and writes nothing new; `--translate it` writes only `film.it.srt`; an existing different `film.it.srt` gives `film.it.ai.srt`
-- [ ] Failing tests: no duration → exit 1 in under 20 s; no speech → a message, no file, exit 0; no terminal and no `--yes` → nothing downloaded, exit 1
-- [ ] Failing test: Ctrl+C ends the stand-in server too, exit 130
-- [ ] Implement; tests pass on the three systems in CI
+- [x] Failing tests with the stand-in servers: `film.en.srt` beside the video; a second run starts no server and writes nothing new; `--translate it` writes only `film.it.srt`; an existing different `film.it.srt` gives `film.it.ai.srt`
+- [x] Failing tests: no duration → exit 1 in under 20 s; no speech → a message, no file, exit 0; no terminal and no `--yes` → nothing downloaded, exit 1
+- [x] Failing test: Ctrl+C ends the stand-in server too, exit 130
+- [x] Implement; tests pass on the three systems in CI
 - [ ] With the owner's yes to the downloads: a real film with translation, on the Mac and in the Windows session; times written here
-- [ ] Commit `Command line: subtitles`
+- [x] Commit `Command line: subtitles`
 
 ### Task 12: transcribe
 
@@ -269,11 +269,11 @@ pub fn hear(job: &Job, cx: &Context) -> Result<Option<Heard>, SpeechFailure>;   
 - With `--translate` only the translated file is saved. A line without a translation keeps its original text.
 - `subtitles` and `transcribe` print the path of each file made. JSON of both: `{"files":[{"source","output","language","translated_from":"en"|null}],"failed":[{"source","reason","message"}]}`; no text in it.
 
-- [ ] Failing tests: `memo.en.txt` beside the original; `--format srt`; `--translate it` saves only `memo.it.txt`; two files give two files; an existing different `memo.en.txt` is unchanged and `memo.en.ai.txt` is made; accents and Japanese intact in the file
-- [ ] Failing test: standard output holds the paths and not one line of the text
-- [ ] Failing test: `subtitles` then `transcribe` of one video give lines of different shape
-- [ ] Implement; tests pass
-- [ ] Commit `Command line: transcribe`
+- [x] Failing tests: `memo.en.txt` beside the original; `--format srt`; `--translate it` saves only `memo.it.txt`; two files give two files; an existing different `memo.en.txt` is unchanged and `memo.en.ai.txt` is made; accents and Japanese intact in the file
+- [x] Failing test: standard output holds the paths and not one line of the text
+- [x] Failing test: `subtitles` then `transcribe` of one video give lines of different shape
+- [x] Implement; tests pass
+- [x] Commit `Command line: transcribe`
 
 ## Phase 5: Told to people
 

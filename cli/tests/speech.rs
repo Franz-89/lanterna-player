@@ -1,4 +1,4 @@
-//! `subtitles` as it is run, with the real libmpv and ffmpeg, stand-in speech
+//! `subtitles` and `transcribe` as they are run, with the real libmpv and ffmpeg, stand-in speech
 //! and translation servers (`examples/fake_engine.rs`) and model files of the right size that hold
 //! nothing. Skipped without libmpv or ffmpeg (`LANTERNA_MPV_DLL`, `LANTERNA_TEST_FFMPEG`).
 
@@ -279,6 +279,125 @@ fn without_a_terminal_and_without_yes_nothing_is_downloaded() {
             .main_file(&setup.path("profile/models"))
             .exists()
     );
+}
+
+#[test]
+fn a_transcript_is_written_beside_the_original_and_only_its_path_is_shown() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let lines = "Perché è così, città?|これは日本語の文章です。";
+    let out = setup
+        .command(&["transcribe", "memo.wav"])
+        .env("FAKE_LINES", lines)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "memo.en.txt\n");
+    let text = setup.read("memo.en.txt");
+    for part in ["Perché è così, città?", "これは日本語の文章です。"] {
+        assert!(text.contains(part), "{text}");
+        assert!(!said(&out).contains(part), "{}", said(&out));
+    }
+    // Another kind of file from the same entry.
+    assert_eq!(
+        setup.ok(&["transcribe", "memo.wav", "--format", "srt"]),
+        "memo.en.srt\n"
+    );
+    assert!(setup.read("memo.en.srt").contains("-->"));
+    assert_eq!(setup.started(), 1);
+}
+
+#[test]
+fn several_files_go_on_after_a_failure_and_never_replace() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    media::wav(&setup.path("other.wav"), 8);
+    std::fs::write(setup.path("broken.wav"), "not sound").unwrap();
+    std::fs::write(setup.path("memo.en.txt"), "mine").unwrap();
+    let out = setup.run(&["transcribe", "memo.wav", "broken.wav", "other.wav"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "memo.en.ai.txt\nother.en.txt\n"
+    );
+    assert!(said(&out).contains("broken.wav"), "{}", said(&out));
+    assert_eq!(setup.read("memo.en.txt"), "mine");
+}
+
+#[test]
+fn a_translated_transcript_is_the_only_file_in_the_folder_asked_for() {
+    let Some(setup) = Setup::to_translate() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let out = setup.run(&[
+        "transcribe",
+        "memo.wav",
+        "--translate",
+        "it",
+        "--out",
+        "texts/new",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let made = Path::new("texts/new").join("memo.it.txt");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("{}\n", made.display())
+    );
+    assert!(!said(&out).contains("fine"), "{}", said(&out));
+    assert!(setup.read("texts/new/memo.it.txt").contains("IT: "));
+    assert_eq!(setup.files(), ["memo.wav"]);
+    assert_eq!(
+        std::fs::read_dir(setup.path("texts/new")).unwrap().count(),
+        1
+    );
+}
+
+#[test]
+fn subtitles_and_a_transcript_of_one_video_have_lines_of_their_own() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::mkv(&setup.path("film.mkv"), 8, &["eng"]);
+    // Pieces of one sentence: a transcript joins them, subtitles keep them as heard.
+    let pieces = "we walked along the river|all through the day|and then went home";
+    let run = |args: &[&str]| {
+        let out = setup
+            .command(args)
+            .env("FAKE_LINES", pieces)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    };
+    run(&["subtitles", "film.mkv"]);
+    run(&["transcribe", "film.mkv", "--format", "srt", "--out", "text"]);
+    let subtitles = setup.read("film.en.srt");
+    let transcript = setup.read("text/film.en.srt");
+    assert_ne!(subtitles, transcript);
+    assert_eq!(setup.started(), 2, "two entries of the cache");
+}
+
+#[test]
+fn any_language_of_whisper_names_the_file() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    assert_eq!(
+        setup.ok(&["transcribe", "memo.wav", "--language", "cat"]),
+        "memo.ca.txt\n"
+    );
+    // Found out from the audio, named in full by the server.
+    let out = setup
+        .command(&["subtitles", "memo.wav"])
+        .env("FAKE_LANGUAGE", "welsh")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "memo.cy.srt\n");
 }
 
 #[test]

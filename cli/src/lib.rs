@@ -19,6 +19,7 @@ mod running;
 mod speech;
 pub mod stop;
 mod subtitles;
+mod transcribe;
 mod words;
 
 /// Everything asked for was done.
@@ -90,9 +91,6 @@ fn dispatch(command: args::Command, host: &Host) -> i32 {
         Command::Convert(args) => convert::command(&args, host, &mut out),
         Command::Info(args) => info::run(&args, host, &mut out),
         Command::Subtitles(args) => subtitles::run(&args, host, &mut out),
-        Command::Transcribe(_) => {
-            out.message("lanterna: this command is not ready yet");
-            FAILED
-        }
+        Command::Transcribe(args) => transcribe::run(&args, host, &mut out),
     }
 }
