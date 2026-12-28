@@ -174,7 +174,7 @@ Audio 1       aac, mono, 22050 Hz, eng</code></pre>
           <pre class="cli-run"><code>lanterna subtitles holiday.mkv --language en</code></pre>
           <pre class="cli-out" tabindex="0" aria-label="The terminal shows"><code>holiday.en.srt</code></pre>
           <p><code>--language en</code> says what is spoken; without it Lanterna finds out. <code>--translate it</code> writes only the translated file, here in Italian. The translation languages are <code>it</code>, <code>en</code>, <code>fr</code>, <code>de</code>, <code>es</code>, <code>pt-BR</code>, <code>ja</code>, <code>ko</code>, <code>zh-Hans</code> and <code>ru</code>. <code>--track 2</code> takes the second audio track, as <code>info</code> numbers them.</p>
-          <p>Speech recognition uses the same downloaded models as the Lanterna window. When one is missing, the command shows names and sizes and asks before downloading. On a Mac it needs Apple Silicon, and the Linux Flatpak does not translate.</p>
+          <p>Speech recognition uses the same downloaded models as the Lanterna window. When one is missing, the command shows names and sizes and asks before downloading. With <code>--translate</code> it asks once for everything, before it starts. On a Mac it needs Apple Silicon, and the Linux Flatpak does not translate.</p>
 
           <h2 id="transcribe">Write a transcript</h2>
           <p>The same recognition, written out as plain text. It works with audio files and videos.</p>
