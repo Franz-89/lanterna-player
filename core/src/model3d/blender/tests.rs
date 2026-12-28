@@ -1,38 +1,15 @@
-use std::process::Command as Process;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use super::*;
 
+#[path = "../../../tests/common/fake_blender.rs"]
+mod stand_in;
+
 /// A program that behaves as the first line of its input file says (see the source).
 fn fake_blender() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let dir =
-            std::env::temp_dir().join(format!("lanterna-fake-blender-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("fake_blender.rs");
-        std::fs::write(
-            &source,
-            include_str!("../../../tests/fixtures/model3d/fake_blender.rs"),
-        )
-        .unwrap();
-        let program = dir.join(if cfg!(windows) {
-            "blender.exe"
-        } else {
-            "blender"
-        });
-        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-        let status = Process::new(rustc)
-            .args(["--edition", "2021", "-o"])
-            .arg(&program)
-            .arg(&source)
-            .status()
-            .expect("rustc");
-        assert!(status.success());
-        std::fs::create_dir_all(dir.join("5.3")).unwrap();
-        program
-    })
+    BUILT.get_or_init(|| stand_in::build(Some("5.3")))
 }
 
 struct Case {
