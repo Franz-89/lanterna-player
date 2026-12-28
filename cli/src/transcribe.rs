@@ -30,11 +30,16 @@ impl Product for Transcript {
     fn content(&self, heard: &Heard) -> io::Result<Vec<u8>> {
         let original = cues(&heard.srt)?;
         let translated = heard.translated.as_deref().map(cues).transpose()?;
-        let translations = translated.is_some();
-        let lines = join(&original, translated.as_deref().unwrap_or_default());
+        let mut lines = join(&original, translated.as_deref().unwrap_or_default());
+        // Only the translated text is written; a line without a translation stays as heard.
+        for line in &mut lines {
+            if let Some(translation) = line.translation.take() {
+                line.text = translation;
+            }
+        }
         let text = match self.0 {
-            TextFormat::Txt => to_txt(&lines, translations),
-            TextFormat::Srt => to_srt(&lines, translations),
+            TextFormat::Txt => to_txt(&lines, false),
+            TextFormat::Srt => to_srt(&lines, false),
         };
         Ok(text.into_bytes())
     }

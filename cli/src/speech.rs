@@ -115,28 +115,22 @@ pub fn run<P: Product>(
         }
         return USAGE;
     }
+    let given = files::once(given);
     // A sandbox refuses in words of its own, said once and before long work.
     if let Some(refusal) = refused_by_the_sandbox(args, &given) {
-        out.message(&refusal.message);
-        return FAILED;
+        return nothing_made(out, "sandbox", &refusal.message);
     }
     if let Some(folder) = &args.out
         && let Err(e) = std::fs::create_dir_all(folder).and_then(|()| probe(folder))
     {
-        out.message(&format!(
-            "lanterna: cannot write in {}: {e}",
-            folder.display()
-        ));
-        return FAILED;
+        let message = format!("cannot write in {}: {e}", folder.display());
+        return nothing_made(out, "out_folder", &message);
     }
     let stop = stop::on_ctrl_c();
     let _awake = awake::hold();
     let mut engines = match Engines::new(common, host, stop) {
         Ok(engines) => engines,
-        Err(e) => {
-            out.message(&format!("lanterna: {e}"));
-            return FAILED;
-        }
+        Err(e) => return nothing_made(out, "libmpv", &e),
     };
     let mut made = Vec::new();
     let mut failed: Vec<(PathBuf, Failure)> = Vec::new();
@@ -174,6 +168,18 @@ pub fn run<P: Product>(
     }
     out.document(&document(&made, &failed));
     code
+}
+
+/// Ends a command that could do nothing with any of its files, for one reason of its own.
+fn nothing_made(out: &mut Output, reason: &str, message: &str) -> i32 {
+    // The words of the sandbox come with the name already.
+    let message = message.strip_prefix("lanterna: ").unwrap_or(message);
+    out.message(&format!("lanterna: {message}"));
+    out.document(&json!({
+        "files": [],
+        "failed": [{"source": null, "reason": reason, "message": message}],
+    }));
+    FAILED
 }
 
 /// What a Flatpak says of the folders the new files would go to.
@@ -233,12 +239,56 @@ fn probe(folder: &Path) -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     // Windows says so only when a file is made.
-    let path = folder.join(format!(".lanterna-{}.tmp", std::process::id()));
-    std::fs::OpenOptions::new()
+    try_name(&folder.join(format!(".lanterna-{}.tmp", std::process::id())))
+}
+
+/// Makes the file `path` and takes it away; one that is there already is left as it is.
+fn try_name(path: &Path) -> io::Result<()> {
+    match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&path)?;
-    std::fs::remove_file(&path)
+        .open(path)
+    {
+        Ok(_) => std::fs::remove_file(path),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Makes sure the folder of `target` takes the file to be made for it, under a name as long as the
+/// longest it can get: that of the temporary file it is written to first.
+fn room_for<P: Product>(product: &P, args: &Speech, target: &Path) -> Result<(), Failure> {
+    // The language of the name is known only after the recognition when neither is given.
+    let language = args
+        .translate
+        .or(args.language.as_deref())
+        .and_then(sidecar::file_language)
+        .unwrap_or_else(|| "haw".to_owned());
+    let folder = match target.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let tried = sidecar::candidate_as(target, &language, product.extension(), 1)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+        .and_then(|name| {
+            let mut name = name.into_os_string();
+            name.push(format!(".{}-999.tmp", std::process::id()));
+            if args.out.is_none() && !is_writable(folder) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            try_name(Path::new(&name))
+        });
+    tried.map_err(|e| {
+        if e.kind() == io::ErrorKind::InvalidFilename {
+            return Failure::new("name", "its name is too long for the file to be made");
+        }
+        let advice = match args.out {
+            Some(_) => "",
+            None => " (choose another folder with --out)",
+        };
+        let message = format!("cannot write in {}: {e}{advice}", folder.display());
+        Failure::new("write", message)
+    })
 }
 
 /// The speech of `file`, written as `product` makes it. `None` when nobody speaks.
@@ -257,19 +307,7 @@ fn one<P: Product>(
         Some(folder) => folder.join(file.file_name().unwrap_or_default()),
         None => file.to_path_buf(),
     };
-    if args.out.is_none() {
-        let folder = match target.parent() {
-            Some(folder) if !folder.as_os_str().is_empty() => folder,
-            _ => Path::new("."),
-        };
-        probe(folder).map_err(|e| {
-            let message = format!(
-                "cannot write in {}: {e} (choose another folder with --out)",
-                folder.display()
-            );
-            Failure::new("write", message)
-        })?;
-    }
+    room_for(product, args, &target)?;
     let Some(heard) = engines.hear(args, file, P::LINES, out)? else {
         return Ok(None);
     };

@@ -63,11 +63,15 @@ impl Setup {
     fn install(&self, component: &Component) {
         let file = component.main_file(&self.path("profile/models"));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        // Of the size the app looks for, and empty on the disk where the system can.
-        std::fs::File::create(file)
-            .unwrap()
-            .set_len(component.size)
-            .unwrap();
+        // Of the size the app looks for, and empty on the disk.
+        let placeholder = std::fs::File::create(&file).unwrap();
+        // NTFS takes the whole size on the disk unless the file is marked sparse first.
+        #[cfg(windows)]
+        let _ = Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(&file)
+            .output();
+        placeholder.set_len(component.size).unwrap();
     }
 
     fn with_models() -> Option<Setup> {
@@ -76,8 +80,7 @@ impl Setup {
         Some(setup)
     }
 
-    /// [`Setup::with_models`] and the translation model, which is large: NTFS takes its whole size
-    /// on the disk.
+    /// [`Setup::with_models`] and the translation model.
     fn to_translate() -> Option<Setup> {
         let setup = Setup::with_models()?;
         setup.install(&HY_MT3_LIGHT);
@@ -358,12 +361,98 @@ fn a_translated_transcript_is_the_only_file_in_the_folder_asked_for() {
         format!("{}\n", made.display())
     );
     assert!(!said(&out).contains("fine"), "{}", said(&out));
-    assert!(setup.read("texts/new/memo.it.txt").contains("IT: "));
+    assert_only_translated(&setup.read("texts/new/memo.it.txt"));
     assert_eq!(setup.files(), ["memo.wav"]);
     assert_eq!(
         std::fs::read_dir(setup.path("texts/new")).unwrap().count(),
         1
     );
+}
+
+/// Every line of text is a translated one: the stand-in puts `IT: ` before what it translates.
+#[track_caller]
+fn assert_only_translated(text: &str) {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.contains("-->") && line.parse::<u32>().is_err())
+        .collect();
+    assert!(!lines.is_empty(), "{text}");
+    assert!(lines.iter().all(|line| line.starts_with("IT: ")), "{text}");
+}
+
+#[test]
+fn a_translated_transcript_with_times_holds_the_translation_alone() {
+    let Some(setup) = Setup::to_translate() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let args = [
+        "transcribe",
+        "memo.wav",
+        "--translate",
+        "it",
+        "--format",
+        "srt",
+    ];
+    assert_eq!(setup.ok(&args), "memo.it.srt\n");
+    let text = setup.read("memo.it.srt");
+    assert!(text.contains("-->"), "{text}");
+    assert_only_translated(&text);
+}
+
+#[test]
+fn a_file_written_in_two_ways_is_heard_once() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let dotted = format!(".{}memo.wav", std::path::MAIN_SEPARATOR);
+    assert_eq!(
+        setup.ok(&["transcribe", "memo.wav", &dotted]),
+        "memo.en.txt\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_too_long_for_the_new_file_is_said_before_any_work() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    let name = format!("{}.wav", "a".repeat(245));
+    media::wav(&setup.path(&name), 8);
+    let out = setup.run(&["transcribe", &name]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(said(&out).contains("too long"), "{}", said(&out));
+    assert_eq!(setup.started(), 0);
+    assert_eq!(setup.files(), [name]);
+}
+
+#[test]
+fn a_failure_of_the_whole_command_is_in_the_document_too() {
+    let Some(setup) = Setup::with_models() else {
+        return;
+    };
+    media::wav(&setup.path("memo.wav"), 8);
+    let document = |out: Output, reason: &str| {
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        let document: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(&out)));
+        assert_eq!(document["files"], json!([]));
+        assert_eq!(document["failed"][0]["source"], Value::Null);
+        assert_eq!(document["failed"][0]["reason"], reason);
+    };
+    for command in ["subtitles", "transcribe"] {
+        let out = setup
+            .command(&[command, "memo.wav", "--json"])
+            .env("LANTERNA_MPV_DLL", setup.path("gone"))
+            .output()
+            .unwrap();
+        document(out, "libmpv");
+        let out = setup.run(&[command, "memo.wav", "--out", "memo.wav/in", "--json"]);
+        document(out, "out_folder");
+    }
+    assert_eq!(setup.started(), 0);
 }
 
 #[test]
