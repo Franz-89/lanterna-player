@@ -81,6 +81,36 @@ fn read(b: &[u8]) -> Option<TrailerInfo> {
 }
 
 #[test]
+fn trailer_reads_only_a_complete_window_crop() {
+    let read_crop = |crop: Option<&[u8]>| {
+        let mut meta = metadata("Insta360 X4", X4);
+        if let Some(crop) = crop {
+            bytes_field(&mut meta, 27, crop);
+        }
+        let trailer = read(&with_trailer(&[], &[record(1, 1, &meta)], 3)).unwrap();
+        assert_eq!(trailer.model.as_deref(), Some("Insta360 X4"));
+        trailer.window_crop
+    };
+    let mut crop = Vec::new();
+    varint_field(&mut crop, 1, 8000);
+    varint_field(&mut crop, 2, 6000);
+    varint_field(&mut crop, 3, 5632);
+    varint_field(&mut crop, 4, 5632);
+    assert_eq!(read_crop(Some(&crop[..crop.len() - 1])), None);
+    assert_eq!(read_crop(None), None);
+    bytes_field(&mut crop, 5, b"extra");
+    assert_eq!(
+        read_crop(Some(&crop)),
+        Some(WindowCrop {
+            source_width: 8000,
+            source_height: 6000,
+            cropped_width: 5632,
+            cropped_height: 5632,
+        })
+    );
+}
+
+#[test]
 fn trailer_yields_model_calibration_and_version() {
     let recs = [
         record(2, 0, &[7u8; 100]),

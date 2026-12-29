@@ -125,6 +125,7 @@ pub fn read_trailer_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Traile
         calibration: None,
         offset_v3: None,
         file_group: None,
+        window_crop: None,
         fov_type: None,
         focus_sensor: None,
         expect_output_type: None,
@@ -191,7 +192,7 @@ pub(super) fn find_record<R: Read + Seek>(
 }
 
 /// Parses fields out of the metadata protobuf (model, calibration, `offset_v3`, `file_group_info`,
-/// `fov_type`, `focusSensor`, `expectOutputType`).
+/// `window_crop_info`, `fov_type`, `focusSensor`, `expectOutputType`).
 fn parse_metadata(data: &[u8], out: &mut TrailerInfo) {
     let mut pos = 0usize;
     while pos < data.len() {
@@ -242,6 +243,7 @@ fn parse_metadata(data: &[u8], out: &mut TrailerInfo) {
                             std::str::from_utf8(bytes).ok().and_then(parse_calibration);
                     }
                     26 if out.file_group.is_none() => out.file_group = parse_file_group(bytes),
+                    27 if out.window_crop.is_none() => out.window_crop = parse_window_crop(bytes),
                     54 if out.offset_v3.is_none() => {
                         out.offset_v3 = std::str::from_utf8(bytes).ok().and_then(parse_offset_v3);
                     }
@@ -309,6 +311,43 @@ fn parse_file_group(data: &[u8]) -> Option<FileGroupInfo> {
         kind,
         index,
         identify,
+    })
+}
+
+/// Parses the source width, source height, cropped width and cropped height (fields 1 to 4).
+fn parse_window_crop(data: &[u8]) -> Option<WindowCrop> {
+    let mut dimensions = [None; 4];
+    let mut pos = 0;
+    while pos < data.len() {
+        let (tag, n) = varint(data, pos)?;
+        pos += n;
+        match tag & 7 {
+            0 => {
+                let (v, n) = varint(data, pos)?;
+                pos += n;
+                let field = tag >> 3;
+                if (1..=4).contains(&field) {
+                    dimensions[field as usize - 1] = Some(u32::try_from(v).ok()?);
+                }
+            }
+            1 => pos = pos.checked_add(8)?,
+            2 => {
+                let (len, n) = varint(data, pos)?;
+                pos = (pos + n).checked_add(usize::try_from(len).ok()?)?;
+            }
+            5 => pos = pos.checked_add(4)?,
+            _ => return None,
+        }
+        if pos > data.len() {
+            return None;
+        }
+    }
+    let [source_width, source_height, cropped_width, cropped_height] = dimensions;
+    Some(WindowCrop {
+        source_width: source_width?,
+        source_height: source_height?,
+        cropped_width: cropped_width?,
+        cropped_height: cropped_height?,
     })
 }
 

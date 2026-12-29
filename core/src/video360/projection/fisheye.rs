@@ -1,56 +1,6 @@
-//! Camera quirks and the dual-fisheye lens geometry.
+//! Dual-fisheye lens geometry.
 
 use super::*;
-
-/// A camera whose calibration space has a known peculiarity: matched on the model name and the
-/// calibration space size together (the model name is compared with letters and digits only, in
-/// lower case).
-struct CameraQuirk {
-    model: &'static str,
-    eq_size: (u32, u32),
-    /// Half field of view tied to the calibration radius (`None`: the usual one).
-    half_fov: Option<f64>,
-    /// Extra turn of the whole picture about the forward axis, degrees.
-    roll: f64,
-}
-
-/// Found empirically by rendering real footage and looking for the value where far objects line up
-/// across the seam (ONE X2 91 degrees, the others about 95), and on a tripod shot and its accelerometer
-/// for the roll: the ONE RS 1-inch 360 stores its frames upside down when the camera stands upright,
-/// which the calibration angles do not say.
-const CAMERA_QUIRKS: [CameraQuirk; 2] = [
-    CameraQuirk {
-        model: "onex2",
-        eq_size: (6080, 3040),
-        half_fov: Some(91.0),
-        roll: 0.0,
-    },
-    CameraQuirk {
-        model: "oners",
-        eq_size: (6528, 3264),
-        half_fov: None,
-        roll: 90.0,
-    },
-];
-
-/// Half field of view of the lenses when nothing says otherwise.
-const DEFAULT_HALF_FOV: f64 = 95.0;
-
-/// The quirk of the camera `model` whose calibration space is `eq_size`. The size alone decides when
-/// the trailer has no model name; a named camera needs to be the one the quirk is for.
-fn camera_quirk(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static CameraQuirk> {
-    let wanted: Option<String> = model
-        .map(|m| {
-            m.chars()
-                .filter(char::is_ascii_alphanumeric)
-                .map(|c| c.to_ascii_lowercase())
-                .collect::<String>()
-        })
-        .filter(|m| !m.is_empty());
-    CAMERA_QUIRKS
-        .iter()
-        .find(|q| q.eq_size == eq_size && wanted.as_deref().is_none_or(|m| m.contains(q.model)))
-}
 
 impl DualFisheye {
     /// A camera without calibration: both circles centred in their half and filling its height,
@@ -77,28 +27,6 @@ impl DualFisheye {
         }
     }
 
-    /// The same geometry levelled by the camera's up direction `imu_up`, given in the frame of its
-    /// motion sensor (see [`insta360::read_up`]); unchanged (no level) when the axes of the sensor of
-    /// `model` with calibration space `eq_size` are not known.
-    pub fn with_level(
-        self,
-        model: Option<&str>,
-        eq_size: (u32, u32),
-        imu_up: [f64; 3],
-    ) -> DualFisheye {
-        let level = imu_axes(model, eq_size).and_then(|m| {
-            level_rotation(
-                m.map(|row| row[0] * imu_up[0] + row[1] * imu_up[1] + row[2] * imu_up[2]),
-            )
-        });
-        DualFisheye { level, ..self }
-    }
-
-    /// Whether [`insta360::read_up`] can help: the camera's sensor axes are known.
-    pub fn can_level(model: Option<&str>, eq_size: (u32, u32)) -> bool {
-        imu_axes(model, eq_size).is_some()
-    }
-
     /// The geometry described by an Insta360 calibration string (calibration lens 0 = lens 1, left).
     ///
     /// Meaning of the numbers, found on real ONE X2, ONE RS 1-inch, X3 and X5 footage (the format is not
@@ -107,41 +35,39 @@ impl DualFisheye {
     ///   1 sits `eq_height` to the right (see [`insta360::LensCalibration`]); the encoded lens images
     ///   are these images scaled, not rotated or mirrored, so the values are just normalised here. The
     ///   frame size does not matter: everything is a fraction of the lens side.
-    /// - the radius is the image of the ray at the lens half field of view (95 degrees, 91 for the X2) (equidistant
-    ///   model; the distortion coefficients of the detailed lens model are not used).
+    /// - the radius is the image of the ray at the resolved half field of view (equidistant model).
     /// - the third angle `a3` turns the picture about the lens axis: the lens roll is `a3 - 90` for
     ///   both lenses (X3/X5 store `a3` near 90 with upright circles; the ONE X2 stores -178 / 0 and
     ///   its circles are turned by 90 degrees, which this rule undoes: horizon level with the camera
-    ///   upright, checked against its accelerometer). The ONE RS 1-inch needs an extra turn
-    ///   (`CAMERA_QUIRKS`, keyed on `model` and the calibration space size; the size alone when the
-    ///   model is unknown).
+    ///   upright, checked against its accelerometer). Extra roll is measured about the forward axis.
     /// - the first two angles (at most about 2 degrees) are small tilt corrections whose axes could
     ///   not be pinned down; none of the plausible readings made the seams visibly better, so they
     ///   are not used.
     ///
     /// Out-of-range values (a damaged string) fall back to the nominal geometry for that lens.
-    pub fn from_calibration(model: Option<&str>, cal: &insta360::Calibration) -> DualFisheye {
+    pub fn from_calibration(
+        cal: &insta360::Calibration,
+        half_fov: f64,
+        extra_roll: f64,
+    ) -> DualFisheye {
         let side = f64::from(cal.eq_height.max(1));
-        let found = camera_quirk(model, (cal.eq_width, cal.eq_height));
-        let half_fov = found.and_then(|q| q.half_fov).unwrap_or(DEFAULT_HALF_FOV);
-        let quirk = found.map_or(0.0, |q| q.roll);
-        let nominal = DualFisheye::nominal(2.0 * half_fov);
-        let mut out = nominal;
-        for (i, l) in cal.lenses.iter().enumerate() {
+        let mut out = DualFisheye::nominal(200.0);
+        for (i, lens) in out.lenses.iter_mut().enumerate() {
+            lens.half_fov = half_fov;
             let own = cal.in_own_image(i);
             let (cx, cy, radius) = (own.cx / side, own.cy / side, own.radius / side);
-            let roll = l.angles[2] - 90.0 + if i == 0 { quirk } else { -quirk };
+            let roll = own.angles[2] - 90.0 + if i == 0 { extra_roll } else { -extra_roll };
             let sane = (0.25..=0.75).contains(&cx)
                 && (0.25..=0.75).contains(&cy)
                 && (0.3..=0.7).contains(&radius)
                 && roll.is_finite();
             if sane {
-                out.lenses[i] = FisheyeLens {
+                *lens = FisheyeLens {
                     u: (cx + i as f64) * 0.5,
                     v: cy,
                     radius,
                     roll: wrap_degrees(roll),
-                    ..nominal.lenses[i]
+                    ..*lens
                 };
             }
         }

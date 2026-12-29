@@ -49,13 +49,30 @@ struct ImuFormat {
 /// search of 8-byte reads and one more window of [`MAX_IMU_SAMPLES`] samples.
 /// `None` also when the first frame lies after the last sample (the clocks do not match).
 pub fn read_up(path: &Path) -> Option<[f64; 3]> {
+    read_up_file(path, false)
+}
+
+/// Up from the whole accelerometer record of a photo, independently of the shot timestamp.
+pub(crate) fn read_photo_up(path: &Path) -> Option<[f64; 3]> {
+    read_up_file(path, true)
+}
+
+fn read_up_file(path: &Path, whole_record: bool) -> Option<[f64; 3]> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
-    read_up_reader(&mut f, len)
+    read_up_from_record(&mut f, len, whole_record)
 }
 
 /// [`read_up`] on any seekable source of `len` bytes.
 pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
+    read_up_from_record(r, len, false)
+}
+
+fn read_up_from_record<R: Read + Seek>(
+    r: &mut R,
+    len: u64,
+    whole_record: bool,
+) -> Option<[f64; 3]> {
     let footer = read_at(r, len.checked_sub(FOOTER_LEN)?, FOOTER_LEN, len)?;
     if &footer[40..72] != MAGIC {
         return None;
@@ -87,6 +104,14 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
             scale,
         ))
     };
+    // Doubles are in g; 16-bit values are in g when the range is known, else in raw units.
+    let in_g = !format.raw || scale.is_some();
+    if whole_record {
+        if rec_len > MAX_MOTION_RECORD {
+            return None;
+        }
+        return up_from_samples(&read_samples(r, 0, count)?, in_g);
+    }
     let (t_first, t_last) = (time_at(r, 0)?, time_at(r, count - 1)?);
     let samples = match format.first_frame {
         // The video starts after the samples end: a clock or unit mismatch, no trustworthy level.
@@ -128,8 +153,7 @@ pub fn read_up_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<[f64; 3]> {
         }
         _ => read_samples(r, 0, count.min(MAX_IMU_SAMPLES))?,
     };
-    // Doubles are in g; 16-bit values are in g when the range is known, else in raw units.
-    up_from_samples(&samples, !format.raw || scale.is_some())
+    up_from_samples(&samples, in_g)
 }
 
 /// The mean direction of the motion samples between `from` and `to` seconds of video, for tests
@@ -263,8 +287,8 @@ pub struct RawMotion {
     /// Accelerometer, g.
     pub acc: [f64; 3],
     /// Gyroscope in the file's own units: counts from -32768 to 32767 for 16-bit samples (full
-    /// scale [`MotionFormat::gyro_range`]), the stored doubles otherwise (radians per second, measured on the ONE X2: see `GYRO_FIT` in
-    /// `projection`).
+    /// scale [`MotionFormat::gyro_range`]), the stored doubles otherwise (radians per second,
+    /// measured on the ONE X2).
     pub gyro: [f64; 3],
 }
 

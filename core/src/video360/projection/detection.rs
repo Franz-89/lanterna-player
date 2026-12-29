@@ -35,7 +35,7 @@ pub(crate) fn applies_to(path: &Path) -> bool {
 /// blocks of a picture; other extensions are skipped without touching the disk.
 pub fn detect(path: &Path) -> Option<Projection> {
     if insta360::is_insta360_name(path) {
-        return detect_insta360(path);
+        return alignment::video(path).map(Projection::dual_fisheye);
     }
     if gopro::is_max_name(path) {
         return gopro::inspect(path).map(|info| Projection::eac(info.layout));
@@ -71,60 +71,6 @@ pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> 
     } else {
         None
     }
-}
-
-/// Longest wait for the motion data. The player waits a few seconds for the whole detection and
-/// drops the projection when it is late: the level is optional and must never cost the 360 view.
-const LEVEL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
-
-/// [`insta360::read_up`] on a helper thread, `None` when it takes longer than `limit` (the thread
-/// finishes on its own) or fails.
-fn read_up_within(path: &Path, limit: std::time::Duration) -> Option<[f64; 3]> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let path = path.to_path_buf();
-    std::thread::Builder::new()
-        .name("lanterna-level".into())
-        .spawn(move || {
-            let _ = tx.send(insta360::read_up(&path));
-        })
-        .ok()?;
-    rx.recv_timeout(limit).ok().flatten()
-}
-
-/// An Insta360 file (any layout) is a dual fisheye; its geometry comes from the calibration in the
-/// trailer, else the nominal 200-degree lenses. `None` when the file is not an Insta360 file at all.
-///
-/// With a calibration, the camera's motion data (read from the file that holds the trailer) also
-/// levels the picture when the camera's sensor axes are known.
-fn detect_insta360(path: &Path) -> Option<Projection> {
-    let info = insta360::inspect(path)?;
-    let trailer_file = match &info.layout {
-        insta360::Layout::PairOfFiles { primary, .. } => primary.as_path(),
-        _ => path,
-    };
-    let lenses = match info.trailer {
-        Some(insta360::TrailerInfo {
-            model,
-            calibration: Some(c),
-            ..
-        }) => {
-            let lenses = DualFisheye::from_calibration(model.as_deref(), &c);
-            let eq_size = (c.eq_width, c.eq_height);
-            match DualFisheye::can_level(model.as_deref(), eq_size)
-                .then(|| read_up_within(trailer_file, LEVEL_TIMEOUT))
-                .flatten()
-            {
-                Some(up) => lenses.with_level(model.as_deref(), eq_size, up),
-                None => lenses,
-            }
-        }
-        // A DJI 360 camera (`.osv`, no trailer) carries its calibration in the `djmd` data track.
-        _ => dji::read_calibration(path).map_or_else(
-            || DualFisheye::nominal(200.0),
-            |c| DualFisheye::from_dji(&c),
-        ),
-    };
-    Some(Projection::dual_fisheye(lenses))
 }
 
 /// Smallest coverage, degrees, the 360 shader accepts (its `eq_cov_h`/`eq_cov_v` minimum); a

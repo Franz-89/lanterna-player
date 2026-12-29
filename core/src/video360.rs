@@ -1,6 +1,7 @@
 //! 360 and wide-angle video: projection detection, camera metadata (Insta360, DJI), horizon
 //! levelling and the view state.
 
+pub(crate) mod alignment;
 pub mod dji;
 pub mod gopro;
 pub mod horizon;

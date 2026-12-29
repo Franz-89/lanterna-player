@@ -59,15 +59,5 @@ pub(super) fn detect_in(path: &Path, meta: &meta::ImageMeta) -> Option<Projectio
     // The nominal lenses are only a guess at the layout: they need the shape to hold.
     meta.size
         .filter(|&size| is_two_to_one(size))
-        .map(|_| Projection::dual_fisheye(insp_lenses(path)))
-}
-
-/// The lenses of a `.insp` photo: the calibration in the camera's trailer, else the nominal ones.
-fn insp_lenses(path: &Path) -> DualFisheye {
-    insta360::read_trailer(path)
-        .and_then(|t| t.calibration.map(|c| (t.model, c)))
-        .map_or_else(
-            || DualFisheye::nominal(200.0),
-            |(model, c)| DualFisheye::from_calibration(model.as_deref(), &c),
-        )
+        .map(|_| Projection::dual_fisheye(alignment::photo(path)))
 }
