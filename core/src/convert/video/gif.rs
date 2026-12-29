@@ -62,7 +62,8 @@ pub(crate) struct Gif {
 
 /// The plan of the GIF of the video in `facts`, within `size`.
 pub(super) fn plan(facts: &MediaFacts, size: Size, caps: &Capabilities) -> Plan {
-    if CAMERA_360.contains(&facts.video_facts.extension.as_str()) {
+    let video = &facts.video_facts;
+    if video.camera.is_some() || CAMERA_360.contains(&video.extension.as_str()) {
         return Plan::Refuse(Refusal::Camera360);
     }
     let not_offered = Plan::Refuse(Refusal::NotOffered(Format::Gif));

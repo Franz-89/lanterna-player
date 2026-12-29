@@ -5,9 +5,9 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-29T10:51:20+01:00
+timestamp: 2026-12-29T13:30:42+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/projection/xmp.rs, core/src/video360/projection/picture.rs, core/src/video360/projection/picture_tests.rs, core/tests/integration/panorama.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/src/video360/offscreen.rs, core/shaders/sphere*.glsl, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**, macos/ffi/src/look.rs, core/src/video360/orient.rs, core/src/video360/orient/**, core/src/video360/shader.rs, core/src/video360/shader/tests.rs, core/src/engine/player/look_motion.rs]
-src_hash: cb9e4b1e90e4
+src_hash: e1b7f3d5c074
 ---
 PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye, GoPro MAX cubemap) as a perspective view the user drags, zooms and resets, on all three apps. Panorama photos and Insta360 `.insp` photos use the same view. Flat video is untouched.
 ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `Player::look_begin`, `look_move`, `look_end`, `look_reset`, `look_cancel`, `look_tick`, `look_is_moving`, `look_is_dragging` (engine/player/look_motion.rs); `video360::view360::shader_opts`; `video360::look` maths and `look::LookMotion`; `video360::orient::plan`. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.

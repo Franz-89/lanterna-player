@@ -149,6 +149,9 @@ pub(crate) fn write(
     if colours {
         lost.push(Loss::Colours);
     }
+    if picture.unrolled && !metadata::holds_xmp(format) {
+        lost.push(Loss::Spherical);
+    }
     Ok(lost)
 }
 

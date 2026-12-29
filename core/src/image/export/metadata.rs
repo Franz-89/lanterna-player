@@ -26,7 +26,12 @@ impl Held {
         let extras = &picture.extras;
         Held {
             exif: picture.exif.as_ref().map(Vec::len),
-            xmp: picture.xmp.as_ref().map(Vec::len),
+            // The generated panorama packet has a loss of its own.
+            xmp: if picture.unrolled {
+                None
+            } else {
+                picture.xmp.as_ref().map(Vec::len)
+            },
             iptc: extras.iptc.is_some(),
             comments: !extras.comments.is_empty(),
             texts: has_texts(&extras.png),
@@ -42,16 +47,36 @@ impl Held {
             Png | WebP | Avif | Tiff => false,
             _ => true,
         });
-        let xmp = self.xmp.is_some_and(|len| match format {
-            Jpg => len > MAX_XMP,
-            Png | WebP | Tiff => false,
-            _ => true,
-        });
+        let xmp = self
+            .xmp
+            .is_some_and(|len| !holds_xmp(format) || format == Jpg && len > MAX_XMP);
         exif || xmp
             || (format != Jpg && (self.iptc || self.comments))
             || (format != Png && self.texts)
             || (!matches!(format, Jpg | Png | Tiff | Bmp) && self.density)
     }
+}
+
+pub(super) fn holds_xmp(format: Format) -> bool {
+    matches!(
+        format,
+        Format::Jpg | Format::Png | Format::WebP | Format::Tiff
+    )
+}
+
+/// A full sphere with its horizon already level and its initial view straight ahead.
+pub(super) fn panorama_xmp((width, height): (u32, u32)) -> String {
+    format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"
+ GPano:ProjectionType="equirectangular" GPano:UsePanoramaViewer="True"
+ GPano:FullPanoWidthPixels="{width}" GPano:FullPanoHeightPixels="{height}"
+ GPano:CroppedAreaImageWidthPixels="{width}" GPano:CroppedAreaImageHeightPixels="{height}"
+ GPano:CroppedAreaLeftPixels="0" GPano:CroppedAreaTopPixels="0"/>
+</rdf:RDF>
+</x:xmpmeta>"#
+    )
 }
 
 fn has_texts(chunks: &Ancillary) -> bool {
@@ -114,7 +139,7 @@ pub(super) fn losses(source: &Source, format: Format) -> Vec<Loss> {
 /// The losses a conversion to `format` is sure to have, from the headers. What only the pixels say
 /// (colours beyond those of a GIF, its partial transparency) is left out, and comes from the write.
 pub(crate) fn will_lose(facts: &PictureFacts, format: Format) -> Vec<Loss> {
-    losses(
+    let mut lost = losses(
         &Source {
             dropped: &facts.lost,
             held: facts.held,
@@ -126,5 +151,9 @@ pub(crate) fn will_lose(facts: &PictureFacts, format: Format) -> Vec<Loss> {
             unmanaged: false,
         },
         format,
-    )
+    );
+    if facts.unrolled && !holds_xmp(format) {
+        lost.push(Loss::Spherical);
+    }
+    lost
 }

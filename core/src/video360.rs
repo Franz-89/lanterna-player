@@ -11,6 +11,7 @@ pub mod offscreen;
 pub mod orient;
 pub mod projection;
 pub mod shader;
+pub(crate) mod unroll;
 pub mod view360;
 
 #[cfg(test)]

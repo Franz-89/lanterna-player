@@ -876,7 +876,8 @@ fn refusal_after(refusal: Option<&Refusal>) -> Option<Refusal> {
         NoMemory => Some(Hdr),
         Hdr => Some(DolbyVisionOnly),
         DolbyVisionOnly => Some(Camera360),
-        Camera360 => Some(TooLongForGif),
+        Camera360 => Some(MissingLens),
+        MissingLens => Some(TooLongForGif),
         TooLongForGif => Some(Colours),
         Colours => None,
     }

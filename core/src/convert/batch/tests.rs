@@ -908,6 +908,7 @@ fn into_webm(video: VideoAction) -> VideoPlan {
         data: Vec::new(),
         cover: None,
         more_pictures: Vec::new(),
+        unroll: None,
         spares_decoder: false,
         retry: None,
         without_card: None,

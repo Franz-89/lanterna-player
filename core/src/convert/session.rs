@@ -24,6 +24,7 @@ use crate::image::save::Dropped;
 use crate::media::encoders::{EncoderCaps, ProbeCase};
 use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path, lower_extension};
 use crate::media::profile::{BarSet, MediaProfile};
+use crate::video360::insta360;
 
 mod listing;
 mod planning;

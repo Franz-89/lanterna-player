@@ -28,8 +28,10 @@ fn add(args: &mut Vec<OsString>, values: &[&str]) {
 /// measured to be quicker than on the processor, unless it has hung.
 pub(in crate::convert) fn decodes_on_card(plan: &VideoPlan) -> bool {
     match &plan.video {
+        // The pictures of an unrolled video come from core.
         Some(VideoAction::Encode(encode)) => {
-            matches!(encode.encoder, Encoder::Hardware(_))
+            plan.unroll.is_none()
+                && matches!(encode.encoder, Encoder::Hardware(_))
                 && quicker_on_card(encode)
                 && !plan.spares_decoder
         }
@@ -101,8 +103,14 @@ pub(in crate::convert) fn args(
             *stream
         }
     });
-    if let Some(stream) = video {
-        add(&mut output, &["-map", &format!("0:{stream}")]);
+    match (&plan.unroll, video) {
+        // The pictures of the sphere are a second input.
+        (Some(_), _) => add(
+            &mut output,
+            &["-f", "matroska", "-i", "pipe:0", "-map", "1:0"],
+        ),
+        (None, Some(stream)) => add(&mut output, &["-map", &format!("0:{stream}")]),
+        (None, None) => {}
     }
     // The cover is a picture stream of its own, after the video.
     let cover_at = usize::from(video.is_some());
@@ -135,7 +143,13 @@ pub(in crate::convert) fn args(
             }
         }
         Some(VideoAction::Encode(encode)) => {
-            encoded(&mut output, encode, matrix, plan.spherical, quicktime)
+            encoded(&mut output, encode, matrix, plan.spherical, quicktime);
+            // A constant rate, in whose time base the times stay exact.
+            if let Some(unroll) = &plan.unroll {
+                let (pictures, seconds) = unroll.rate;
+                let base = format!("{seconds}/{pictures}");
+                add(&mut output, &["-enc_time_base:v:0", &base]);
+            }
         }
         None => {}
     }

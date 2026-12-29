@@ -20,6 +20,8 @@ use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
 use lanterna_core::video360::projection;
 
+#[path = "convert/camera.rs"]
+mod camera;
 mod common;
 
 use common::paths::ffmpeg;

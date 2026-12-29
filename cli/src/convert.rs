@@ -1,6 +1,6 @@
 //! `lanterna convert`: the batch of the app over the files asked for.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use lanterna_core::convert::{
 };
 use lanterna_core::panels::{failure_id, loss_id};
 use lanterna_core::speech::events::EventQueue;
+use lanterna_core::video360::insta360;
 use serde_json::json;
 
 use crate::files::{self, Listed};
@@ -185,9 +186,19 @@ enum What {
 }
 
 fn sort_out(listed: Vec<Listed>, to: Format) -> Vec<File> {
+    // The two files of a camera's pair are one entry, the first one.
+    let mut pairs = HashSet::new();
     listed
         .into_iter()
         .map(|Listed { path, named }| {
+            let primary = insta360::primary_of(&path);
+            let pair = primary != path || insta360::twin_of(&path).is_some();
+            (primary, named, pair)
+        })
+        .filter(|(path, _, pair)| {
+            !pair || pairs.insert(std::path::absolute(path).unwrap_or_else(|_| path.clone()))
+        })
+        .map(|(path, named, _)| {
             let what = match kind_of(&path) {
                 Some(kind) if Format::all_for(kind).contains(&to) => What::Convert(kind),
                 _ if !named => What::LeaveOut,

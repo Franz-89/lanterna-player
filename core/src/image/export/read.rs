@@ -18,14 +18,17 @@ use crate::engine::mpv::MpvLib;
 use crate::error::CoreError;
 use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER, check_dimensions};
 use crate::image::decoder::{BROKEN_FRAME, Decoder, NOT_DECODED, TIMED_OUT};
-use crate::image::edit::{ColorSpace, PixelBuf, Samples};
+use crate::image::edit::{ColorSpace, PixelBuf, Samples, picture_samples};
 use crate::image::format::ImageFormat;
 use crate::image::orientation::swaps_sides;
 use crate::image::save::{
     Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, read_source_file,
     read_still_webp, rescale,
 };
+use crate::video360::projection::{self, DualFisheye};
+use crate::video360::unroll::Unroller;
 
+use super::metadata::panorama_xmp;
 use super::resize::{curve_of, shrink};
 
 /// How often a read looks whether it was cancelled.
@@ -50,6 +53,8 @@ pub(crate) struct Picture {
     /// The TIFF payload of the EXIF block, with orientation 1.
     pub exif: Option<Vec<u8>>,
     pub xmp: Option<Vec<u8>>,
+    /// The reader remapped the two lenses into a full sphere.
+    pub unrolled: bool,
     pub extras: Extras,
     /// The format of the file read.
     pub format: ImageFormat,
@@ -367,6 +372,13 @@ fn read_picture(
         });
     }
     // Once the source has passed its checks, and before the metadata, which says the new size.
+    let lenses =
+        projection::detect_with_meta(path, &facts.meta).and_then(|projection| projection.lenses);
+    let unrolled = lenses.is_some();
+    let pixels = match lenses {
+        Some(lenses) => unroll(pixels, lenses, cancel)?,
+        None => pixels,
+    };
     let whole = (pixels.width(), pixels.height());
     let new_size = size.fit(whole);
     let pixels = match new_size {
@@ -374,7 +386,7 @@ fn read_picture(
         None => pixels,
     };
     let size = (pixels.width(), pixels.height());
-    let same_geometry = facts.sniffed.orientation == 1;
+    let same_geometry = !unrolled && facts.sniffed.orientation == 1;
     // No limit of one format: what a new file cannot hold is for its writer.
     let mut carried = carry(
         path,
@@ -384,10 +396,22 @@ fn read_picture(
         found,
     );
     // What is told in pixels stays true at the new scale.
-    if new_size.is_some() {
+    if new_size.is_some() && !unrolled {
         rescale(&mut carried, whole, size, same_geometry);
     }
-    let Carried { dropped, exif, xmp } = carried;
+    let Carried {
+        mut dropped,
+        exif,
+        xmp,
+    } = carried;
+    let xmp = if unrolled {
+        if xmp.is_some() && !dropped.contains(&Dropped::Xmp) {
+            dropped.push(Dropped::Xmp);
+        }
+        Some(panorama_xmp(size).into_bytes())
+    } else {
+        xmp.map(String::into_bytes)
+    };
     let sixteen = header.sixteen || matches!(pixels.samples(), Samples::Sixteen(_));
     Ok(Picture {
         sixteen,
@@ -396,13 +420,56 @@ fn read_picture(
         space,
         profile,
         exif,
-        xmp: xmp.map(String::into_bytes),
+        xmp,
+        unrolled,
         extras,
         format,
         lost: dropped,
         followed,
         profile_lost,
     })
+}
+
+fn unroll(pixels: PixelBuf, lenses: DualFisheye, cancel: &AtomicBool) -> Result<PixelBuf, Failure> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Failure::Cancelled);
+    }
+    let source = (pixels.width(), pixels.height());
+    let channels = pixels.channels();
+    if source.0 < 2 {
+        return Err(unreadable("the fisheye image needs two lenses"));
+    }
+    let size = Unroller::size_for(source);
+    check_dimensions(size.0, size.1).map_err(failure_of)?;
+    let mut unroller = Unroller::new(lenses, source);
+    let (width, height) = unroller.size();
+    let map = unroller.map(lenses.level.as_ref());
+    let strides = (source.0 as usize * channels, width as usize * channels);
+    let convert = |bytes| picture_samples(width, height, channels, bytes).map_err(failure_of);
+    let samples = match pixels.into_samples() {
+        Samples::Eight(source) => {
+            let mut output = zeroed(convert(1)?)?;
+            map.plane(&source, &mut output, strides, channels, false, u8::MAX);
+            Samples::Eight(output)
+        }
+        Samples::Sixteen(source) => {
+            let mut output = zeroed(convert(2)?)?;
+            map.plane(&source, &mut output, strides, channels, false, u16::MAX);
+            Samples::Sixteen(output)
+        }
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Failure::Cancelled);
+    }
+    PixelBuf::new(width, height, channels, samples).map_err(failure_of)
+}
+
+fn zeroed<T: Default + Clone>(len: usize) -> Result<Vec<T>, Failure> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| Failure::Tool("not enough memory".into()))?;
+    out.resize(len, T::default());
+    Ok(out)
 }
 
 /// Whether a picture in tiles came out as the first tile alone, as a libmpv before 0.42 gives it. A

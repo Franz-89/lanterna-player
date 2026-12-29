@@ -5,16 +5,16 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T21:20:52+01:00
+timestamp: 2026-12-29T13:30:42+01:00
 covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift, linux/tests/command_line.rs]
-src_hash: 9537084406e7
+src_hash: 170c60f77dea
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`); the Linux app calls `run` from `main` in `linux/src/main.rs` when `is_command`, before anything of GTK
 FLOW:
 1. `run` → no command first (`is_command`) → `open::open_files` → `Host::open`
 2. A command → `args::Cli` (clap; values checked through core) → `dispatch` → one module per command
-3. `convert::run`: `files::given` → files sorted by kind against `--to` → `convert::Batch` of core, polled for progress and Ctrl+C → report
+3. `convert::run`: `files::given` → files sorted by kind against `--to` (the two files of a 360° recording are one, the `_00_` one) → `convert::Batch` of core, polled for progress and Ctrl+C → report
 4. `info` (`info.rs`): for each file, a picture (`image::sniff` for names that may be one; `image::picture_shape`, `image::meta::read`, the rows of `image::info_rows`) or a video or song (`convert::Reader`, libmpv loaded on the first one); one block of text per file, or `{"files":[...],"failed":[{source,reason,message}]}` with `--json`
 5. `subtitles` and `transcribe` → `speech::run` over a `speech::Product` (`subtitles.rs`, `transcribe.rs`): per file, a file written twice taken once (`files::once`; a folder is a failure), a name tried in the target folder first (refused when too long for it or not writable), `convert::Reader::media` (refused with no duration or no sound) → audio track (`--track`, else `choose_tracks` with the preferred languages) → complete cache entry, else `Runner::recognise` → `Runner::translate` when the target is another language → `sidecar::write_as` beside the file or in `--out`
 - `speech/platform.rs` is the `Platform` (core's `speech::host`; downloads over WinHTTP from `lanterna-kit` on Windows, `ureq` elsewhere); events come back on a channel, questions too and are answered on the terminal

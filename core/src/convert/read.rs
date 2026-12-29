@@ -15,6 +15,7 @@ use crate::error::CoreError;
 use crate::media::formats::lower_extension;
 use crate::video360::projection;
 
+mod camera;
 mod data;
 mod dolby;
 mod edits;
@@ -141,6 +142,8 @@ pub struct VideoFacts {
     pub attachments: usize,
     /// The file says its picture is a sphere.
     pub spherical: bool,
+    /// Of an original of a 360° camera that is understood.
+    pub camera: Option<Camera>,
     /// Bits a second of the main video; `None` when nothing says and the duration is a guess.
     pub bitrate: Option<u64>,
     /// How long the main video plays, which may be less than its file; `None` when nothing says.
@@ -189,6 +192,7 @@ impl VideoFacts {
     }
 }
 
+pub use camera::{Camera, Lenses, Lie};
 pub use data::DataTracks;
 
 /// How the main video says its colours, by the names of `ffmpeg`, with what a player takes from
@@ -789,6 +793,7 @@ fn file_facts(facts: &mut MediaFacts, path: &Path, cancel: &AtomicBool) {
         return;
     };
     video.spherical = projection::detect(path).is_some();
+    video.camera = camera::camera(path, &facts.media, &facts.audio, facts.bytes);
     if let Some(found) = &mut video.dolby_vision
         && let Some(base) = fs::File::open(path)
             .ok()

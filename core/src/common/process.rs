@@ -16,7 +16,10 @@ pub(crate) mod pcm;
 pub mod pdeathsig;
 mod progress;
 mod wait;
-pub(crate) use progress::{Ended, file_arg, run_progress_seen, time_to_read};
+pub(crate) use progress::{
+    Ended, Feed, Source, file_arg, run_progress_feeding, run_progress_seen, spawn_source,
+    time_to_read,
+};
 #[cfg(test)]
 pub(crate) use progress::{run_progress, run_progress_fed};
 use wait::{Countdown, Ending, Reaped};

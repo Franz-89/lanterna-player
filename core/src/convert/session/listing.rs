@@ -87,30 +87,34 @@ impl Session {
         if self.running() {
             return added;
         }
-        let accepted: Vec<(&PathBuf, Kind)> = paths
+        let accepted: Vec<(PathBuf, Kind)> = paths
             .iter()
             .filter_map(|path| Some(path).zip(convertible(path).filter(|_| !is_address(path))))
+            // The second file of a camera's pair stands for the first one.
+            .map(|(path, kind)| (insta360::primary_of(path), kind))
             .collect();
         added.refused = paths.len() - accepted.len();
         if accepted.is_empty() {
             return added;
         }
         let mut folders = HashMap::new();
-        let accepted: Vec<(&PathBuf, Kind, PathBuf, OsString)> = accepted
+        let accepted: Vec<(PathBuf, Kind, PathBuf, OsString)> = accepted
             .into_iter()
             .map(|(path, kind)| {
                 // By the name of the folder, until it is resolved.
                 let parent = folders
-                    .entry(folder(path))
-                    .or_insert_with_key(|parent| as_named(parent));
-                (path, kind, parent.clone(), key(parent, path))
+                    .entry(folder(&path).to_path_buf())
+                    .or_insert_with_key(|parent| as_named(parent))
+                    .clone();
+                let key = key(&parent, &path);
+                (path, kind, parent, key)
             })
             .collect();
         // By the path it was listed with too: its key may be of another name of the folder.
         let named = self.listed_paths();
         if accepted
             .iter()
-            .all(|(path, _, _, key)| named.contains(*path) || self.keys.contains(key))
+            .all(|(path, _, _, key)| named.contains(path) || self.keys.contains(key))
         {
             return added;
         }
@@ -120,7 +124,7 @@ impl Session {
         let named = self.listed_paths();
         let mut listed: HashMap<PathBuf, Vec<(u64, PathBuf)>> = HashMap::new();
         for (path, kind, parent, key) in accepted {
-            if !named.contains(path) && self.list_file(path.clone(), kind, key) {
+            if !named.contains(&path) && self.list_file(path.clone(), kind, key) {
                 let file = (self.next_id - 1, path.clone());
                 listed.entry(parent).or_default().push(file);
                 added.new += 1;
