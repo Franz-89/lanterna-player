@@ -63,7 +63,7 @@ The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
 ## Command line
 
 - **The app's own program runs the commands.** With `LANTERNA_CLI` in the environment, `Lanterna` runs `convert`, `info`, `subtitles` or `transcribe` and ends before anything of the app starts: no window, no Dock icon. Other arguments are files and addresses, opened with `/usr/bin/open -a` so that a running Lanterna takes them.
-- **Lanterna ▸ Install the command line tool…** writes `/usr/local/bin/lanterna`, a small script that sets `LANTERNA_CLI=1` and starts the program of the app it was installed from. The administrator password is asked only when the folder cannot be written. A `lanterna` of someone else is not replaced. An app that runs from a disk image or a translocated copy asks to be moved to Applications first. If the app is moved, the script says to install the tool again.
+- **Lanterna ▸ Install the Command Line Tool…** writes `/usr/local/bin/lanterna`, a small script that sets `LANTERNA_CLI=1` and starts the program of the app it was installed from. The administrator password is asked only when the folder cannot be written. A `lanterna` of someone else is not replaced. An app that runs from a disk image or a translocated copy asks to be moved to Applications first. If the app is moved, the script says to install the tool again.
 - **Not a second program.** A separate console program would be one more thing to sign and ship.
 
 ## Rejected approaches

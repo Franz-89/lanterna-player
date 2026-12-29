@@ -98,12 +98,34 @@ Tried on 2026-12-26 in a virtual machine with GNOME on Wayland; the open lines a
 - [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished. (done: SIGTERM leaves nothing behind; open: a real log out)
 - [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start. (done: "beside the originals" asks for a folder, a chosen one gets the files, also after a restart; open: files by picker and by drag)
 
+## Command line (Windows)
+
+With the player installed by Setup.
+
+- [ ] In a new PowerShell and a new Command Prompt, `lanterna --version` answers; a terminal opened before the installation does not know it. After uninstalling, a new terminal does not know it either.
+- [ ] In a folder of HEIC photos, `lanterna convert *.heic --to jpg` converts them all, in both terminals; names with accents or Japanese letters stay intact, also with `> list.txt` in the Command Prompt, and in PowerShell once `[Console]::OutputEncoding` is UTF-8, as the site page says.
+- [x] Ctrl+C in a long `lanterna convert`: it stops with exit code 130, no half-written file is left and no `ffmpeg.exe` stays.
+- [x] `lanterna film.mkv` with Lanterna closed opens it; with Lanterna open the running one takes the file and comes to the front.
+- [ ] With no speech or translation model, `lanterna transcribe film.mp4 --translate it`: one question for everything, both downloads after "y", then only the translated file.
+- [ ] `lanterna subtitles` on a video with the real model: it asks before downloading, writes the file, and the computer does not sleep meanwhile.
+- [ ] While a command works, an automatic update of the player waits.
+
+## Command line (Linux)
+
+With the Flatpak installed.
+
+- [ ] `flatpak run io.github.franz_89.lanterna-player info <video>` answers over ssh too, with no window.
+- [ ] `convert` beside a file outside `Pictures/Lanterna` is refused with one message; the `flatpak override` line it prints, run as written, makes the same command work.
+- [ ] With the alias of the website in `~/.bashrc`, `lanterna convert` works in a new terminal; `--out ~/Pictures/Lanterna` needs no permission.
+- [ ] `lanterna transcribe` with the real model: it asks before downloading and writes the text file; the computer does not suspend meanwhile (on the desktop, not over ssh).
+
 ## Command line (macOS)
 
 With the app copied to Applications.
 
-- [ ] Lanterna ▸ "Install the command line tool…": the password is asked if `/usr/local/bin` needs it, a message says the tool is installed, and `lanterna --version` works in a new Terminal. Choosing it again says it is installed; Cancel on the password shows nothing.
+- [ ] Lanterna ▸ "Install the Command Line Tool…": the password is asked if `/usr/local/bin` needs it, a message says the tool is installed, and `lanterna --version` works in a new Terminal. Choosing it again says it is installed; Cancel on the password shows nothing.
 - [ ] With another file called `/usr/local/bin/lanterna` there, the menu says so and leaves it as it is.
+- [ ] On Apple Silicon, `lanterna transcribe` with the real model writes the text file; on an Intel Mac it says there is no engine.
 - [ ] Run a long `lanterna convert`: no Dock icon, no window, nothing in ⌘Tab. The app can be opened and used while it runs.
 - [ ] `lanterna film.mkv` with Lanterna closed opens it; with Lanterna open the running one takes the file and comes to the front. The same with an `https://` address.
 - [ ] Open Lanterna straight from the DMG and choose the menu item: it asks to move the app to Applications.

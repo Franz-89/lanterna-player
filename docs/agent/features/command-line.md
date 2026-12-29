@@ -5,9 +5,9 @@ description: The library of the commands that run with no window, its arguments,
 tags: [command-line, cli, convert, transcribe]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T17:08:27+01:00
+timestamp: 2026-12-28T21:20:52+01:00
 covers: [cli/**, macos/ffi/src/cli.rs, macos/ffi/src/cli/**, macos/Sources/Lanterna/platform/CommandLineTool.swift, macos/Tests/LanternaTests/platform/CommandLineToolTests.swift, linux/tests/command_line.rs]
-src_hash: 3d0a853d5700
+src_hash: 9537084406e7
 ---
 PURPOSE: `lanterna convert|info|subtitles|transcribe` from a terminal, with no window, over the engines of core; other arguments open the player
 ENTRY: `lanterna_cli::run(args, Host)` in `cli/src/lib.rs`; `cli/src/main.rs` is the program, `lanterna-cli` (packed as `lanterna`; on Windows `bin\lanterna.exe`, with `cli/build.rs` giving it manifest, icon and version); macOS `CommandLineTool.runIfAsked` (first line of `main.swift`) → FFI `run_command` (`macos/ffi/src/cli.rs`); the Linux app calls `run` from `main` in `linux/src/main.rs` when `is_command`, before anything of GTK
@@ -18,7 +18,7 @@ FLOW:
 4. `info` (`info.rs`): for each file, a picture (`image::sniff` for names that may be one; `image::picture_shape`, `image::meta::read`, the rows of `image::info_rows`) or a video or song (`convert::Reader`, libmpv loaded on the first one); one block of text per file, or `{"files":[...],"failed":[{source,reason,message}]}` with `--json`
 5. `subtitles` and `transcribe` → `speech::run` over a `speech::Product` (`subtitles.rs`, `transcribe.rs`): per file, a file written twice taken once (`files::once`; a folder is a failure), a name tried in the target folder first (refused when too long for it or not writable), `convert::Reader::media` (refused with no duration or no sound) → audio track (`--track`, else `choose_tracks` with the preferred languages) → complete cache entry, else `Runner::recognise` → `Runner::translate` when the target is another language → `sidecar::write_as` beside the file or in `--out`
 - `speech/platform.rs` is the `Platform` (core's `speech::host`; downloads over WinHTTP from `lanterna-kit` on Windows, `ureq` elsewhere); events come back on a channel, questions too and are answered on the terminal
-6. macOS: `/usr/local/bin/lanterna` (script written by Lanterna ▸ Install the command line tool…, `CommandLineTool.installFromMenu`) sets `LANTERNA_CLI=1` and runs the app's program, which removes the variable, runs the command and exits before `NSApplication`; files are opened with `open -a <bundle>`
+6. macOS: `/usr/local/bin/lanterna` (script written by Lanterna ▸ Install the Command Line Tool…, `CommandLineTool.installFromMenu`) sets `LANTERNA_CLI=1` and runs the app's program, which removes the variable, runs the command and exits before `NSApplication`; files are opened with `open -a <bundle>`
 DATA:
 - `dirs::Dirs::of(profile)`: the app's settings, data, models, subtitle cache and conversion cache folders; `--profile-dir` holds all of them
 - `settings.toml` is only read (`Settings::load_without_writing`)
@@ -57,7 +57,7 @@ RULES:
 - `convert` uses the app's conversion cache folder, so either removes what the other left half written
 - Few dependencies: the Linux and macOS apps link the library with their own lock files
 GOTCHAS:
-- A speech server beside the player is not found from `bin\`: the search looks beside the running program
+- A pipe gets UTF-8 on every system. Windows PowerShell reads it with the code page of the console, so names outside it arrive wrong until the script sets `[Console]::OutputEncoding` to UTF-8 (told on the site page); writing in that code page would lose the characters
 - On macOS the command runs inside the Swift program: `run_command` ignores SIGPIPE and flushes Rust's standard output itself; `LANTERNA_CLI` must be removed before any child starts
 - Closing the console of Windows ends the process as soon as the handler returns: nothing is cleaned then
 - The handler of `stop` also takes SIGHUP; ignored at start (`nohup`), it is ignored again after

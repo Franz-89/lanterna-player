@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-PAGES = ["index.html", "compare.html", "formats.html", "news.html", "privacy.html"]
+PAGES = ["index.html", "compare.html", "formats.html", "news.html", "privacy.html", "command-line.html"]
 # Read by search engines, named by no page.
 ROOT_FILES = ["robots.txt", "sitemap.xml"]
 ORIGIN = "https://lanternaplayer.com/"

@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-cli"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-core"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "alass-core",
  "avif-serialize",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-ffi"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "lanterna-cli",
  "lanterna-core",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-kit"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "lanterna-core",
  "log",

@@ -41,6 +41,19 @@ Plays almost everything through [libmpv](https://mpv.io/). It leaves out what mo
 |---|---|
 | ![A video of a lighthouse with an English subtitle in Lanterna](docs/images/readme/subtitles.jpg) | ![The playlist panel with the episodes of a series](docs/images/readme/playlist.jpg) |
 
+## Command line
+
+From version 1.3, Lanterna also works from a terminal, with no window.
+
+```
+lanterna convert <file|folder>... --to <format>
+lanterna info <file>...
+lanterna subtitles <file>...
+lanterna transcribe <file>...
+```
+
+`lanterna <command> --help` lists the options. On Windows, Setup installs the command (open a new terminal afterwards); on macOS, choose **Install the Command Line Tool…** in the Lanterna menu; on Linux it works after the installation, and in the Flatpak it is `flatpak run io.github.franz_89.lanterna-player convert …`. Examples, use in scripts and the Flatpak's folders: [Lanterna from the command line](https://lanternaplayer.com/command-line.html).
+
 ## Download
 
 The latest installers are on the [Releases page](https://github.com/Franz-89/lanterna-player/releases/latest).
@@ -72,6 +85,7 @@ Packages and repository are signed with the Lanterna repository key (fingerprint
 | Part | Technology | Folder |
 |---|---|---|
 | Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI for macOS | `core/` |
+| Commands that run with no window | Rust library over the core, with a program of its own (Windows) | `cli/` |
 | Windows interface | Native, Win32 + DirectComposition + Direct2D | `windows/` |
 | macOS interface | Swift + AppKit | `macos/` |
 | Linux interface | Rust + GTK4 + libadwaita | `linux/` |
