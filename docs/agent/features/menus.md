@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-28T12:25:17+01:00
+timestamp: 2026-12-29T11:33:27+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 72e8ddf5cc7a
+src_hash: 976cc19025f3
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -37,6 +37,7 @@ RULES:
 - Every context menu ends with Open, Convert…, Open recent, Settings, About (`app_entries`). Convert… is in every menu but that of a 3D model. All three apps open the conversion panel (features/file-conversion). The Mac menu bar lists it in File (`MenuCommand.convert`) under the same rule.
 - Playback order: (picture: previous, next, slideshow, motion), Speed, Repeat, A-B, Shuffle, Playlist, Series intro, Sleep timer, Phone remote, Chapters. Video order: Statistics, (picture: Zoom, Information, Edit), Aspect, Fill screen, Rotate, 360, Log colors, Screenshot. Subtitles order: tracks, Load, Delay (±100 ms), Appearance, Second subtitle (Delay ±50 ms, Position), Sync, Generate, Spoken language, Translate.
 - Chapters show when they start as `detail` in the menus, not in the gear panel, where there is no room.
+- The subtitles page of the gear has the entry that generates subtitles (`speech::gear_entry`, `GearRowKey::GenerateSubtitles`) only while the file has no tracks and they can be generated, or while a run is on (then it stops it, with the percentage). `GearDeps::speech` keeps it current; Windows and Linux call `sync_bar` after each speech event, so it moves also while the video is paused.
 - Suspend and Shut down are left out when `SleepMenu.can_*` is false (Linux asks logind).
 - Track titles are shown literally (Windows doubles `&` in `menu_text` because it is a mnemonic marker). An open menu owns the keys: Esc closes the menu, not full screen. Windows and Linux dismiss an open gear before opening the context menu (right click and Menu key).
 - Per platform:

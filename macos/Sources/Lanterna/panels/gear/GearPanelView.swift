@@ -192,6 +192,8 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
                     drawIcon(.check, size: Theme.panelIconSize, in: slot, color: Theme.warm)
                 } else if action == .loadSubtitles {
                     drawIcon(.folder, size: Theme.panelIconSize, in: slot, color: iconColor)
+                } else if action == .speechToggle {
+                    drawIcon(.closedCaption, size: Theme.panelIconSize, in: slot, color: iconColor)
                 }
                 PanelPaint.text(
                     item.label, in: CGRect(x: r.minX + 42, y: r.minY, width: max(r.width - 52, 0), height: r.height), font: rowFont,

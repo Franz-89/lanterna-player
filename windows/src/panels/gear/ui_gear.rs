@@ -8,13 +8,14 @@ use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::menus::menu::MenuState;
-use crate::panels::gear::gear_panel::{GearPanel, Part};
+use crate::panels::gear::gear_panel::{GearPage, GearPanel, Part};
 use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
 use crate::platform::util::Rect;
 
 impl Ui {
     pub fn open_gear(
         &mut self,
+        page: GearPage,
         state: &MenuState,
         loaded_at: Option<Instant>,
         focus_visible: bool,
@@ -22,6 +23,9 @@ impl Ui {
         let max_h = self.gear_max_height_dip();
         let mut panel = GearPanel::new(state, max_h, loaded_at, focus_visible);
         panel.width = gear_width(self.client_dip().0);
+        if page != GearPage::Root {
+            panel.open_subpanel(page, state);
+        }
         self.replace_overlay(|_, t| SettingsUi {
             gear: Some(panel),
             ..SettingsUi::bare(rows_panel(PanelKind::Settings, Vec::new(), max_h), t)

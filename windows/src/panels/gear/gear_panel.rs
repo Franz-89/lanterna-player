@@ -159,7 +159,6 @@ impl GearPanel {
         self.with(state, |m| m.click(part, state))
     }
 
-    #[cfg(test)]
     pub fn open_subpanel(&mut self, page: GearPage, state: &MenuState) {
         self.with(state, |m| m.open_subpanel(page, state));
     }
@@ -312,6 +311,13 @@ fn draw_items(p: &GearPanel, c: &Canvas) -> Result<()> {
                     c.icon(Icon::Check, slot, theme::PANEL_ICON_SIZE, theme::WARM)?;
                 } else if *action == Action::LoadSubtitles {
                     c.icon(Icon::Folder, slot, theme::PANEL_ICON_SIZE, icon_color)?;
+                } else if *action == Action::SpeechToggle {
+                    c.icon(
+                        Icon::ClosedCaption,
+                        slot,
+                        theme::PANEL_ICON_SIZE,
+                        icon_color,
+                    )?;
                 }
                 c.text(
                     &item.label,

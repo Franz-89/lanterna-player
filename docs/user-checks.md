@@ -213,6 +213,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 
 ## Generated and translated subtitles (3.R)
 
+- [ ] On each app, open a video with sound and no subtitles: the subtitles button of the bar is not grey, and a click (or C) opens the small panel on its Subtitles page with "Generate subtitles…". Choose it: the generation starts as from the menu, the page shows "Stop generating subtitles" with the percentage (also while paused), and the subtitles appear. After that the button turns them off and on.
+- [ ] The subtitles button is grey for a video without sound, a network address and while casting, when there are no subtitles; with subtitles it works as before.
 - [ ] Generate subtitles for two or three real movies (one in Italian, one in English, one with lots of music or noise): check that the sentences make sense, are in time, and that no invented sentences appear during music-only sections.
 - [ ] Translate a movie's English subtitles into Italian: check that the local translation is acceptable as a "traduzione approssimativa".
 - [ ] Start casting to the TV while subtitles are being generated: generation must stop.

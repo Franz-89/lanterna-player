@@ -236,6 +236,7 @@ impl App {
             subtitles: self.track_items(TrackKind::Subtitle),
             subtitle_current: self.st.subtitle_track,
             secondary: self.secondary_menu_state(),
+            speech: self.speech_menu_state(),
             speed: self.st.speed,
             projection: self.proj_choice,
             rotation: self.file_prefs.rotation.unwrap_or_default(),
@@ -284,7 +285,6 @@ impl App {
                 })
                 .collect(),
             remember_recent: self.settings.remember_recent,
-            speech: self.speech_menu_state(),
             translate: self.translate_menu_state(),
             intro: self.intro_menu_state(),
             ..self.gear_menu_state()

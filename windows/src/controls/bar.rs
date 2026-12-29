@@ -68,6 +68,7 @@ impl App {
                 .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle)),
             subtitles_on: self.st.subtitle_track.is_some()
                 || self.st.secondary_subtitle_track.is_some(),
+            can_generate_subtitles: self.speech.can_generate(),
             image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
             can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
             slideshow: self.st.slideshow,

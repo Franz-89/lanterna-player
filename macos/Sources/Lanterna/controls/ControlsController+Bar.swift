@@ -21,6 +21,7 @@ extension ControlsController {
             hasNext: canStepForward,
             hasSubtitles: hasSubtitleTracks,
             subtitlesOn: state.subtitleTrack != nil,
+            canGenerateSubtitles: !hasSubtitleTracks && speech.menuState.canGenerate,
             gearOpen: gearOpen,
             transcriptOpen: window.audioPanel != nil,
             castAvailable: cast.isAvailable && !SourceName.isAddress(state.path ?? ""),

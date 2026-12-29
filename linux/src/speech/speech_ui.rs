@@ -138,6 +138,8 @@ impl Inner {
                 self.transcript_event(event);
             }
         }
+        // The bar offers the generation and its panel shows the percentage, also while the video is paused.
+        self.sync_bar();
     }
 
     // ------------------------------------------------------------------ what happens
@@ -391,6 +393,11 @@ impl Inner {
     /// Bytes the speech models use on the disk.
     pub(crate) fn speech_space(&self) -> u64 {
         catalog::space_used(&self.speech.borrow().dirs().models)
+    }
+
+    /// Subtitles can be generated for the open file.
+    pub(crate) fn can_generate_subtitles(&self) -> bool {
+        self.speech.borrow().controller.can_generate()
     }
 
     pub(crate) fn speech_menu_state(&self) -> SpeechMenu {

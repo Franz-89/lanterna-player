@@ -1,4 +1,5 @@
 use super::*;
+use crate::panels::gear::gear_panel::GearPage;
 use crate::panels::playlist::playlist_panel;
 use crate::panels::settings::settings_panel::{self, Part};
 use crate::strings::{self, Lang};
@@ -232,7 +233,8 @@ fn any_modal_overlay_hides_series_prompts_until_closed() {
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);
 
-    ui.open_gear(&MenuState::default(), None, false).unwrap();
+    ui.open_gear(GearPage::Root, &MenuState::default(), None, false)
+        .unwrap();
     assert_eq!(ui.prompts.visible().count(), 0);
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);

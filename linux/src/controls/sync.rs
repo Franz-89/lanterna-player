@@ -13,12 +13,13 @@ impl Inner {
     // ------------------------------------------------------------------ model -> layer
 
     /// What the controls of the bar and their tooltips depend on.
-    pub(super) fn bar_facts(&self) -> BarFacts {
+    pub(crate) fn bar_facts(&self) -> BarFacts {
         let st = self.controller.state();
         // While casting the bar shows the TV: its position, state and volume.
         let tv = self.cast_bar_overrides();
         let (cast_available, casting) = self.cast_bar_flags();
         let has_subtitles = !self.tracks_of(TrackKind::Subtitle).is_empty();
+        let can_generate_subtitles = self.can_generate_subtitles();
         let gear_open = self.gear_showing();
         let image_info_open = self.image_info_showing();
         let image_zoomed = self.image_view_state().is_some_and(|v| !v.fit);
@@ -43,6 +44,7 @@ impl Inner {
             has_next: self.can_step_file(true),
             has_subtitles,
             subtitles_on: st.subtitle_track.is_some(),
+            can_generate_subtitles,
             image_zoomed,
             can_slideshow: s.folder.is_some_and(|(_, count)| count > 1),
             slideshow: st.slideshow,

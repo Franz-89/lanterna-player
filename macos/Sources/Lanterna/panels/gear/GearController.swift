@@ -41,6 +41,7 @@ final class GearController: NSObject {
         var subtitle: Int64?
         var secondary: Int64?
         var original: Int64?
+        var speech: SpeechMenuState
         var chapter: UInt32?
         var sleep: SleepMenuState
         var casting: Bool
@@ -66,15 +67,16 @@ final class GearController: NSObject {
 
     // MARK: Opening and closing
 
-    func toggle(byKeyboard: Bool) {
-        if isOpen { close() } else { open(byKeyboard: byKeyboard) }
+    func toggle(page: GearPage = .root, byKeyboard: Bool) {
+        if isOpen { close() } else { open(page: page, byKeyboard: byKeyboard) }
     }
 
-    func open(byKeyboard: Bool) {
+    func open(page: GearPage = .root, byKeyboard: Bool) {
         guard !isOpen, let host, let source = source(), loadID() != nil else { return }
         let state = source.state()
         var model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
         model.width = width(in: host)
+        if page != .root { model.openSubpanel(page, state) }
         status = makeStatus(state)
         lastRead = CACurrentMediaTime()
         if let panel {
@@ -109,7 +111,7 @@ final class GearController: NSObject {
     private func makeStatus(_ s: MenuState) -> Status {
         Status(
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
-            original: s.secondary.original, chapter: s.chapterCurrent, sleep: s.sleep, casting: s.cast.casting,
+            original: s.secondary.original, speech: s.speech, chapter: s.chapterCurrent, sleep: s.sleep, casting: s.cast.casting,
             tracks: s.audio.map(\.id) + s.subtitles.map(\.id), rotation: s.rotation, projection: s.projection,
             slideshowInterval: s.slideshowIntervalSecs, modelLayers: s.model?.layers ?? [], loading: s.loading)
     }

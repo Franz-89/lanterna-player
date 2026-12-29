@@ -2,6 +2,8 @@
 
 use crate::app::App;
 use crate::controls::osd::Osd;
+use crate::draw::widgets::WidgetId;
+use crate::panels::gear::gear_panel::GearPage;
 use crate::strings::Key;
 use lanterna_core::media::tracks::{next_track_id, pick_toggle_subtitles};
 use lanterna_core::{Track, TrackKind};
@@ -71,7 +73,15 @@ impl App {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if subs.is_empty() {
-            self.osd(Key::NoSubtitles);
+            // The button works without a track only when subtitles can be generated.
+            let offers = self
+                .bar_facts(&self.playback_view())
+                .enabled(WidgetId::Subtitles);
+            if offers && !self.win.is_pip() {
+                self.toggle_gear(GearPage::Subtitles, self.focus == Some(WidgetId::Subtitles));
+            } else {
+                self.osd(Key::NoSubtitles);
+            }
             return;
         }
         let ids: Vec<i64> = subs.iter().map(|t| t.id).collect();

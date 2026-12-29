@@ -58,6 +58,11 @@ impl SpeechUi {
         self.driver.runner()
     }
 
+    /// Subtitles can be generated for the open file.
+    pub(crate) fn can_generate(&self) -> bool {
+        self.controller.can_generate()
+    }
+
     /// The models are being deleted.
     pub(crate) fn deleting(&self) -> bool {
         self.controller.deleting()
@@ -199,6 +204,8 @@ impl App {
                 self.transcript_event(event);
             }
         }
+        // The bar offers the generation and its panel shows the percentage, also while the video is paused.
+        self.sync_bar();
     }
 
     /// The window is closing: nothing may keep running.
@@ -319,7 +326,7 @@ impl App {
         SpeechMenu {
             run,
             language: self.settings.speech_language.clone(),
-            can_generate: self.speech.controller.can_generate(),
+            can_generate: self.speech.can_generate(),
         }
     }
 

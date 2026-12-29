@@ -24,6 +24,8 @@ struct BarModel: Equatable {
     /// The file has subtitle tracks.
     var hasSubtitles = false
     var subtitlesOn = false
+    /// The file has no subtitle tracks and they can be generated: the button leads there.
+    var canGenerateSubtitles = false
     /// The gear panel is open (the gear is turned).
     var gearOpen = false
     /// The transcript panel is open under the compact player.
@@ -59,7 +61,8 @@ struct BarModel: Equatable {
         BarFacts(
             hasMedia: hasMedia, loading: loading, profile: profile, is360: is360, hasDuration: duration > 0, paused: paused,
             ended: ended, muted: muted, hasPrevious: hasPrevious, hasNext: hasNext, hasSubtitles: hasSubtitles,
-            subtitlesOn: subtitlesOn, imageZoomed: zoomed, canSlideshow: canSlideshow, slideshow: slideshowOn,
+            subtitlesOn: subtitlesOn, canGenerateSubtitles: canGenerateSubtitles, imageZoomed: zoomed,
+            canSlideshow: canSlideshow, slideshow: slideshowOn,
             canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, editOpen: editOpen, model: modelView,
             gearOpen: gearOpen, castAvailable: castAvailable, casting: casting, transcriptOpen: transcriptOpen,
             fullscreen: fullscreen, showRemaining: showRemaining)
