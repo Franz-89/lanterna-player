@@ -29,10 +29,10 @@ use crate::media::profile::{Artwork, MediaProfile};
 use crate::media::tracks::TrackKind;
 use crate::media::{address, formats, split};
 use crate::model3d;
-use crate::video360::dji;
+use crate::video360::alignment;
 use crate::video360::gopro;
 use crate::video360::insta360::open::mpv_quote;
-use crate::video360::insta360::{self, Layout, TrailerInfo};
+use crate::video360::insta360::{self, Layout};
 use crate::video360::projection::{DualFisheye, FisheyeLens};
 
 /// Width/granularity of a cached thumbnail in seconds.
@@ -799,17 +799,7 @@ fn insta360_filter(path: &Path) -> Option<String> {
     }
     let info = insta360::inspect(path)?;
     let track = info.video_tracks.first()?;
-    let lenses = match info.trailer {
-        Some(TrailerInfo {
-            model,
-            calibration: Some(cal),
-            ..
-        }) => DualFisheye::from_calibration(model.as_deref(), &cal),
-        _ => dji::read_calibration(path).map_or_else(
-            || DualFisheye::nominal(200.0),
-            |c| DualFisheye::from_dji(&c),
-        ),
-    };
+    let lenses = alignment::video_lenses(path, info.trailer.as_ref());
     // A `_10_` file shows lens 2 on its own; a file with a track per lens shows the front lens; everything
     // else starts with lens 1.
     let lens = match info.layout {

@@ -17,7 +17,7 @@
 //! walked backwards from the footer. Record id 1 is the metadata, a protobuf message
 //! (format 1) with string fields 1 = serial number, 2 = camera type ("Insta360 X3"),
 //! 3 = firmware, 5 = text calibration (see [`parse_calibration`]), 26 = file group info
-//! (`type`, `index`, `identify`), 47 = `fov_type`, 54 = `offset_v3` unified-camera-model
+//! (`type`, `index`, `identify`), 27 = `window_crop_info`, 47 = `fov_type`, 54 = `offset_v3` unified-camera-model
 //! calibration (see [`parse_offset_v3`]), 57 = `focus_sensor`, 58 = `expect_output_type`;
 //! record id 3 holds the motion sensor.
 //!
@@ -112,6 +112,15 @@ pub struct FileGroupInfo {
     pub identify: Option<String>,
 }
 
+/// Sensor window dimensions in pixels (`window_crop_info`, metadata field 27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowCrop {
+    pub source_width: u32,
+    pub source_height: u32,
+    pub cropped_width: u32,
+    pub cropped_height: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrailerInfo {
     pub model: Option<String>,
@@ -120,6 +129,8 @@ pub struct TrailerInfo {
     pub offset_v3: Option<OffsetV3Calibration>,
     /// Multi-part / paired recording grouping (`file_group_info`, metadata field 26).
     pub file_group: Option<FileGroupInfo>,
+    /// Full and cropped sensor dimensions (`window_crop_info`, metadata field 27).
+    pub window_crop: Option<WindowCrop>,
     /// Lens field-of-view mode (`fov_type`, metadata field 47).
     pub fov_type: Option<u32>,
     /// Active sensor selection (`focusSensor`, metadata field 57: 1 = front, 2 = rear, 3 = all).

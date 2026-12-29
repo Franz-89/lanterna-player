@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::video360::insta360::tests::{X3, metadata, record, with_trailer};
-use std::path::PathBuf;
+use crate::video360::test_support::{jpeg, write_test_file as file};
 
 const GPANO: &str = "http://ns.google.com/photos/1.0/panorama/";
 
@@ -292,30 +292,6 @@ fn a_pose_is_a_rotation_and_a_level_camera_has_none() {
 
 // ---- files ---------------------------------------------------------------------------------
 
-/// The start of a JPEG file: an optional XMP segment, a frame header of `size` and a scan.
-fn jpeg(size: (u16, u16), xmp: Option<&str>) -> Vec<u8> {
-    let mut b = vec![0xFF, 0xD8];
-    if let Some(xmp) = xmp {
-        let payload = [&b"http://ns.adobe.com/xap/1.0/\0"[..], xmp.as_bytes()].concat();
-        b.extend_from_slice(&[0xFF, 0xE1]);
-        b.extend_from_slice(&(payload.len() as u16 + 2).to_be_bytes());
-        b.extend_from_slice(&payload);
-    }
-    // SOF0: length 11, 8 bits, height, width, one component.
-    b.extend_from_slice(&[0xFF, 0xC0, 0, 11, 8]);
-    b.extend_from_slice(&size.1.to_be_bytes());
-    b.extend_from_slice(&size.0.to_be_bytes());
-    b.extend_from_slice(&[1, 1, 0x11, 0]);
-    b.extend_from_slice(&[0xFF, 0xDA, 0, 4, 0, 0, 0x12, 0x34, 0xFF, 0xD9]);
-    b
-}
-
-fn file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
-    let path = dir.path().join(name);
-    std::fs::write(&path, bytes).unwrap();
-    path
-}
-
 #[test]
 fn a_jpeg_with_panorama_metadata_is_detected_from_its_xmp() {
     let dir = tempfile::tempdir().unwrap();
@@ -368,51 +344,13 @@ fn only_pictures_that_can_hold_xmp_are_looked_at() {
 }
 
 /// A photo of the camera: two circles in a JPEG, ending with the camera's trailer.
-fn insp(size: (u16, u16), xmp: Option<&str>, trailer: bool) -> Vec<u8> {
+pub(crate) fn insp(size: (u16, u16), xmp: Option<&str>, trailer: bool) -> Vec<u8> {
     let picture = jpeg(size, xmp);
     if trailer {
         with_trailer(&picture, &[record(1, 1, &metadata("Insta360 X3", X3))], 3)
     } else {
         picture
     }
-}
-
-#[test]
-fn an_insp_photo_is_two_fisheye_circles_with_the_calibration_of_its_trailer() {
-    let dir = tempfile::tempdir().unwrap();
-    let calibration = insta360::parse_calibration(X3).expect("calibration");
-    let expected = DualFisheye::from_calibration(Some("Insta360 X3"), &calibration);
-    for name in ["IMG_1.insp", "IMG_2.INSP"] {
-        let p = detect(&file(&dir, name, &insp((11904, 5952), None, true))).expect(name);
-        assert_eq!(p.kind, ProjectionKind::DualFisheye);
-        assert_eq!(p.source, ProjectionSource::Metadata);
-        assert_eq!(p.lenses, Some(expected));
-        assert!(p.covers_sphere() && p.is_360());
-    }
-    // Without a trailer the nominal lenses; a shape near 2:1 is enough.
-    let bare = detect(&file(&dir, "bare.insp", &insp((3840, 1920), None, false))).unwrap();
-    assert_eq!(bare.lenses, Some(DualFisheye::nominal(200.0)));
-    assert!(detect(&file(&dir, "near.insp", &insp((3900, 1920), None, false))).is_some());
-    // Not shaped like two circles side by side: not shown as a sphere.
-    assert_eq!(
-        detect(&file(&dir, "square.insp", &insp((3000, 3000), None, true))),
-        None
-    );
-    assert_eq!(
-        detect(&file(&dir, "tall.insp", &insp((1920, 3840), None, true))),
-        None
-    );
-    // A damaged file, a missing one.
-    assert_eq!(
-        detect(&file(&dir, "damaged.insp", &[0xFF, 0xD8, 0xFF])),
-        None
-    );
-    assert_eq!(detect(&dir.path().join("missing.insp")), None);
-    // The same photo under another name is an ordinary picture.
-    assert_eq!(
-        detect(&file(&dir, "IMG_1.jpg", &insp((11904, 5952), None, true))),
-        None
-    );
 }
 
 #[test]

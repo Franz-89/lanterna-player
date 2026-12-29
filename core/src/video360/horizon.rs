@@ -335,7 +335,7 @@ fn grid_index_at_or_before(first: f64, t: f64, n: usize) -> Option<usize> {
 /// How far the gyroscope-carried estimate strays from the accelerometer over a whole recording:
 /// the RMS angle (degrees), weighted as the filter weighs the accelerometer, of one forward pass.
 /// A gyroscope read with the wrong axes or scale strays further: this is the fit that proves a
-/// camera's gyroscope mapping on real footage (see `projection::IMU_AXES`).
+/// camera's gyroscope mapping on real footage (see the alignment camera table).
 #[cfg(test)]
 pub(crate) fn gyro_fit_residual(samples: &[ImuSample]) -> f64 {
     let dirs = smoothed_directions(samples);
