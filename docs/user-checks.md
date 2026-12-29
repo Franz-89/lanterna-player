@@ -82,6 +82,7 @@ Tried in a release build driven by UI Automation and posted messages, without a 
 - [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
 - [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
 - [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player). (done: MP4 without loss, an AVI to MP4, WebM, GIF, an HDR clip to MP4 at Small and to GIF, reopened in Lanterna; open: a phone clip, MKV, HDR and brightness on an HDR screen)
+- [ ] 360 camera files: add a folder with a recording of an Insta360 (both `.insv` files and its `LRV_`) and an `.insp`. The recording is one entry. Convert to MP4 and JPG, then open the new files in Lanterna: they open in the 360 view, with a level horizon and no step where the two lenses meet, and the video has its sound in time.
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 

@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::Arc;
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use super::{
     WORDLESS, pdeathsig, spawn_adopted,
 };
 use crate::common::priority;
+use crate::common::util::lock;
 
 /// What every run starts with: never read the keyboard, say only errors on stderr, report progress
 /// on stdout, write over the output.
@@ -449,12 +450,129 @@ pub(crate) fn run_progress_seen(
         Ending::KILL,
         program,
         args,
-        input,
+        (!input.is_empty()).then(|| parts(input)),
         stall,
         cancel,
         on_picture,
         on_time,
     )
+}
+
+/// What writes the standard input of a run, for an argument `pipe:0`.
+pub(crate) struct Feed {
+    /// Runs on a thread of its own, and ends once a write fails: `ffmpeg` has ended.
+    pub write: Box<dyn FnOnce(ChildStdin) + Send>,
+    /// Ends what `write` waits for. Called once the run is over, before `write` is waited for.
+    pub stop: Box<dyn FnOnce()>,
+}
+
+fn parts(input: &[Arc<[u8]>]) -> Feed {
+    let input = input.to_vec();
+    Feed {
+        // It fails only when ffmpeg has ended, which says why itself.
+        write: Box::new(move |mut stdin| {
+            let _ = input.iter().try_for_each(|part| stdin.write_all(part));
+        }),
+        stop: Box::new(|| {}),
+    }
+}
+
+/// Like [`run_progress_seen`], with a standard input that `feed` writes as the run goes.
+pub(crate) fn run_progress_feeding(
+    program: &Path,
+    args: &[OsString],
+    feed: Feed,
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<Ended, String> {
+    let on_picture = |_: f64| Some(stall);
+    run_ended_by(
+        Ending::KILL,
+        program,
+        args,
+        Some(feed),
+        stall,
+        cancel,
+        &on_picture,
+        on_time,
+    )
+}
+
+/// A run of ffmpeg that writes its output to a pipe, for another run to be fed with. It is ended
+/// with its owner.
+pub(crate) struct Source {
+    child: Arc<Mutex<Reaped>>,
+    errors: thread::JoinHandle<(Vec<u8>, Ended)>,
+    args: Vec<OsString>,
+}
+
+/// Starts `args`, which write to `pipe:1`, and gives what comes out of it.
+pub(crate) fn spawn_source(
+    program: &Path,
+    args: Vec<OsString>,
+) -> Result<(Source, ChildStdout), String> {
+    let mut cmd = Command::new(program);
+    cmd.args(["-nostdin", "-hide_banner", "-v", "error"])
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    pdeathsig::die_with_parent(&mut cmd);
+    priority::lower_child(&mut cmd);
+    let child =
+        spawn_adopted(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+    let mut child = Reaped::new(child, Ending::KILL);
+    let out = child.child().stdout.take().ok_or("no stdout")?;
+    let err = child.child().stderr.take().ok_or("no stderr")?;
+    let source = Source {
+        child: Arc::new(Mutex::new(child)),
+        errors: thread::spawn(move || read_tail(err, STDERR_LIMIT)),
+        args,
+    };
+    Ok((source, out))
+}
+
+impl Source {
+    /// Kills the run from another thread.
+    pub fn killer(&self) -> impl FnOnce() + use<> {
+        let child = Arc::clone(&self.child);
+        move || {
+            let _ = lock(&child).child().kill();
+        }
+    }
+
+    /// Waits for the run, whose output has been read or let go. The error is as that of
+    /// [`run_progress_seen`].
+    pub fn finish(self) -> Result<(), String> {
+        let status = loop {
+            let ended = lock(&self.child).child().try_wait();
+            match ended.map_err(|e| e.to_string())? {
+                Some(status) => break status,
+                None => thread::sleep(Duration::from_millis(1)),
+            }
+        };
+        let (stderr, _) = self.errors.join().unwrap_or_default();
+        if !status.success() {
+            log::warn!(
+                "ffmpeg failed ({status:?}): {:?}\n{}",
+                self.args,
+                logged(&stderr)
+            );
+        }
+        if let Some(reason) = read_error(&stderr, &self.args) {
+            return Err(format!("{UNREADABLE}{reason}"));
+        }
+        if status.success() {
+            return Ok(());
+        }
+        let line = last_line(&stderr);
+        Err(if line.is_empty() {
+            format!("{WORDLESS}{status})")
+        } else {
+            line
+        })
+    }
 }
 
 /// Like [`run_progress`], and the parts of `input`, when there are some, are written one after
@@ -484,7 +602,7 @@ fn run_ended_by(
     ending: Ending,
     program: &Path,
     args: &[OsString],
-    input: &[Arc<[u8]>],
+    feed: Option<Feed>,
     stall: Duration,
     cancel: &AtomicBool,
     on_picture: &dyn Fn(f64) -> Option<Duration>,
@@ -496,9 +614,9 @@ fn run_ended_by(
     let mut cmd = Command::new(program);
     cmd.args(LEADING)
         .args(args)
-        .stdin(match input {
-            [] => Stdio::null(),
-            _ => Stdio::piped(),
+        .stdin(match feed {
+            None => Stdio::null(),
+            Some(_) => Stdio::piped(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -511,10 +629,9 @@ fn run_ended_by(
     let out = child.child().stdout.take().ok_or("no stdout")?;
     let err = child.child().stderr.take().ok_or("no stderr")?;
     // On a thread: ffmpeg may not take it all before it has something to say.
-    let feeding = child.child().stdin.take().map(|mut stdin| {
-        let input = input.to_vec();
-        // It fails only when ffmpeg has ended, which says why itself.
-        thread::spawn(move || input.iter().try_for_each(|part| stdin.write_all(part)))
+    let feeding = feed.and_then(|Feed { write, stop }| {
+        let stdin = child.child().stdin.take()?;
+        Some((thread::spawn(move || write(stdin)), stop))
     });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
@@ -533,7 +650,12 @@ fn run_ended_by(
     );
     // Ends what `watch` left running, so that the pipes close. The threads of one that does not end go
     // on for as long as it does.
-    if !child.end() {
+    let ended = child.end();
+    let feeding = feeding.map(|(thread, stop)| {
+        stop();
+        thread
+    });
+    if !ended {
         return Err(match status {
             Err(error) if error != STALLED => error,
             _ => STUCK.into(),

@@ -3,7 +3,7 @@
 use super::audio::{UNHELD, is_alac, loses_tags, no_decoder, sound_args};
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::{Colour, Cover, DolbyVision, MediaFacts, is_lossless};
+use super::read::{Camera, Colour, Cover, DolbyVision, MediaFacts, is_lossless};
 use super::{Capabilities, Choice, Format, Kind, Quality, Refusal, Size};
 use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
 use crate::common::util::stretched;
@@ -16,6 +16,7 @@ mod subtitles;
 #[cfg(test)]
 mod tests;
 pub(super) mod tonemap;
+pub(super) mod unrolling;
 
 pub(super) mod quality;
 
@@ -25,6 +26,7 @@ pub(crate) use subtitles::SubtitleAction;
 #[cfg(test)]
 use subtitles::SubtitleTo;
 use subtitles::subtitles;
+use unrolling::Unroll;
 
 /// Extensions of the originals of 360° cameras, which hold two lenses side by side or apart.
 const CAMERA_360: [&str; 3] = ["insv", "osv", "360"];
@@ -82,6 +84,8 @@ pub(crate) struct VideoPlan {
     pub more_pictures: Vec<Picture>,
     /// The cover, when it is kept: Matroska takes it as an attachment, the others as a stream.
     pub cover: Option<Picture>,
+    /// The picture is made of the two lenses of a 360° camera, by runs of their own.
+    pub unroll: Option<Unroll>,
     /// The decoder of the card is left alone, as it has hung.
     pub spares_decoder: bool,
     /// What is done when the muxer refuses this plan: encoding what it copies, and after that, or
@@ -277,8 +281,32 @@ pub(crate) fn plan_video(
 ) -> Plan {
     match choice.format {
         Format::Gif => gif::plan(facts, choice.size_for(Kind::Video), caps),
+        _ if facts.video_facts.camera.is_some() => {
+            plan_camera(facts, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY)
+        }
         _ if stays(facts, choice, caps, encoders) => Plan::Skip(Skip::SameFormat),
         _ => plan_on(facts, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY),
+    }
+}
+
+/// The plan of an original of a 360° camera: that of the sphere made of its lenses.
+fn plan_camera(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    encoders: &EncoderCaps,
+    video_toolbox: bool,
+) -> Plan {
+    match &facts.video_facts.camera {
+        Some(Camera::OneLens) => Plan::Refuse(Refusal::MissingLens),
+        Some(Camera::Unfit) => Plan::Refuse(Refusal::Unreadable(
+            "the two lens pictures do not fit together".into(),
+        )),
+        Some(Camera::Lenses(lenses)) => {
+            let sphere = unrolling::unrolled(facts, lenses);
+            plan_on(&sphere, choice, caps, encoders, video_toolbox)
+        }
+        None => plan_on(facts, choice, caps, encoders, video_toolbox),
     }
 }
 
@@ -396,7 +424,11 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
     let copy = keep.copies;
     let format = choice.format;
     let extension = facts.video_facts.extension.as_str();
-    if CAMERA_360.contains(&extension) {
+    let camera = match &facts.video_facts.camera {
+        Some(Camera::Lenses(lenses)) => Some(lenses),
+        _ => None,
+    };
+    if camera.is_none() && CAMERA_360.contains(&extension) {
         return Plan::Refuse(Refusal::Camera360);
     }
     let not_offered = Plan::Refuse(Refusal::NotOffered(format));
@@ -434,6 +466,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
             // wrong colours.
             let unreadable_copy = format == Format::Mov && no_base(facts.video_facts.dolby_vision);
             if copy
+                && camera.is_none()
                 && choice.quality == Quality::High
                 && !smaller
                 && !facts.video_facts.copy_shows_more(stream, format)
@@ -488,13 +521,19 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                     Encoder::Hardware(_) => None,
                 };
                 let told = told(chosen.encoder, picture.fps, facts.video_facts.counted_fps);
-                Some(VideoAction::Encode(VideoEncode {
+                let mut encode = VideoEncode {
                     hdr: range,
                     colour: colour_of(facts, range),
                     threads,
                     told,
                     ..encode(facts, picture, stream, cut, scale, chosen, choice.quality)
-                }))
+                };
+                if camera.is_some() {
+                    // The frames pass through core, which keeps nothing a file says of them.
+                    encode.colour = facts.video_facts.colour;
+                    encode.deinterlace = Deinterlace::No;
+                }
+                Some(VideoAction::Encode(encode))
             }
         }
     };
@@ -632,6 +671,9 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
             data: telemetry,
             cover,
             more_pictures,
+            unroll: camera
+                .zip(facts.media.video.as_ref())
+                .map(|(lenses, picture)| Unroll::new(lenses, picture.bit_depth > 8, picture.fps)),
             spares_decoder: false,
             retry: None,
             without_card: None,

@@ -25,6 +25,7 @@ use super::video::args::{args, decodes_on_card};
 use super::video::gif::{self, Gif};
 use super::video::quality::Encoder;
 use super::video::tonemap::Tone;
+use super::video::unrolling::{Unroll, Unrolling};
 use super::video::{VideoEncode, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
@@ -444,6 +445,10 @@ impl Ffmpeg {
             .iter()
             .map(|(file, mime)| (file.path.as_str(), *mime))
             .collect();
+        let unrolling = match &plan.unroll {
+            Some(unroll) => Some(Unrolling::of(unroll, source, cancel)?),
+            None => None,
+        };
         let mut decoding = false;
         let ended = without_the_card_if_it_fails(decodes_on_card(plan), |on_card| {
             decoding = on_card;
@@ -452,15 +457,18 @@ impl Ffmpeg {
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
             line.push(file_arg(output));
-            (self.run)(
-                program,
-                &line,
-                &[],
-                STALL,
-                cancel,
-                &|_| Some(STALL),
-                on_time,
-            )
+            match &unrolling {
+                Some(unrolling) => unrolling.run(program, &line, STALL, cancel, on_time),
+                None => (self.run)(
+                    program,
+                    &line,
+                    &[],
+                    STALL,
+                    cancel,
+                    &|_| Some(STALL),
+                    on_time,
+                ),
+            }
         })
         .map_err(|error| match error.as_str() {
             STALLED => Unmade::Hung { decoding },
@@ -957,7 +965,7 @@ impl Job {
 fn need_of(work: &Work) -> Need {
     let (memory, above_1080p) = match &work.task {
         Task::Video(plan) => (
-            Some(0),
+            Some(plan.unroll.as_ref().map_or(0, Unroll::memory)),
             plan.encoded().is_some_and(VideoEncode::above_1080p),
         ),
         Task::Gif(gif) => (Some(gif.memory), gif.above_1080p()),

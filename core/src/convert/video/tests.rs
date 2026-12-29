@@ -4,7 +4,9 @@ use super::*;
 use crate::cast::media::SubCodec;
 use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
 use crate::convert::plan::plan_media;
-use crate::convert::read::{AudioFacts, Cover, DolbyVision, Reader, VideoFacts};
+use crate::convert::read::{
+    AudioFacts, Camera, Cover, DolbyVision, Lenses, Lie, Reader, VideoFacts,
+};
 use crate::convert::{Capabilities, Failure, Quality, Size, libmpv, paths};
 use crate::engine::mpv::MpvLib;
 use crate::media::encoders::{Host, HwSupport};
@@ -1711,5 +1713,50 @@ fn a_picture_of_no_known_size_is_as_before() {
         );
         let refused = sized(&facts, Format::Mp4, Quality::Medium, size, &AMF);
         assert!(matches!(refused, Plan::Refuse(Refusal::Unreadable(_))));
+    }
+}
+
+#[test]
+fn a_camera_original_is_always_encoded_as_a_sphere_of_both_lenses() {
+    let mut camera = of_codec(VideoCodec::H264);
+    camera.video_facts.extension = "insv".into();
+    camera.video_facts.other_videos = 1;
+    // The text track some cameras write.
+    add_subtitles(&mut camera, SubCodec::MovText);
+    camera.video_facts.camera = Some(Camera::Lenses(Lenses {
+        lie: Lie::Tracks,
+        size: (2880, 2880),
+        bytes: 2 * camera.bytes,
+        bitrate: Some(90_000_000),
+    }));
+    for format in [Format::Mp4, Format::Mkv, Format::Mov] {
+        let work = work(&camera, format, Quality::High, &AMF);
+        let plan = streams(&work);
+        let encode = plan.encoded().expect("encoded");
+        assert_eq!((encode.width, encode.height), (5760, 2880));
+        assert_eq!(encode.source_bitrate, Some(90_000_000));
+        assert_eq!(plan.spherical, format != Format::Mov);
+        assert!(plan.unroll.is_some());
+        assert!(!args::decodes_on_card(plan));
+        assert_eq!(work.lost.contains(&Loss::Spherical), format == Format::Mov);
+        assert!(!work.lost.contains(&Loss::OtherVideos));
+        assert!(plan.subtitles.is_empty() && !work.lost.contains(&Loss::Subtitles));
+    }
+    for (found, refused) in [
+        (Camera::OneLens, Refusal::MissingLens),
+        (
+            Camera::Unfit,
+            Refusal::Unreadable("the two lens pictures do not fit together".into()),
+        ),
+    ] {
+        camera.video_facts.camera = Some(found);
+        assert_eq!(
+            plan(&camera, Format::Mp4, Quality::High, &AMF),
+            Plan::Refuse(refused)
+        );
+        assert_eq!(
+            plan(&camera, Format::Gif, Quality::High, &AMF),
+            Plan::Refuse(Refusal::Camera360)
+        );
     }
 }

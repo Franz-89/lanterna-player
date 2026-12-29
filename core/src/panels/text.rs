@@ -35,6 +35,7 @@ pub fn failure_id(failure: &Failure) -> &'static str {
             Refusal::Hdr => "convert_hdr_refused",
             Refusal::DolbyVisionOnly => "convert_dolby_refused",
             Refusal::Camera360 => "convert_camera_360",
+            Refusal::MissingLens => "convert_missing_lens",
             Refusal::TooLongForGif => "convert_gif_too_long",
             Refusal::Colours => "convert_colours_refused",
             // Only where the build lacks the encoder or the muxer, and then the format is not
@@ -149,6 +150,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_lost_tags",
         "convert_lost_transparency",
         "convert_medium",
+        "convert_missing_lens",
         "convert_more",
         "convert_no_hardware",
         "convert_no_memory",

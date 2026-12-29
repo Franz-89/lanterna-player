@@ -457,7 +457,7 @@ fn a_run_that_does_not_end_is_left_behind() {
                 NOT_KILLED,
                 &ffmpeg,
                 &a,
-                &[],
+                None,
                 stall,
                 &cancel,
                 &|_| None,

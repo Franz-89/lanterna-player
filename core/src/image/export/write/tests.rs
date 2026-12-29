@@ -105,6 +105,7 @@ fn picture_of(width: u32, height: u32, channels: usize, samples: Samples) -> Pic
         profile: Profile::None,
         exif: None,
         xmp: None,
+        unrolled: false,
         extras: Extras::default(),
         format: ImageFormat::Png,
         lost: Vec::new(),

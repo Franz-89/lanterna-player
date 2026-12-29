@@ -1,7 +1,7 @@
 //! What a session does on other threads: the folders it lists and resolves and the headers it
 //! reads, and the inbox they leave their results in.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -24,6 +24,7 @@ use crate::image::export::picture_facts;
 use crate::image::{clip_belongs_to, photos_beside};
 use crate::media::encoders::EncoderCaps;
 use crate::media::formats::is_accepted_media_file;
+use crate::video360::insta360;
 
 /// What the session shares with its threads.
 pub(super) struct Shared {
@@ -326,12 +327,26 @@ pub fn folder_files(dir: &Path, kinds: &[Kind]) -> io::Result<Vec<(PathBuf, Kind
         .filter_map(|entry| {
             let path = entry.path();
             let kind = convertible(&path)?;
-            (path.is_file() && is_accepted_media_file(&path)).then_some((path, kind))
+            // The two files of a camera's pair are one entry, the first one.
+            let listed = path.is_file()
+                && is_accepted_media_file(&path)
+                && insta360::primary_of(&path) == path;
+            listed.then_some((path, kind))
         })
         .collect();
     if files.iter().any(|(_, kind)| kinds.contains(kind)) {
         files.retain(|(_, kind)| kinds.contains(kind));
     }
+    // The small copy a 360 camera makes of a recording is left out beside the recording.
+    let names: HashSet<OsString> = files
+        .iter()
+        .filter_map(|(path, _)| Some(path.file_name()?.to_ascii_lowercase()))
+        .collect();
+    files.retain(|(path, _)| {
+        !insta360::lrv_original_of(path)
+            .and_then(|original| Some(original.file_name()?.to_ascii_lowercase()))
+            .is_some_and(|original| names.contains(&original))
+    });
     // The clip of a Live Photo goes with its photo, which says it is left behind: it is left out
     // only when the photo is listed too.
     let mut photos: HashMap<OsString, Vec<PathBuf>> = HashMap::new();

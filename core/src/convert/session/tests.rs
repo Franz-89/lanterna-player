@@ -367,6 +367,32 @@ fn addresses_models_and_subtitles_are_refused() {
 }
 
 #[test]
+fn a_folder_leaves_out_the_preview_beside_its_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [
+        "VID_20990101_000000_00_001.insv",
+        "VID_20990101_000000_10_001.insv",
+        "LRV_20990101_000000_11_001.insv",
+        "LRV_20990101_000000_11_002.lrv",
+    ] {
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+    }
+    let mut listed: Vec<_> = folder_files(dir.path(), &[])
+        .unwrap()
+        .into_iter()
+        .map(|(path, _)| path.file_name().unwrap().to_owned())
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            "LRV_20990101_000000_11_002.lrv",
+            "VID_20990101_000000_00_001.insv"
+        ]
+    );
+}
+
+#[test]
 fn a_folder_adds_only_the_kinds_in_the_list() {
     let mut bench = Bench::ready(None);
     let first = bench.files(&["a.m4a"]);

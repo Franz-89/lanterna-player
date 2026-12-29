@@ -21,6 +21,7 @@ mod heif_files;
 #[allow(dead_code, clippy::duplicate_mod)]
 pub(super) mod icc;
 mod sizes;
+mod spherical;
 mod tiff;
 
 use heif_files::{Codec, Turned, heif};

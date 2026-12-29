@@ -67,6 +67,25 @@ fn a_jpg_is_skipped_at_high_and_made_again_at_small() {
 }
 
 #[test]
+fn a_photo_of_two_lenses_is_never_in_the_format_already() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = facts_of(dir.path(), "a.jpg", false);
+    let lenses = PictureFacts {
+        unrolled: true,
+        size: Some((6080, 3040)),
+        ..plain
+    };
+    let Plan::Work(jpg) = planned(&lenses, Format::Jpg, Quality::High) else {
+        panic!("not planned");
+    };
+    assert!(!jpg.lost.contains(&Loss::Spherical));
+    let Plan::Work(bmp) = planned(&lenses, Format::Bmp, Quality::High) else {
+        panic!("not planned");
+    };
+    assert!(bmp.lost.contains(&Loss::Spherical));
+}
+
+#[test]
 fn the_plan_says_what_is_lost_and_what_it_takes() {
     let dir = tempfile::tempdir().unwrap();
     let png = facts_of(dir.path(), "a.png", true);

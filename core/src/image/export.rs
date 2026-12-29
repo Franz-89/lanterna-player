@@ -6,6 +6,8 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use crate::convert::Refusal;
+use crate::video360::projection;
+use crate::video360::unroll::Unroller;
 
 use super::convert;
 use super::format::ImageFormat;
@@ -42,6 +44,9 @@ pub struct PictureFacts {
     pub sixteen: bool,
     /// Pictures of an animation, at least 2 for one whose count is not known; 1 for a still.
     pub frames: u32,
+    /// The picture holds the two lenses of a 360 camera, which a new file joins into a sphere: `size`
+    /// is that of the sphere.
+    pub unrolled: bool,
     /// What a new file will not have, as far as the headers tell.
     pub lost: Vec<Dropped>,
     /// The metadata a new file can take, as far as the headers tell.
@@ -78,6 +83,11 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
     if !upright && swaps_sides(looked.facts.sniffed.orientation) {
         header.size = header.size.map(|(w, h)| (h, w));
     }
+    let unrolled = projection::detect_with_meta(path, &looked.facts.meta)
+        .is_some_and(|found| found.lenses.is_some());
+    if unrolled {
+        header.size = header.size.map(Unroller::size_for);
+    }
     let frames = frames(path, &looked.facts);
     // The decisions of a save, on what the headers give: the same as [`Picture::lost`].
     let (exif, text_lost) = light_exif(path, &looked.facts);
@@ -87,13 +97,21 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
     }
     let size = header.size.unwrap_or((1, 1));
     let same_geometry = looked.facts.sniffed.orientation == 1;
-    let Carried { dropped, exif, xmp } = carry(
+    let Carried {
+        mut dropped,
+        exif,
+        mut xmp,
+    } = carry(
         path,
         &looked.facts,
         OutputFormat::Png,
         (size, same_geometry),
         Found { exif, lost },
     );
+    // Another one takes its place, which says where the picture lies on the sphere.
+    if unrolled && xmp.take().is_some() && !dropped.contains(&Dropped::Xmp) {
+        dropped.push(Dropped::Xmp);
+    }
     let held = Held {
         exif: exif.map(|block| block.len()),
         xmp: xmp.map(|packet| packet.len()),
@@ -108,6 +126,7 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
         transparent: header.transparent,
         sixteen: header.sixteen,
         frames,
+        unrolled,
         lost: dropped,
         held,
         bytes,

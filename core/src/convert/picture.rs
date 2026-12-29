@@ -36,10 +36,11 @@ pub(crate) fn plan_picture(facts: &PictureFacts, choice: Choice, encoders: &Enco
     let smaller = facts.size.and_then(|size| asked.fit(size));
     // Not known, it may well have to be: that is settled once the picture is decoded.
     let may_shrink = smaller.is_some() || facts.size.is_none() && asked != Size::Original;
-    // Made again only to be smaller.
+    // Made again only to be smaller, or to join the two lenses of a camera.
     if format_of(facts.format) == Some(format)
         && (choice.quality == super::Quality::High || !format.has_quality(Kind::Picture))
         && !may_shrink
+        && !facts.unrolled
     {
         return Plan::Skip(Skip::SameFormat);
     }
@@ -123,6 +124,8 @@ fn memory(
         };
         (per_sample + if clear { 5 } else { 0 }) * depth
     };
+    // The picture of the two lenses, beside the sphere made of it.
+    let joining = if facts.unrolled { 2 * held } else { 0 };
     let (new_width, new_height) = smaller.unwrap_or((width, height));
     let new_pixels = u64::from(new_width) * u64::from(new_height);
     // The decoded picture stays until the smaller one is made of it, beside what the filter works
@@ -147,7 +150,7 @@ fn memory(
     };
     let base = if by_core { BUFFERS } else { MPV } + if svt { FFMPEG } else { 0 };
     let file = if webp { facts.bytes } else { 0 };
-    let peak = (pixels * reading)
+    let peak = (pixels * reading.max(joining))
         .max(shrinking)
         .max(new_pixels * (held + writing));
     Some(base + file + peak)

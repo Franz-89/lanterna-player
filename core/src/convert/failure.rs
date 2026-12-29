@@ -45,8 +45,10 @@ pub enum Refusal {
     Hdr,
     /// Dolby Vision with no base of normal colours: it can only be copied.
     DolbyVisionOnly,
-    /// An original of a 360° camera.
+    /// An original of a 360° camera that is not converted.
     Camera360,
+    /// Of a camera that writes a file for each lens, the other file is not there.
+    MissingLens,
     /// A GIF is made of a video of a minute at most, and this one is longer or does not say.
     TooLongForGif,
     /// The new file would be larger than its format can say.
