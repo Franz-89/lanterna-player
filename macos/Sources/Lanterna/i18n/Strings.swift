@@ -122,6 +122,8 @@ enum Strings {
     static var screenshot: String { text(.macScreenshot) }
     static var screenshotSaved: String { text(.screenshotSaved) }
     static var screenshotFailed: String { text(.screenshotFailed) }
+    static func macCliForeign(_ path: String) -> String { format(.macCliForeign, ["path": path]) }
+    static func macCliFailed(_ error: String) -> String { format(.macCliFailed, ["error": error]) }
     static func seekForward(_ secs: Int) -> String { format(.macSeekForward, ["secs": "\(secs)"]) }
     static func seekBack(_ secs: Int) -> String { format(.macSeekBack, ["secs": "\(secs)"]) }
     static func seekOffset(_ secs: Double) -> String { handOverTexts(); return seekOffsetText(secs: secs) }

@@ -19,6 +19,15 @@ fn only_the_installed_player_image_is_ours() {
         Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe.bak"),
         player
     ));
+    // The install's own command line, which has the player's name, is ours too.
+    let command = Path::new(r"c:\sandbox\programs\lanterna\bin\Lanterna.exe");
+    assert!(is_player_image(command, player));
+    assert!(is_command_image(command, player));
+    assert!(!is_command_image(player, player));
+    assert!(!is_player_image(
+        Path::new(r"C:\Other\bin\lanterna.exe"),
+        player
+    ));
     // The install's own ffmpeg.exe (casting) is ours; one from another folder is not.
     assert!(is_player_image(
         Path::new(r"c:\sandbox\programs\lanterna\FFmpeg.exe"),

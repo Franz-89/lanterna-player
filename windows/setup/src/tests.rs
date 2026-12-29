@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use windows::Win32::System::Registry::{REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE};
 
 use super::*;
 use crate::registry::Entry;
@@ -41,6 +42,9 @@ fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
     assert!(engine.paths().install_dir.exists());
     // The sandbox registry subtree must not outlive the test.
     engine.registry.clear_sandbox().unwrap();
+    // The installation moved the process into the sandbox, and Windows keeps the folder it is in.
+    std::env::set_current_dir(std::env::temp_dir()).unwrap();
+    fs::remove_dir_all(scratch.path()).unwrap();
 }
 
 #[test]
@@ -897,4 +901,170 @@ fn the_programs_do_not_need_the_visual_cpp_runtime() {
         .windows(library.len())
         .any(|bytes| bytes == library.as_bytes());
     assert!(!found, "this program needs {library}.dll");
+}
+
+#[test]
+fn the_command_folder_joins_the_user_path_without_touching_the_rest() {
+    let dir = Path::new(r"C:\Apps\Lanterna\bin");
+    let with = |current: &str| registry::path_with(current, dir);
+    assert_eq!(with("").as_deref(), Some(r"C:\Apps\Lanterna\bin"));
+    assert_eq!(
+        with(r"C:\one;C:\two").as_deref(),
+        Some(r"C:\one;C:\two;C:\Apps\Lanterna\bin")
+    );
+    // One that ends in a separator keeps ending in one.
+    assert_eq!(
+        with(r"C:\one;").as_deref(),
+        Some(r"C:\one;C:\Apps\Lanterna\bin;")
+    );
+    assert_eq!(
+        with(r"%USERPROFILE%\go\bin; C:\a b ;;C:\日本").as_deref(),
+        Some(r"%USERPROFILE%\go\bin; C:\a b ;;C:\日本;C:\Apps\Lanterna\bin")
+    );
+    for there in [
+        r"C:\Apps\Lanterna\bin",
+        r"c:\apps\LANTERNA\Bin",
+        r"C:\one;C:\Apps\Lanterna\bin\;C:\two",
+        r#""C:\Apps\Lanterna\bin""#,
+        "C:/Apps/Lanterna/bin",
+    ] {
+        assert_eq!(with(there), None, "{there}");
+    }
+    // A folder that cannot be one entry is not written as two.
+    assert_eq!(registry::path_with("", Path::new(r"C:\a;b\bin")), None);
+}
+
+#[test]
+fn only_the_command_folder_leaves_the_user_path() {
+    let dir = Path::new(r"C:\Apps\Lanterna\bin");
+    let without = |current: &str| registry::path_without(current, dir);
+    assert_eq!(without(""), None);
+    assert_eq!(without(r"C:\Apps\Lanterna;C:\Apps\Lanterna\binary"), None);
+    assert_eq!(without(r"C:\Apps\Lanterna\bin").as_deref(), Some(""));
+    assert_eq!(
+        without(r"%USERPROFILE%\x;c:\apps\lanterna\BIN\;;C:\two").as_deref(),
+        Some(r"%USERPROFILE%\x;;C:\two")
+    );
+    // Added and taken away again, a value is what it was, separators included.
+    for before in [
+        "",
+        ";",
+        r"C:\one",
+        r"C:\one;",
+        r"C:\one;;",
+        r";C:\one;;C:\two",
+    ] {
+        let added = registry::path_with(before, dir).unwrap();
+        assert_eq!(without(&added).as_deref(), Some(before), "{before}");
+    }
+}
+
+/// A sandbox with its engine, whose private registry is removed when it goes.
+struct PathSandbox {
+    engine: Engine,
+    root: Scratch,
+}
+
+impl PathSandbox {
+    fn new() -> Self {
+        let root = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-path-").unwrap();
+        let engine = Engine::for_environment(Some(root.path()), None).unwrap();
+        Self { engine, root }
+    }
+
+    fn command_dir(&self) -> String {
+        self.engine
+            .paths()
+            .install_dir
+            .join("bin")
+            .display()
+            .to_string()
+    }
+
+    fn install(&self) {
+        self.engine
+            .install(FIXTURE, &InstallOptions::default())
+            .unwrap();
+    }
+
+    fn uninstall(&self) {
+        self.engine.uninstall(UninstallOptions::default()).unwrap();
+    }
+
+    fn user_path(&self) -> Option<(REG_VALUE_TYPE, String)> {
+        self.engine.registry.user_path().unwrap()
+    }
+}
+
+impl Drop for PathSandbox {
+    fn drop(&mut self) {
+        let _ = self.engine.registry.clear_sandbox();
+        // A setup leaves the process inside its sandbox, which could then not be removed.
+        let _ = std::env::set_current_dir(std::env::temp_dir());
+    }
+}
+
+#[test]
+fn install_adds_the_command_to_the_path_once_and_uninstall_removes_it() {
+    let sandbox = PathSandbox::new();
+    assert_eq!(sandbox.user_path(), None);
+    sandbox.install();
+    let command = sandbox.command_dir();
+    assert!(Path::new(&command).join("lanterna.exe").is_file());
+    assert_eq!(sandbox.user_path(), Some((REG_EXPAND_SZ, command.clone())));
+    sandbox.install();
+    assert_eq!(sandbox.user_path(), Some((REG_EXPAND_SZ, command.clone())));
+    sandbox.uninstall();
+    assert_eq!(sandbox.user_path(), Some((REG_EXPAND_SZ, String::new())));
+    assert!(!Path::new(&command).exists());
+}
+
+#[test]
+fn the_path_keeps_its_type_and_the_other_entries() {
+    let sandbox = PathSandbox::new();
+    // Longer than any fixed buffer, with a variable that stays as written.
+    let before = format!(r"%USERPROFILE%\tools;C:\{};C:\two;", "long".repeat(2000));
+    sandbox
+        .engine
+        .registry
+        .set(&Entry {
+            key: "Environment".into(),
+            name: "Path".into(),
+            value: Value::String(before.clone()),
+        })
+        .unwrap();
+    sandbox.install();
+    let after = format!("{before}{};", sandbox.command_dir());
+    assert_eq!(sandbox.user_path(), Some((REG_SZ, after)));
+    sandbox.uninstall();
+    assert_eq!(sandbox.user_path(), Some((REG_SZ, before)));
+}
+
+#[test]
+fn a_path_of_another_type_is_left_alone() {
+    let sandbox = PathSandbox::new();
+    let odd = Entry {
+        key: "Environment".into(),
+        name: "Path".into(),
+        value: Value::Dword(5),
+    };
+    sandbox.engine.registry.set(&odd).unwrap();
+    sandbox.install();
+    sandbox.uninstall();
+    assert_eq!(
+        sandbox.engine.registry.get("Environment", "Path").unwrap(),
+        Some(Value::Dword(5))
+    );
+}
+
+#[test]
+fn another_install_folder_takes_the_place_of_the_old_one_on_the_path() {
+    let sandbox = PathSandbox::new();
+    sandbox.install();
+    let elsewhere = sandbox.root.path().join("Elsewhere").join("Lanterna");
+    let moved =
+        Engine::for_environment(Some(sandbox.root.path()), Some(elsewhere.clone())).unwrap();
+    moved.install(FIXTURE, &InstallOptions::default()).unwrap();
+    let (_, path) = sandbox.user_path().unwrap();
+    assert_eq!(Path::new(&path), elsewhere.join("bin"));
 }

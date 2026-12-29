@@ -319,6 +319,29 @@ fn a_video_gives_its_picture_and_its_tracks_in_order() {
 }
 
 #[test]
+fn every_picture_and_subtitle_track_says_what_it_is() {
+    let Some(files) = samples(&["multi-audio-subs.mkv"]) else {
+        return;
+    };
+    with_reader(move |reader| {
+        let facts = read(reader, &files[0]).unwrap();
+        let [video] = &facts.videos[..] else {
+            panic!("{:?}", facts.videos);
+        };
+        assert_eq!((video.codec.as_str(), video.default), ("h264", false));
+        assert_eq!(video.profile.as_deref(), Some("High"));
+        assert!(video.width > 0 && video.height > 0 && video.fps.is_some());
+        let subtitles: Vec<_> = facts
+            .subtitles
+            .iter()
+            .map(|s| (s.codec.as_str(), s.language.as_deref(), s.forced))
+            .collect();
+        assert_eq!(subtitles.len(), facts.media.subtitles.len());
+        assert_eq!(subtitles[0], ("ass", Some("ita"), false));
+    });
+}
+
+#[test]
 fn a_text_file_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let files: Vec<_> = ["notes.txt", "notes.mp3", "lines.srt"]

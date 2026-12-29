@@ -160,3 +160,19 @@ fn candidate_names_follow_the_ai_sequence() {
     assert_eq!(name(1), "Film.it.ai.srt");
     assert_eq!(name(2), "Film.it.ai2.srt");
 }
+
+#[test]
+fn another_kind_of_file_takes_the_same_names() {
+    let dir = tempfile::tempdir().unwrap();
+    // The video need not exist: it gives the folder and the name.
+    let media = dir.path().join("film.mkv");
+    let first = dir.path().join("film.en.txt");
+    let second = dir.path().join("film.en.ai.txt");
+    let placed = write_as(b"one", &media, "en", "txt").unwrap();
+    assert_eq!(placed, Placed::Written(first.clone()));
+    let placed = write_as(b"one", &media, "en", "txt").unwrap();
+    assert_eq!(placed, Placed::Reused(first.clone()));
+    let placed = write_as(b"two", &media, "en", "txt").unwrap();
+    assert_eq!(placed, Placed::Written(second));
+    assert_eq!(std::fs::read(first).unwrap(), b"one");
+}

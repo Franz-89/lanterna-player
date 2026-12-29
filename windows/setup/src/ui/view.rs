@@ -350,6 +350,11 @@ impl Scene {
                     .is_some_and(|inner| inner.is::<crate::restart::ManagerError>())
                 {
                     tr(Key::SetupErrorRestart).into()
+                } else if error
+                    .get_ref()
+                    .is_some_and(|inner| inner.is::<crate::restart::CommandAtWork>())
+                {
+                    tr(Key::SetupErrorCommand).into()
                 } else {
                     match error.kind() {
                         io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {

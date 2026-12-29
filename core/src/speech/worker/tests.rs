@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::common::download::FetchError;
+use crate::common::test_folder::Last;
 use crate::speech::catalog::{
     Component, UNPINNED_SIZE, WHISPER_RUNTIME, WHISPER_SMALL, WHISPER_TURBO,
 };
@@ -45,6 +46,7 @@ fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f6
         turbo_rtf: None,
         language: None,
         max_line: None,
+        variant: None,
         position: Arc::default(),
         handle: handle.clone(),
         feed_run: feed.started(),
@@ -92,7 +94,7 @@ fn install(fake: &Fake, component: &Component) {
 fn a_run_asks_downloads_recognizes_and_covers_the_file() {
     let mut fake = Fake::new(heard);
     fake.engine = Resolution::Download(&WHISPER_RUNTIME);
-    let platform = Arc::new(fake);
+    let platform = Last(Arc::new(fake));
     let cfg = config(&platform, &Handle::new(), 60.0);
     let (handle, feed) = (cfg.handle.clone(), Arc::clone(&cfg.feed));
     spawn(Arc::clone(&platform), cfg).unwrap();
@@ -392,7 +394,7 @@ fn a_panic_ends_the_run_like_a_failure() {
             panic!("a fault while the server runs");
         }
     });
-    let platform = Arc::new(fake);
+    let platform = Last(Arc::new(fake));
     let cfg = config(&platform, &Handle::new(), 60.0);
     let (handle, feed) = (cfg.handle.clone(), Arc::clone(&cfg.feed));
     spawn(Arc::clone(&platform), cfg).unwrap();
@@ -427,6 +429,7 @@ fn when_the_file_changes_the_old_run_ends_and_writes_nothing_more() {
             file: 1,
             audio_index: 0,
             spoken: None,
+            variant: None,
         };
         match look_up(&cfg.dirs.subtitles, lookup) {
             SpeechEvent::Cached { srt, .. } => srt,
@@ -470,6 +473,7 @@ fn every_lookup_answers_and_only_a_saved_entry_is_found() {
             file: 7,
             audio_index,
             spoken: spoken.map(str::to_string),
+            variant: None,
         };
         match look_up(&subtitles, lookup) {
             SpeechEvent::Cached {

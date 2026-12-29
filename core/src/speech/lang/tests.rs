@@ -43,3 +43,23 @@ fn cache_tags() {
     assert_eq!(cache_tag(Some("  ")), "auto");
     assert_eq!(cache_tag(Some("pt_BR")), "pt-br");
 }
+
+#[test]
+fn whisper_knows_more_languages_than_have_an_english_name_here() {
+    for (tag, code) in [
+        ("ca", "ca"),
+        ("cat", "ca"),
+        ("Catalan", "ca"),
+        ("english", "en"),
+        ("ITA", "it"),
+        ("pt-BR", "pt"),
+        ("yue", "yue"),
+        ("fil", "tl"),
+        ("haitian creole", "ht"),
+    ] {
+        assert_eq!(whisper_code(tag), Some(code), "{tag}");
+    }
+    for tag in ["", "auto", "xx", "klingon"] {
+        assert_eq!(whisper_code(tag), None, "{tag}");
+    }
+}

@@ -16,6 +16,13 @@ pub(crate) const LINK: &str = "Lanterna.lnk";
 
 pub(crate) const PLAYER: &str = "lanterna.exe";
 
+/// The folder of the command line, inside the install folder: what goes on the user's `PATH`.
+/// The program in it has the player's name, so `lanterna` in a terminal is the command.
+pub(crate) const COMMAND_DIR: &str = "bin";
+
+/// The command line, as the payload and the manifest name it.
+pub(crate) const COMMAND_FILE: &str = "bin/lanterna.exe";
+
 /// How long a locked leftover is retried, and how often.
 pub(crate) const CLEAN_PATIENCE: Duration = Duration::from_secs(2);
 

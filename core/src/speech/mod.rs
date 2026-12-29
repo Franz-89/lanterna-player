@@ -12,6 +12,8 @@ pub mod events;
 pub mod follow;
 pub mod generation;
 pub mod hardware;
+#[cfg(feature = "pinned-download")]
+pub mod host;
 pub mod http;
 pub mod install;
 pub mod lang;

@@ -1,6 +1,8 @@
 import AppKit
 import LanternaCore
 
+// The `lanterna` command of the Terminal starts this program too: it runs the command and ends here.
+CommandLineTool.runIfAsked()
 Timing.initOrigin()
 initLogging()
 

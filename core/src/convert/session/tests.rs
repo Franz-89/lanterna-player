@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::cast::media::{AudioCodec, AudioStream, CastMedia, Container};
+use crate::common::test_folder::{Last, TestFolder};
 use crate::convert::batch::Unmade;
 use crate::convert::plan::Task;
 use crate::convert::read::{AudioFacts, MediaFacts, VideoFacts};
@@ -70,6 +71,8 @@ struct Held {
     asked: Mutex<Vec<String>>,
     /// The threads that asked about a folder.
     threads: Mutex<HashSet<thread::ThreadId>>,
+    /// The test has ended: every disk answers.
+    over: AtomicBool,
 }
 
 impl Held {
@@ -81,9 +84,9 @@ impl Held {
         }
         lock(&self.asked).push(name.to_string());
         let open = lock(&self.open);
-        let _ = self
-            .opened
-            .wait_timeout_while(open, LONGEST, |open| !open.contains(name.as_ref()));
+        let _ = self.opened.wait_timeout_while(open, LONGEST, |open| {
+            !open.contains(name.as_ref()) && !self.over.load(Ordering::SeqCst)
+        });
     }
 
     /// Waits until `count` folders have been asked about and held.
@@ -101,6 +104,13 @@ impl Held {
 
     fn open(&self, name: &str) {
         lock(&self.open).insert(name.to_string());
+        self.opened.notify_all();
+    }
+
+    fn open_all(&self) {
+        // Under the lock, so that no thread misses it between a look and its wait.
+        let _open = lock(&self.open);
+        self.over.store(true, Ordering::SeqCst);
         self.opened.notify_all();
     }
 }
@@ -185,17 +195,29 @@ impl Writer for Fake {
 
 /// A session, a folder of sources and what wakes the application.
 struct Bench {
-    dir: tempfile::TempDir,
-    cache: tempfile::TempDir,
     session: Session,
+    // What follows is dropped in this order: the threads of the session end before its folders go.
+    _opening: Opening,
+    tools: Last<Tools>,
+    dir: TestFolder,
+    cache: TestFolder,
     woken: Receiver<()>,
     notices: Vec<Notice>,
 }
 
+/// Lets the threads that a disk holds end, when dropped.
+struct Opening(Arc<Held>);
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.0.open_all();
+    }
+}
+
 impl Bench {
     fn new(fake: Fake, saved: Saved, mpv: Option<Arc<MpvLib>>) -> Bench {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
+        let cache = TestFolder::new();
+        let opening = Opening(Arc::clone(&fake.held));
         let tools = Tools {
             ffmpeg: None,
             mpv,
@@ -209,9 +231,11 @@ impl Bench {
         });
         session.poll();
         Bench {
-            dir,
-            cache,
+            tools: Last(Arc::clone(&session.shared.tools)),
             session,
+            _opening: opening,
+            dir: TestFolder::new(),
+            cache,
             woken,
             notices: Vec::new(),
         }
@@ -461,6 +485,7 @@ fn the_limits_are_those_of_the_start_not_of_the_opening() {
             ..Limits::for_processors(1)
         });
         bench.session = Session::new_asking(Arc::new(fake), limits, tools, Saved::default());
+        bench.tools = Last(Arc::clone(&bench.session.shared.tools));
         let (wake, woken) = channel();
         bench.session.set_waker(move || {
             let _ = wake.send(());
@@ -996,13 +1021,13 @@ fn dropping_the_session_removes_what_was_being_written() {
         writing.recv_timeout(LONGEST).unwrap();
         let Bench {
             dir,
-            cache,
+            cache: _cache,
+            tools: _tools,
             session,
             ..
         } = bench;
         drop(session);
         assert!(made_in(dir.path()).is_empty());
-        drop(cache);
     });
 }
 
@@ -1974,6 +1999,8 @@ fn a_batch_asks_anew_how_much_memory_is_free() {
 /// 0, the default, and six channels as stream 1, which only an MP3 of that track loses.
 fn read_with_two_tracks(session: &mut Session) {
     let mut facts = MediaFacts {
+        videos: Vec::new(),
+        subtitles: Vec::new(),
         media: CastMedia {
             container: Container::Matroska,
             duration: Some(10.0),

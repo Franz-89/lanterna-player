@@ -4,14 +4,12 @@
 
 pub(crate) mod adapters;
 mod cast_ui;
-mod children;
 pub mod firewall;
 mod firewall_access;
 mod firewall_step;
 mod machine;
 mod state;
 
-pub(crate) use children::install as install_ffmpeg_job;
 pub(crate) use firewall_access::{LanUse, firewall_access};
 pub use lanterna_core::cast::session::Failure;
 pub(crate) use machine::{message_osd, phase_key};

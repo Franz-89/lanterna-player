@@ -1,4 +1,4 @@
-//! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
+//! Lanterna for Linux. Usage: `lanterna [file] [--measure]`, or a command of `lanterna --help`.
 
 mod a11y;
 mod app;
@@ -87,7 +87,27 @@ fn start_desktop(app: &adw::Application, session: &Session) {
     *session.desktop.borrow_mut() = Some(desktop);
 }
 
+/// What the commands of a terminal take from this program.
+fn command_host() -> lanterna_cli::Host {
+    lanterna_cli::Host {
+        libmpv: startup::libmpv_path(),
+        ffmpeg: cast::find_ffmpeg(),
+        // Never asked: only a command comes here, and files are opened by the app itself.
+        open: Box::new(|_| Err(std::io::ErrorKind::Unsupported.into())),
+    }
+}
+
 fn main() -> glib::ExitCode {
+    // A command typed in a terminal runs with no window: nothing of the desktop is touched, so it
+    // works over ssh and with no display.
+    let mut typed = std::env::args_os().skip(1).peekable();
+    if typed
+        .peek()
+        .is_some_and(|first| lanterna_cli::is_command(first))
+    {
+        std::process::exit(lanterna_cli::run(typed.collect(), command_host()));
+    }
+
     timing::init();
     logging::init();
     set_locale();

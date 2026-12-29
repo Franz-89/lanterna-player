@@ -1,8 +1,8 @@
 //! Asks the Windows Restart Manager to close programs that use the files about to be replaced.
 //!
 //! The files of the install folder are used only to discover who is using them. Only processes whose
-//! image is the install folder's own `lanterna.exe` (checked by path and creation time) are ever
-//! shut down, in a separate session that is registered with those processes alone. Any other user
+//! image is the install folder's own `lanterna.exe`, its command line `bin\lanterna.exe` or its
+//! `ffmpeg.exe` (checked by path and creation time) are ever shut down, in a separate session that is registered with those processes alone. Any other user
 //! of the files, a reboot request or a lookup error makes the install fail before the swap. The
 //! shutdown is never forced.
 use std::io;
@@ -210,21 +210,35 @@ impl Drop for Process {
 struct Lanterna {
     handle: Process,
     id: RM_UNIQUE_PROCESS,
+    /// It is the command line, which has the player's name in a folder of its own.
+    command: bool,
 }
 
 /// Helper programs the player starts from its own install folder. Casting runs `ffmpeg.exe`, which
 /// keeps running (or stays behind) when Lanterna is killed, and holds the install's files.
 const HELPER_IMAGES: [&str; 1] = ["ffmpeg.exe"];
 
-/// Whether `image` is `player`, or one of its helper programs in the same folder, compared as
-/// Windows compares paths.
+/// Whether two paths name one file, compared as Windows compares paths.
+fn same_path(a: &Path, b: &Path) -> bool {
+    matches!((crate::path_key(a), crate::path_key(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether `image` is the command line installed with `player`.
+fn is_command_image(image: &Path, player: &Path) -> bool {
+    player
+        .parent()
+        .is_some_and(|dir| same_path(image, &dir.join(crate::COMMAND_DIR).join(crate::PLAYER)))
+}
+
+/// Whether `image` is `player`, its command line, or one of its helper programs in the same
+/// folder.
 fn is_player_image(image: &Path, player: &Path) -> bool {
-    let same = |a: &Path, b: &Path| matches!((crate::path_key(a), crate::path_key(b)), (Ok(a), Ok(b)) if a == b);
-    same(image, player)
+    same_path(image, player)
+        || is_command_image(image, player)
         || player.parent().is_some_and(|dir| {
             HELPER_IMAGES
                 .iter()
-                .any(|helper| same(image, &dir.join(helper)))
+                .any(|helper| same_path(image, &dir.join(helper)))
         })
 }
 
@@ -271,8 +285,23 @@ fn verify(info: &RM_PROCESS_INFO, player: &Path) -> Option<Lanterna> {
     is_player_image(&image, player).then_some(Lanterna {
         handle,
         id: info.Process,
+        command: is_command_image(&image, player),
     })
 }
+
+/// The command line is at work, and an update would cut it short.
+#[derive(Debug)]
+pub(crate) struct CommandAtWork;
+
+impl std::fmt::Display for CommandAtWork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Lanterna cannot be updated while its command line is working. Try again when it has finished.",
+        )
+    }
+}
+
+impl std::error::Error for CommandAtWork {}
 
 fn busy(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::ResourceBusy, message)
@@ -368,10 +397,12 @@ fn shutdown(
 
 /// Closes the Lanterna that uses `files`. `on_closing` runs once, when there is something to close.
 /// Returns at the deadline at the latest, and fails, leaving everything untouched, when anything
-/// else uses the files or Lanterna does not leave.
+/// else uses the files or Lanterna does not leave. With `spare_command` nothing is closed while the
+/// command line runs, so its work is not cut short.
 pub(crate) fn close_users(
     files: &[PathBuf],
     player: &Path,
+    spare_command: bool,
     timeout: Duration,
     on_closing: &mut dyn FnMut(),
     check_cancelled: impl Fn() -> io::Result<()>,
@@ -401,6 +432,9 @@ pub(crate) fn close_users(
             "Lanterna cannot be updated because other programs use its files: {}. Close them and try again.",
             others.join(", ")
         )));
+    }
+    if spare_command && ours.iter().any(|process| process.command) {
+        return Err(io::Error::new(io::ErrorKind::ResourceBusy, CommandAtWork));
     }
     log::info!(
         "Closing before the update: {}",

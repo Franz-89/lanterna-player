@@ -101,7 +101,7 @@ impl Engine {
         self.check_sandbox()?;
         let layout = self.inspect_install_dir(&[])?;
         self.check_cancelled()?;
-        self.close_running_app(&layout, on_progress)?;
+        self.close_running_app(&layout, false, on_progress)?;
         let layout = self.inspect_install_dir(&[])?;
         self.commit()?;
         on_progress(Progress::Finishing);
@@ -154,6 +154,7 @@ impl Engine {
             }
             return Err(error);
         }
+        self.update_user_path(None, Some(dir));
         match removed {
             Removed::Whole(_) | Removed::Nothing => {}
             Removed::Shared { known, .. } => {

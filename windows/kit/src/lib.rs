@@ -2,7 +2,7 @@
 //!
 //! Folders follow the feature layout of the apps: `a11y/` (UI Automation helpers), `draw/` (drawing
 //! primitives, animation, widgets), `i18n/` (strings and language), `platform/` (UTF-16 and time
-//! helpers) and `theme/` (colours, measures, notices). The modules are also re-exported at the
+//! helpers, WinHTTP downloads) and `theme/` (colours, measures, notices). The modules are also re-exported at the
 //! crate root (`lanterna_kit::gfx`, `lanterna_kit::strings`, ...) because the app and the installer
 //! import them from there.
 

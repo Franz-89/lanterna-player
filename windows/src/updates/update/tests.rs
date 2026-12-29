@@ -276,3 +276,19 @@ fn startup_forgets_a_pending_installer_the_running_version_has_caught_up_with() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_held_mutex_is_seen_while_it_is_held() {
+    let name = format!("Local\\Lanterna.Test.{}", std::process::id());
+    assert!(!mutex_exists(&name));
+    let wide_name = wide(&name);
+    // SAFETY: the name is NUL terminated and outlives the call.
+    let held = unsafe {
+        windows::Win32::System::Threading::CreateMutexW(None, false, PCWSTR(wide_name.as_ptr()))
+    }
+    .unwrap();
+    assert!(mutex_exists(&name));
+    // SAFETY: the only handle to the mutex, closed once.
+    unsafe { CloseHandle(held) }.unwrap();
+    assert!(!mutex_exists(&name));
+}

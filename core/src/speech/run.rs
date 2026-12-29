@@ -434,6 +434,8 @@ pub struct Lookup {
     pub audio_index: u32,
     /// The spoken language the user fixed, if any.
     pub spoken: Option<String>,
+    /// The shape of lines looked for, as in the recognition that made them.
+    pub variant: Option<&'static str>,
 }
 
 /// The queue between the speech threads and the window (see [`EventQueue`]).

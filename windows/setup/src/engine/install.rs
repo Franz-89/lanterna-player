@@ -13,8 +13,8 @@ use crate::shortcut::Shortcut;
 use crate::win::notify_associations;
 use crate::win::random_id;
 use crate::{
-    InstallOptions, LINK, Layout, PLAYER, PROGRESS_INTERVAL, Progress, Swap, is_inside,
-    keep_or_remove, restore_old, rolled_back, swap_error, with_rollback,
+    COMMAND_FILE, InstallOptions, LINK, Layout, PLAYER, PROGRESS_INTERVAL, Progress, Swap,
+    is_inside, keep_or_remove, restore_old, rolled_back, swap_error, with_rollback,
 };
 use std::path::Path;
 use std::time::Instant;
@@ -90,11 +90,13 @@ impl Engine {
         }
     }
 
-    /// Closes a running Lanterna that uses the files the swap will replace. `on_progress` is called
-    /// only before the swap; it must not panic.
+    /// Closes a running Lanterna that uses the files the swap will replace. With `spare_command`,
+    /// a command at work stops the setup before anything is closed. `on_progress` is called only
+    /// before the swap; it must not panic.
     pub(crate) fn close_running_app(
         &self,
         layout: &Layout,
+        spare_command: bool,
         on_progress: &mut dyn FnMut(Progress),
     ) -> io::Result<()> {
         let dir = &self.paths.install_dir;
@@ -116,6 +118,7 @@ impl Engine {
         restart::close_users(
             &files,
             &dir.join(PLAYER),
+            spare_command,
             self.close_timeout,
             &mut || on_progress(Progress::ClosingApp),
             || self.check_cancelled(),
@@ -161,7 +164,9 @@ impl Engine {
         )?;
 
         self.check_cancelled()?;
-        self.close_running_app(&layout, on_progress)?;
+        // Restart Manager can end a command half way and still fail, so that both its work and the
+        // update are lost: Setup says that one is at work and closes nothing.
+        self.close_running_app(&layout, true, on_progress)?;
         // The folder may have changed while the app was closing: what is ours is decided again.
         let layout = self.inspect_install_dir(&files)?;
         self.check_sandbox()?;
@@ -170,6 +175,7 @@ impl Engine {
         // The callback must not panic; a UI should only forward the event through a channel.
         self.commit()?;
         on_progress(Progress::Finishing);
+        let previous = self.previous_install_dir();
         let swap = self.swap_in(layout, stage.path(), &files)?;
         // Whatever the swap did not move is leftover staging that the guard removes.
         drop(stage);
@@ -201,6 +207,12 @@ impl Engine {
         if retire_inno && let Err(error) = self.registry.remove(&Removal::Tree(INNO_KEY.into())) {
             log::warn!("Could not remove the previous Inno Setup uninstall entry: {error}");
         }
+
+        // Only now that nothing can fail any more, so a rolled back setup never leaves a trace.
+        let command = files
+            .iter()
+            .any(|file| file.eq_ignore_ascii_case(COMMAND_FILE));
+        self.update_user_path(command.then_some(dir.as_path()), previous.as_deref());
 
         self.clean_old();
         notify_associations(&self.registry);

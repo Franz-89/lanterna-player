@@ -47,6 +47,8 @@ pub struct GenerationConfig<'a> {
     pub max_line: Option<u32>,
     /// Shapes the lines of a text read on its own; `None` keeps those of a subtitle.
     pub phrases: Option<Phrases>,
+    /// See [`entry_tag`].
+    pub variant: Option<&'a str>,
     pub model: WhisperModel,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: &'a AtomicU64,
@@ -191,6 +193,16 @@ pub fn await_ready(
     }
 }
 
+/// The tag that tells apart the cache entries of one audio stream: the spoken language, and the
+/// `variant` when the lines have another shape. Without one it is [`spoken_tag`].
+pub fn entry_tag(language: Option<&str>, variant: Option<&str>) -> String {
+    let spoken = spoken_tag(language);
+    match variant {
+        Some(variant) => format!("{spoken}+{variant}"),
+        None => spoken,
+    }
+}
+
 /// Runs the loop on the calling thread until the file is covered, the run is stopped or it fails.
 pub fn run_generation(
     config: &GenerationConfig,
@@ -198,7 +210,7 @@ pub fn run_generation(
     mut emit: impl FnMut(GenerationEvent),
 ) -> GenerationOutcome {
     let stopped = || config.stop.load(Ordering::SeqCst);
-    let tag = spoken_tag(config.language);
+    let tag = entry_tag(config.language, config.variant);
     let key = match cache_key_for_file(config.media, i64::from(config.audio_index), &tag) {
         Ok(key) => key,
         Err(e) => {
@@ -464,7 +476,7 @@ pub struct CachedGeneration {
 }
 
 /// Looks in the cache for the subtitles generated before for the audio stream `audio_index` of `media`
-/// in the spoken `language` (`None` is detection). `None` when the folder does not exist yet (the
+/// in the spoken `language` (`None` is detection), of the given `variant` (see [`entry_tag`]). `None` when the folder does not exist yet (the
 /// feature was never used), when the file has no cache key, or when the entry covers nothing. An
 /// entry without lines has no SRT and, until it is complete, no language.
 pub fn lookup_generation_cache(
@@ -472,11 +484,15 @@ pub fn lookup_generation_cache(
     media: &Path,
     audio_index: u32,
     language: Option<&str>,
+    variant: Option<&str>,
     duration: f64,
 ) -> Option<CachedGeneration> {
     subtitles_dir
         .is_dir()
-        .then(|| cache_key_for_file(media, i64::from(audio_index), &spoken_tag(language)))
+        .then(|| {
+            let tag = entry_tag(language, variant);
+            cache_key_for_file(media, i64::from(audio_index), &tag)
+        })
         .and_then(Result::ok)
         .map(|key| SubtitleCache::open(subtitles_dir, &key, media))
         .and_then(|cache| {

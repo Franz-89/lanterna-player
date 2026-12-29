@@ -2,12 +2,10 @@
 //! system ([`platform`]), the words they show and the hardware they run on. The window side is the
 //! Swift `SpeechController`, driven through `speech_ctl`.
 
-pub mod gpu;
 pub mod keychain;
 pub mod logic;
 pub mod models;
 pub mod platform;
-pub mod procs;
 pub mod translate;
 
 pub use lanterna_core::speech::events::file_changed;

@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T12:22:53+01:00
+timestamp: 2026-12-28T12:25:17+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 435dd8f3152f
+src_hash: 72e8ddf5cc7a
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -41,7 +41,7 @@ RULES:
 - Track titles are shown literally (Windows doubles `&` in `menu_text` because it is a mnemonic marker). An open menu owns the keys: Esc closes the menu, not full screen. Windows and Linux dismiss an open gear before opening the context menu (right click and Menu key).
 - Per platform:
   - Windows: context menu only; the popup writes the detail or the keys at the right edge (`entry_text`); dark theme via `uxtheme` ordinals (`enable_dark_menus`, build-dependent).
-  - macOS: menu bar (App, File, Playback, Audio, Video, Window, Help) with its own layout, whose submenus fill when they open (`menuNeedsUpdate`, `MenuPart`); titles and checks of its fixed items are set in `validateMenuItem`. Items with a bare key are active only while the player window is key. `NSMenuItem`s with a submenu show no key; the menu bar copy of "Mark intro start here" drops its key, which there could only mark the start. Clock times have no leading zero, as elsewhere on the Mac.
+  - macOS: menu bar (App, File, Playback, Audio, Video, Window, Help) with its own layout (the App menu also has Install the Command Line Tool…, outside the shared model; features/command-line), whose submenus fill when they open (`menuNeedsUpdate`, `MenuPart`); titles and checks of its fixed items are set in `validateMenuItem`. Items with a bare key are active only while the player window is key. `NSMenuItem`s with a submenu show no key; the menu bar copy of "Mark intro start here" drops its key, which there could only mark the start. Clock times have no leading zero, as elsewhere on the Mac.
   - Linux: a fresh `GMenu` per opening, shared by the context menu and the title-bar button. No "Always on top" (nothing on Wayland lets an app ask for it). One key goes beside the label as `accel` (only a hint: the key handler of the window runs it); two keys, the keys of a submenu and details follow the label in brackets. Underscores are doubled (`literal`), or GTK would take one for a mnemonic. Check entries are stateful `GAction`s, set from the entries at each build (`checks`), radio ones by their target (`checked_targets`).
 GOTCHAS:
 - `text_ids` must list every text the builders use: `the_list_of_texts_is_complete` checks it, and the apps' tests check that each is in the catalog.

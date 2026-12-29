@@ -3,7 +3,7 @@
 #   -Version: default is the version in windows\Cargo.toml (it is recorded in the payload and shown
 #             as the installed version).
 #   -OutDir:  where Lanterna-Setup-<version>-x64.exe is written (default windows\installer\dist).
-# Steps: cargo build (lanterna.exe, lanterna-uninstall.exe, lanterna-pack.exe) -> staging folder with
+# Steps: cargo build (lanterna.exe, lanterna-cli.exe, lanterna-uninstall.exe, lanterna-pack.exe) -> staging folder with
 # the program files -> optional signing -> lanterna-pack makes the payload -> lanterna-setup is built
 # again with the payload embedded (LANTERNA_PAYLOAD) -> optional signing of the setup.
 # Code signing (optional): pass -CertThumbprint <sha1 of a code-signing certificate in the user's store>
@@ -31,10 +31,10 @@ if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendo
 
 # A payload left in the environment would make this first build embed it.
 Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue
-cargo build --locked --release -p lanterna -p lanterna-setup
+cargo build --locked --release -p lanterna -p lanterna-cli -p lanterna-setup
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $release = Join-Path $root 'target\release'
-foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe', 'lanterna-pack.exe') {
+foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-cli.exe', 'lanterna-uninstall.exe', 'lanterna-pack.exe') {
     if (-not (Test-Path (Join-Path $release $f))) { throw "Missing $release\$f" }
 }
 # FFmpeg's shared libraries (libmpv and ffmpeg.exe use them); their names carry the major version.
@@ -52,6 +52,9 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe') + $ffmpegDlls) {
     Copy-Item (Join-Path $release $f) $stage
 }
+# The command line has the player's name, in a folder of its own that Setup puts on the PATH.
+New-Item -ItemType Directory -Force (Join-Path $stage 'bin') | Out-Null
+Copy-Item (Join-Path $release 'lanterna-cli.exe') (Join-Path $stage 'bin\lanterna.exe')
 # Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
 Copy-Item 'vendor\libmpv\licenses' (Join-Path $stage 'licenses') -Recurse
 Copy-Item 'shared\icons\material\LICENSE' (Join-Path $stage 'licenses\Material-Symbols-Apache-2.0.txt')
@@ -61,7 +64,7 @@ Copy-Item 'LICENSE' $stage
 $python = Get-Command python -ErrorAction SilentlyContinue
 if (-not $python) { $python = Get-Command py -ErrorAction SilentlyContinue }
 if (-not $python) { throw 'Python 3 is needed to generate THIRD-PARTY-RUST.txt (tools\gen-rust-notices.py)' }
-& $python.Source -I tools\gen-rust-notices.py --manifest-path windows\Cargo.toml --manifest-path windows\setup\Cargo.toml `
+& $python.Source -I tools\gen-rust-notices.py --manifest-path windows\Cargo.toml --manifest-path windows\setup\Cargo.toml --manifest-path cli\Cargo.toml `
     --target x86_64-pc-windows-msvc --out (Join-Path $stage 'THIRD-PARTY-RUST.txt')
 if ($LASTEXITCODE -ne 0) { throw 'gen-rust-notices.py failed' }
 # A release must not lose a notice silently.

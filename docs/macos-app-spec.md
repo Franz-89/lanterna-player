@@ -60,6 +60,12 @@ The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
 - Drawn with OpenGL, in the layer that shows the video.
 - `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the general 3D type, the two glTF types, FBX (`com.autodesk.fbx`), 3MF (`org.3mf.model`), USD (`com.pixar.universal-scene-description`, `com.pixar.universal-scene-description-mobile`, both declared as imported types) and Blender (`org.blenderfoundation.blender.file`, declared as an imported type). The exact OBJ, STL and PLY types are not named, because on macOS 15 and older that would take the default from Preview. Lanterna is offered in Open With and never becomes the default; it is also listed for Alembic files, which it cannot open. Preview keeps the default for USDZ.
 
+## Command line
+
+- **The app's own program runs the commands.** With `LANTERNA_CLI` in the environment, `Lanterna` runs `convert`, `info`, `subtitles` or `transcribe` and ends before anything of the app starts: no window, no Dock icon. Other arguments are files and addresses, opened with `/usr/bin/open -a` so that a running Lanterna takes them.
+- **Lanterna ▸ Install the Command Line Tool…** writes `/usr/local/bin/lanterna`, a small script that sets `LANTERNA_CLI=1` and starts the program of the app it was installed from. The administrator password is asked only when the folder cannot be written. A `lanterna` of someone else is not replaced. An app that runs from a disk image or a translocated copy asks to be moved to Applications first. If the app is moved, the script says to install the tool again.
+- **Not a second program.** A separate console program would be one more thing to sign and ship.
+
 ## Rejected approaches
 
 - **mpv's own output into our `NSView` (`wid` with `vo=gpu-next` and MoltenVK).** It would have left the core unchanged, but mpv on macOS ignores `wid` and opens its own window; the render API passed the blur, live resize, native fullscreen and input checks.

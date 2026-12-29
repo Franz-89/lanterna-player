@@ -280,6 +280,7 @@ fn nothing_starts_by_itself() {
             file: 1,
             audio_index: 0,
             spoken: None,
+            variant: None,
         })]
     );
     assert_eq!(b.found(None, 0, false), []);
@@ -485,6 +486,7 @@ fn a_new_spoken_language_looks_up_its_own_entry() {
                 file: 1,
                 audio_index: 0,
                 spoken: Some("es".into()),
+                variant: None,
             })
         ]
     );

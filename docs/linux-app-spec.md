@@ -57,6 +57,11 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 
 - **Full resolution offer.** Explicitly opening an Insta360 low-resolution preview (an `LRV_…` file) that has a complete original beside it (both lens files, or a two-track original) asks "Play the video at full resolution?" in an `adw::AlertDialog`: "Play at full resolution" is the default, "Keep the preview", Esc or closing the dialog keeps the preview. The same wording and rules as Windows. It is asked for every explicit open (file manager, command line, second instance, picker, drop, Recent files and Continue watching, MPRIS OpenUri); playlist steps, the slow-playback fallback and series advance never ask. Nothing is opened until the answer; the window behind takes no commands while the question is up, and a file opened meanwhile takes the question back, and the pointer and controls show while it is up. Closing the window with the question up opens nothing.
 
+## Command line
+
+- `lanterna convert …` (and the other words `lanterna --help` lists) runs with no window: the program leaves for the command before anything of GTK, so it works over ssh and with no display or session bus. A file that has such a name is opened as `./convert`. Code: `docs/agent/features/command-line.md`.
+- **Flatpak:** the command is `flatpak run io.github.franz_89.lanterna-player convert …`, with the app's own settings, models and caches under `~/.var/app/`. It reads the whole computer but writes only in `Pictures/Lanterna` (choose it with `--out`) until the user gives it a folder: the command says so once, with the `flatpak override --user --filesystem=<folder>` line, and takes the sandbox's own `/tmp` for a folder it cannot write.
+
 ## Distribution (Flatpak)
 
 - One sandboxed build for every distribution, in `linux/flatpak/`; CI builds it for x86_64 next to the native build, clippy and tests. Build steps: the README and `docs/agent/system/build-linux.md`.

@@ -16,8 +16,8 @@ powershell -File windows\installer\build.ps1 -Version 0.2.1 -OutDir C:\temp\out
 
 The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it fails early), then:
 
-1. `cargo build --release -p lanterna -p lanterna-setup` (`lanterna.exe`, `lanterna-uninstall.exe`, `lanterna-pack.exe`);
-2. assembles `target\installer\stage`: `lanterna.exe`, `libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, `avformat-N.dll`, `avutil-N.dll`, `avfilter-N.dll`, `swscale-N.dll`, `swresample-N.dll`, used by libmpv) and `ffmpeg.exe` (TV casting), `lanterna-uninstall.exe`, `licenses\` and `THIRD-PARTY-NOTICES.txt`; the install manifest lists them, so an update with a new FFmpeg version removes the old DLL names;
+1. `cargo build --release -p lanterna -p lanterna-cli -p lanterna-setup` (`lanterna.exe`, `lanterna-cli.exe`, `lanterna-uninstall.exe`, `lanterna-pack.exe`);
+2. assembles `target\installer\stage`: `lanterna.exe`, `libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, `avformat-N.dll`, `avutil-N.dll`, `avfilter-N.dll`, `swscale-N.dll`, `swresample-N.dll`, used by libmpv) and `ffmpeg.exe` (TV casting), `lanterna-uninstall.exe`, `bin\lanterna.exe` (the command line, built as `lanterna-cli.exe`), `licenses\` and `THIRD-PARTY-NOTICES.txt`; the install manifest lists them, so an update with a new FFmpeg version removes the old DLL names;
 3. stops if one of those programs needs the Visual C++ runtime (`VCRUNTIME140.dll`): it is not part of Windows, and a PC without it could not even start the setup. `.cargo/config.toml` links it into the programs; the setup is checked too;
 4. when a certificate is given, signs every program and library of that folder (`Signing.ps1` recognises them by content, so libmpv, FFmpeg and any file added later are included);
 5. `lanterna-pack` turns the folder into `target\installer\lanterna.payload` (manifest with SHA-256 hashes + xz data);
@@ -26,6 +26,8 @@ The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it 
 Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's store) or `-PfxPath <file.pfx>` (password in `LANTERNA_SIGN_PFX_PASSWORD`); the same values can come from `LANTERNA_SIGN_THUMBPRINT` / `LANTERNA_SIGN_PFX`. Without them nothing is signed. The Microsoft Store refuses an installer that holds an unsigned program or library. A signed `libmpv-2.dll` can still be replaced with another build: the player does not check its signature.
 
 ## What it registers
+
+The `bin` folder of the install is added to the user's `PATH` (`HKCU\Environment`), so `lanterna` works in a terminal opened from then on; the other entries and the type of the value stay as they are.
 
 Everything goes under `HKCU` and is removed on uninstall:
 
@@ -50,6 +52,7 @@ Both are removed on uninstall. Never ship a GPL libmpv build.
 
 - Installing over a Lanterna 0.2.0 installed by the old Inno Setup migrates it: the install folder is recognised through the Inno uninstall entry, the Inno uninstaller files (`unins000.exe`/`.dat`) and that entry are retired, the new uninstall entry is written, and the user's choices (`AutoUpdate`, `Language`, desktop shortcut) and any unrelated file in the folder are kept.
 - Installing a newer version over an existing one closes a running Lanterna and keeps the user's settings.
+- A Setup from before the command line, run by hand over an install that has it (the wizard asks first), does not know the `PATH` entry: it stays behind, pointing at a folder with no program in it. That does no harm.
 - `lanterna-uninstall.exe` (also started from Settings > Apps) removes only the files listed in the install manifest, the shortcuts, and the registry entries written by the installer; files and other programs' keys that are not ours are left alone, and it deletes itself at the end. It also removes the inbound firewall rule the player adds for casting to a TV (`Lanterna (trasmissione alla TV)`, created by the player with a UAC prompt): the machine-wide firewall needs administrator rights, so the interactive uninstaller asks for one UAC prompt, and only when the rule exists; a silent uninstall never prompts and leaves the rule unless it already runs as administrator. The interactive uninstaller asks whether to delete settings and history (`%APPDATA%\Lanterna`, `%LOCALAPPDATA%\Lanterna`); the default, and silent mode, keep them.
 
 ## Test

@@ -34,6 +34,6 @@ GOTCHAS:
 - On Linux a nice value belongs to a thread, on macOS to the process: `lower_thread` sets the quality of service there. The Blender runner and the Linux intro detection set their own priority.
 - `pcm_args` has two uses with different cut points (`PcmUse::Chunk` for recognition, `PcmUse::Track` for subtitle timing); the argument order is part of the contract.
 - The image extension list and `format_of_path` come from one table in core/src/image/format.rs; `jxr`, `hdp` and `wdp` name JPEG XR everywhere but are listed for the pickers on Windows only.
-- Linux speech ties its recognition server and tools to the app with the core `common::process::pdeathsig::die_with_parent`, the same hook the runner uses for ffmpeg children.
+- Linux speech ties its recognition server and tools to the app through core `speech::host` with `common::process::pdeathsig::die_with_parent`, the same hook the runner uses for ffmpeg children.
 CHANGE: new box reader → use `common::binary::bmff` and pass a `max`; new track field → read it from the `TrackEntry`. New ffmpeg call → `common::process` (long ones → `run_progress_seen`). Verify: `cargo test -p lanterna-core --lib common::`, `video360`, `image`, `cast::hls`, `media::split`.
 SEE: features/video-360, features/cast-hls, features/image-info, features/motion-photos, features/camera-formats, features/cast-session

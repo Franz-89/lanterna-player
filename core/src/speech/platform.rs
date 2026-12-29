@@ -144,7 +144,12 @@ pub trait Platform: Send + Sync + 'static {
 
     /// Unpacks `archive` into the empty folder `staging`.
     fn unpack(&self, archive: &Path, staging: &Path) -> Result<(), String> {
-        run_tar(Command::new("tar"), archive, staging)
+        super::host::unpack(archive, staging)
+    }
+
+    /// Whether the model of an earlier version is deleted once its replacement is verified.
+    fn removes_old_models(&self) -> bool {
+        true
     }
 
     /// The archive of `component` was unpacked into `target`.

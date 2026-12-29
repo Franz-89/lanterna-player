@@ -4,7 +4,6 @@
 
 #[cfg(test)]
 mod e2e;
-pub mod gpu;
 pub mod keyring;
 pub mod logic;
 pub mod platform;

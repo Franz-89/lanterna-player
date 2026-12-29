@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use super::catalog::{ModelChoice, WhisperModel, missing_components};
+use super::catalog::{Component, ModelChoice, WhisperModel, missing_components};
 use super::coord::Feed;
 use super::generation::{
     GenerationConfig, GenerationEvent, GenerationPhase, GenerationRuntime, SERVER_READY_TIMEOUT,
@@ -40,6 +40,7 @@ pub struct Config<P: Platform> {
     pub language: Option<String>,
     /// The longest line wanted, in characters; `None` leaves it to the recognizer.
     pub max_line: Option<u32>,
+    pub variant: Option<&'static str>,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: Arc<AtomicU64>,
     /// What the window keeps to stop the run.
@@ -87,6 +88,50 @@ fn run_to_end<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
     outcome
 }
 
+/// What a recognition will use on this computer, and what it has to download first.
+pub(super) struct RecognitionPlan {
+    engine: EnginePlan,
+    hardware: Arc<Hardware>,
+    gpu: Gpu,
+    model: WhisperModel,
+    pub(super) missing: Vec<&'static Component>,
+}
+
+impl RecognitionPlan {
+    /// `None` when there is no engine and none that can be downloaded.
+    pub(super) fn of<P: Platform>(
+        platform: &P,
+        models: &Path,
+        choice: ModelChoice,
+        turbo_rtf: Option<f64>,
+    ) -> Option<RecognitionPlan> {
+        let engine = EnginePlan::of(platform.engine(RuntimeKind::Whisper, models), models)?;
+        let hardware = platform.hardware().hardware;
+        // An engine that cannot use the graphics card works as if there were none.
+        let gpu = if engine.gpu {
+            hardware.gpu.kind
+        } else {
+            Gpu::None
+        };
+        // A saved "Accurate" that this card cannot run behaves as "Automatic".
+        let effective = effective_speech_choice(choice, gpu, hardware.gpu.vram);
+        let model = pick_model(effective, gpu, turbo_rtf);
+        log::info!(
+            "speech: model {model:?} (choice {choice:?}, effective {effective:?}, card {gpu:?} {} MiB, turbo speed {})",
+            hardware.gpu.vram >> 20,
+            turbo_rtf.map_or_else(|| "not measured".to_string(), |r| format!("{r:.1}x"))
+        );
+        let missing = missing_components(models, engine.download, model.component());
+        Some(RecognitionPlan {
+            engine,
+            hardware,
+            gpu,
+            model,
+            missing,
+        })
+    }
+}
+
 fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
     let phase = |phase| {
         platform.send(SpeechEvent::Phase {
@@ -99,28 +144,16 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         return Outcome::Failed(Fail::MissingFfmpeg);
     }
     let models = &cfg.dirs.models;
-    let found = platform.engine(RuntimeKind::Whisper, models);
-    let Some(engine) = EnginePlan::of(found, models) else {
+    let Some(plan) = RecognitionPlan::of(platform, models, cfg.choice, cfg.turbo_rtf) else {
         return Outcome::Failed(Fail::Unavailable);
     };
-    let hardware = platform.hardware().hardware;
-    // An engine that cannot use the graphics card works as if there were none.
-    let gpu = if engine.gpu {
-        hardware.gpu.kind
-    } else {
-        Gpu::None
-    };
-    // A saved "Accurate" that this card cannot run behaves as "Automatic".
-    let effective = effective_speech_choice(cfg.choice, gpu, hardware.gpu.vram);
-    let model = pick_model(effective, gpu, cfg.turbo_rtf);
-    log::info!(
-        "speech: model {model:?} (choice {:?}, effective {effective:?}, card {gpu:?} {} MiB, turbo speed {})",
-        cfg.choice,
-        hardware.gpu.vram >> 20,
-        cfg.turbo_rtf
-            .map_or_else(|| "not measured".to_string(), |r| format!("{r:.1}x"))
-    );
-    let missing = missing_components(models, engine.download, model.component());
+    let RecognitionPlan {
+        engine,
+        hardware,
+        gpu,
+        model,
+        missing,
+    } = plan;
     if !missing.is_empty() {
         if missing.iter().any(|c| !c.is_pinned()) {
             return Outcome::Failed(Fail::Unavailable);
@@ -169,6 +202,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         duration: cfg.duration,
         audio_index: cfg.audio_index,
         language: cfg.language.as_deref(),
+        variant: cfg.variant,
         max_line: cfg.max_line,
         phrases: cfg.caller.phrases,
         model,
@@ -301,12 +335,14 @@ pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
         file,
         audio_index,
         spoken,
+        variant,
     } = lookup;
     let found = lookup_generation_cache(
         subtitles,
         Path::new(&path),
         audio_index,
         spoken.as_deref(),
+        variant,
         duration,
     );
     let (percent, complete) = found

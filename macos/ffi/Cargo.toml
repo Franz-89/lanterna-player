@@ -1,6 +1,6 @@
 [package]
 name = "lanterna-ffi"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 description = "UniFFI bridge exposing lanterna-core to the macOS app (Swift)"
 publish = false
@@ -22,6 +22,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+lanterna-cli = { path = "../../cli" }
 lanterna-core = { path = "../../core", features = ["https-download", "subtitle-sync"] }
 uniffi = "=0.33.0"
 thiserror = "2"

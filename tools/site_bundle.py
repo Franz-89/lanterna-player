@@ -9,7 +9,8 @@ proves that every file those pages reference is in the deployed folder.
     python3 tools/site_bundle.py check site _site     fail when a referenced file is missing
     python3 tools/site_bundle.py list site            print the files `build` would copy
 
-A file is reached when it is one of the pages, or when a reached file names it: an
+A file is reached when it is one of the pages or of the files for search engines (robots.txt and
+sitemap.xml, which `check` compares with the pages), or when a reached file names it: an
 attribute of a page (src, href, poster, srcset, content), `url(...)` and `@import` in CSS, or a
 quoted path (or `new URL('x', base)`) in a script, taken relative to the file and to the site
 root. The kit also loads parts by name (`data-ui="files"` loads assets/ui/files/*, `data-fx`,
@@ -24,7 +25,9 @@ import shutil
 import sys
 from pathlib import Path
 
-PAGES = ["index.html", "compare.html", "formats.html", "news.html", "privacy.html"]
+PAGES = ["index.html", "compare.html", "formats.html", "news.html", "privacy.html", "command-line.html"]
+# Read by search engines, named by no page.
+ROOT_FILES = ["robots.txt", "sitemap.xml"]
 ORIGIN = "https://lanternaplayer.com/"
 # Folders taken whole: (attribute on a page, folder holding one sub-folder per value).
 DYNAMIC = [("data-ui", "assets/ui"), ("data-fx", "assets/effects"), ("data-moment", "assets/moments")]
@@ -90,7 +93,7 @@ def page_attribute_values(site: Path, attribute: str) -> set[str]:
 def reached(site: Path) -> set[Path]:
     site = site.resolve()
     seen: set[Path] = set()
-    todo = [site / page for page in PAGES]
+    todo = [site / name for name in PAGES + ROOT_FILES]
     for attribute, folder in DYNAMIC:
         for name in page_attribute_values(site, attribute):
             directory = site / folder / name
@@ -127,9 +130,25 @@ def build(site: Path, out: Path) -> int:
     return 0
 
 
+def search_engine_errors(out: Path) -> list[str]:
+    """The sitemap lists every page once, at its canonical address, and robots.txt names it."""
+    missing = [f"{name} is missing" for name in ROOT_FILES if not (out / name).is_file()]
+    if missing:
+        return missing
+    errors = []
+    listed = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", (out / "sitemap.xml").read_text(encoding="utf-8"))
+    pages = [ORIGIN + ("" if page == "index.html" else page) for page in PAGES]
+    if sorted(listed) != sorted(pages):
+        different = ", ".join(sorted(set(listed) ^ set(pages))) or "a page is listed twice"
+        errors.append(f"sitemap.xml and the pages of the site differ: {different}")
+    if f"Sitemap: {ORIGIN}sitemap.xml" not in (out / "robots.txt").read_text(encoding="utf-8").splitlines():
+        errors.append("robots.txt does not name the sitemap")
+    return errors
+
+
 def check(site: Path, out: Path) -> int:
-    """Every file the pages reach in the source folder is in `out`, and everything `out`
-    references resolves inside `out`."""
+    """Every file the pages reach in the source folder is in `out`, everything `out` references
+    resolves inside `out`, and the files for search engines name the pages."""
     missing = [n for n in relative(site, reached(site)) if not (out / n).is_file()]
     for name in missing:
         print(f"::error::site bundle: {name} is referenced by the pages but not in {out}", file=sys.stderr)
@@ -143,7 +162,10 @@ def check(site: Path, out: Path) -> int:
             if target is not None and not (out_root / target.relative_to(src_root)).is_file():
                 print(f"::error::site bundle: {path.relative_to(out_root)} references {ref}, which is not in the bundle", file=sys.stderr)
                 dangling += 1
-    if missing or dangling:
+    search = search_engine_errors(out)
+    for error in search:
+        print(f"::error::site bundle: {error}", file=sys.stderr)
+    if missing or dangling or search:
         return 1
     print(f"site bundle: all files referenced by {', '.join(PAGES)} are present ({len(list(out_root.rglob('*')))} entries)")
     return 0
