@@ -175,6 +175,14 @@ fn draw_items(g: &GearPanel, p: &Painter) {
                         theme::PANEL_ICON_SIZE,
                         icon_color,
                     );
+                } else if *action == Action::SpeechToggle {
+                    p.icon(
+                        Icon::ClosedCaption,
+                        slot_x,
+                        mid,
+                        theme::PANEL_ICON_SIZE,
+                        icon_color,
+                    );
                 }
                 p.text(
                     &item.label,

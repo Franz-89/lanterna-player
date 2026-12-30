@@ -5,9 +5,13 @@ extension ControlsController {
     // MARK: Subtitles toggle
 
     /// The subtitles button and the C key: switches off the tracks showing (both, with a second one), or brings
-    /// back the ones shown before (the first track when there is none), and says what happened.
+    /// back the ones shown before (the first track when there is none), and says what happened. A file without tracks
+    /// opens the subtitles page of the gear panel when they can be generated.
     func toggleSubtitles() {
         let tracks = info?.tracks.filter { $0.kind == .subtitle } ?? []
+        if tracks.isEmpty, !window.isPip, barControls(facts: barModel.facts).contains(where: { $0.control == .subtitles && $0.enabled }) {
+            return toggleGear(page: .subtitles, byKeyboard: keyboardActivation)
+        }
         guard !tracks.isEmpty, let path = info?.path else { return osd(Strings.noSubtitles) }
         let current = state.subtitleTrack
         let secondary = state.secondarySubtitleTrack

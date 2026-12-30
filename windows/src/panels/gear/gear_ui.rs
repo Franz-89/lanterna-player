@@ -16,7 +16,7 @@ use crate::a11y::{
 use crate::app::App;
 use crate::draw::Ui;
 use crate::input::Mods;
-use crate::panels::gear::gear_panel::{GearKey, GearPanel, Outcome, Part, RefreshResult};
+use crate::panels::gear::gear_panel::{GearKey, GearPage, GearPanel, Outcome, Part, RefreshResult};
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, scroll_key};
 
@@ -34,22 +34,23 @@ impl OverlayModel for GearPanel {
 }
 
 impl App {
-    pub(crate) fn toggle_gear(&mut self, by_keyboard: bool) {
+    /// Opens the panel on `page`, or closes the one that is open.
+    pub(crate) fn toggle_gear(&mut self, page: GearPage, by_keyboard: bool) {
         if self.gear_open {
             self.close_settings();
         } else {
-            self.open_gear(by_keyboard);
+            self.open_gear(page, by_keyboard);
         }
     }
 
-    pub(crate) fn open_gear(&mut self, by_keyboard: bool) {
+    pub(crate) fn open_gear(&mut self, page: GearPage, by_keyboard: bool) {
         if self.gear_open || self.win.is_pip() || !self.profile.gear || self.ui.is_none() {
             return;
         }
         let Some(load) = self.current_gear_load() else {
             return;
         };
-        if self.leave_editor_for(move |app| app.open_gear(by_keyboard)) {
+        if self.leave_editor_for(move |app| app.open_gear(page, by_keyboard)) {
             return;
         }
         // The gear of a model lists its layers: a file with none has nothing to show.
@@ -59,7 +60,7 @@ impl App {
         let state = self.gear_menu_state();
         self.gear_status = Some(self.gear_status());
         self.show_overlay(OverlayKind::Gear, |app| {
-            app.with_ui(|ui| ui.open_gear(&state, Some(load), by_keyboard));
+            app.with_ui(|ui| ui.open_gear(page, &state, Some(load), by_keyboard));
             app.sync_bar();
         });
     }
@@ -88,6 +89,7 @@ impl App {
             subtitle: self.st.subtitle_track,
             secondary: self.st.secondary_subtitle_track,
             original: self.secondary_menu_state().original,
+            speech: self.speech_menu_state(),
             chapter: self.current_chapter_index(self.playback_view().position),
             sleep: self.sleep_menu_state(),
             casting: self.cast_active(),

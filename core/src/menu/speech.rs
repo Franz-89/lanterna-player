@@ -11,13 +11,25 @@ use crate::subtitles::source::TranslateAvail;
 /// The entry that generates subtitles or stops that, the language of the speech, and the entry that translates the
 /// selected subtitles. Their labels say what they do now, so they carry no check.
 pub(super) fn entries(c: &Ctx) -> [Entry; 3] {
-    let speech = &c.s.speech;
-    let facts = &c.s.facts;
-    let generate = match speech.run {
+    [generate(c), spoken_languages(c), translate(c)]
+}
+
+fn can_generate(c: &Ctx) -> bool {
+    c.s.speech.can_generate && c.s.facts.has_media && c.s.facts.profile.speech
+}
+
+/// The entry of the gear panel: it offers the generation while the file has no subtitles, and stops a run.
+pub(super) fn gear_entry(c: &Ctx) -> Option<Entry> {
+    let running = c.s.speech.run != SpeechRun::Idle;
+    (running || (c.s.subtitles.is_empty() && can_generate(c))).then(|| generate(c))
+}
+
+fn generate(c: &Ctx) -> Entry {
+    match c.s.speech.run {
         SpeechRun::Idle => Entry::plain(
             Action::SpeechToggle,
             c.text("menu_speech_generate"),
-            speech.can_generate && facts.has_media && facts.profile.speech,
+            can_generate(c),
         ),
         SpeechRun::Downloading(percent) => running(
             c,
@@ -28,8 +40,7 @@ pub(super) fn entries(c: &Ctx) -> [Entry; 3] {
         SpeechRun::Generating(percent) => {
             running(c, Action::SpeechToggle, "menu_speech_stop", percent)
         }
-    };
-    [generate, spoken_languages(c), translate(c)]
+    }
 }
 
 fn running(c: &Ctx, action: Action, id: &'static str, percent: u8) -> Entry {

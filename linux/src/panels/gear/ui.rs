@@ -8,7 +8,7 @@ use std::time::Instant;
 use adw::prelude::*;
 use gtk::gdk;
 
-use super::{GearKey, Outcome, Part, RefreshResult, gear_panel};
+use super::{GearKey, GearPage, Outcome, Part, RefreshResult, gear_panel};
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::i18n;
@@ -19,16 +19,16 @@ use lanterna_core::menu::GearDeps;
 use lanterna_core::panels::Scroll;
 
 impl Inner {
-    /// The gear button: opens the panel, or closes it when it is the panel showing.
-    pub(crate) fn toggle_gear(self: &Rc<Self>) {
-        self.toggle_panel(|p| matches!(p, Panel::Gear(_)), Self::open_gear);
+    /// Opens the panel on `page`, or closes it when it is the panel showing.
+    pub(crate) fn toggle_gear(self: &Rc<Self>, page: GearPage) {
+        self.toggle_panel(|p| matches!(p, Panel::Gear(_)), |i| i.open_gear(page));
     }
 
-    fn open_gear(self: &Rc<Self>) {
+    fn open_gear(self: &Rc<Self>, page: GearPage) {
         if crate::pip::is_pip() || !self.profile().gear {
             return;
         }
-        if self.leave_editor_for(|i| i.open_gear()) {
+        if self.leave_editor_for(move |i| i.open_gear(page)) {
             return;
         }
         // The gear of a model lists its layers: a file with none has nothing to show.
@@ -39,7 +39,10 @@ impl Inner {
             return;
         };
         // Opened from the keyboard (the button has the focus ring), the rows show theirs too.
-        let by_keyboard = self.s.borrow().focus == Some(WidgetId::Settings);
+        let by_keyboard = matches!(
+            self.s.borrow().focus,
+            Some(WidgetId::Settings | WidgetId::Subtitles)
+        );
         let state = self.gear_menu_state();
         self.s.borrow_mut().gear_status = Some(self.gear_status());
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
@@ -47,7 +50,11 @@ impl Inner {
             let room = self.layer.read(|m| {
                 crate::controls::layout::gear_max_height(h, m.bar_rect(w, h).y, self.panel_top())
             });
-            Panel::Gear(gear_panel(&state, room, load, by_keyboard))
+            let mut panel = gear_panel(&state, room, load, by_keyboard);
+            if page != GearPage::Root {
+                panel.open_subpanel(page, &state);
+            }
+            Panel::Gear(panel)
         });
     }
 
@@ -65,6 +72,7 @@ impl Inner {
             subtitle: st.subtitle_track,
             secondary: st.secondary_subtitle_track,
             original: self.secondary_menu_state().original,
+            speech: self.speech_menu_state(),
             chapter: self.gear_chapter(st.position),
             sleep: self.sleep_menu_now(),
             casting: self.cast_active(),
@@ -208,6 +216,7 @@ impl Inner {
             Action::Subtitle(id) => {
                 self.pick_subtitle(id);
             }
+            Action::SpeechToggle => self.speech_tell(crate::speech::Input::ToggleGeneration),
             Action::LoadSubtitles => self.load_subtitles_dialog(),
             Action::SecondarySubtitle(id) => {
                 self.pick_secondary(id);

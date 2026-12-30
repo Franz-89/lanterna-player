@@ -1,6 +1,8 @@
 //! Turning the subtitles on and off, and the message about the chosen track.
 
 use crate::app::state::Inner;
+use crate::controls::layout::WidgetId;
+use crate::panels::gear::GearPage;
 use crate::{i18n, theme};
 use lanterna_core::TrackKind;
 use lanterna_core::media::tracks::pick_toggle_subtitles;
@@ -29,7 +31,12 @@ impl Inner {
     pub(crate) fn toggle_subtitles(self: &Rc<Self>) {
         let tracks = self.tracks_of(TrackKind::Subtitle);
         if tracks.is_empty() {
-            self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
+            // The button works without a track only when subtitles can be generated.
+            if self.bar_facts().enabled(WidgetId::Subtitles) && !crate::pip::is_pip() {
+                self.toggle_gear(GearPage::Subtitles);
+            } else {
+                self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
+            }
             return;
         }
         self.cancel_subtitle_sync(false);

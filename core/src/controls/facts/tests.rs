@@ -189,6 +189,16 @@ fn a_tooltip_names_the_key_that_does_the_same() {
         tip(none, Subtitles, KeyScope::Timed).as_deref(),
         Some("subtitles_unavailable")
     );
+    // The button leads to the generation of subtitles, so it works like that of a file that has some.
+    let offers = BarFacts {
+        can_generate_subtitles: true,
+        ..none
+    };
+    assert!(offers.usable(Subtitles) && !offers.active(Subtitles) && !none.usable(Subtitles));
+    assert_eq!(
+        tip(offers, Subtitles, KeyScope::Timed).as_deref(),
+        Some("acc_subtitles (c)")
+    );
     assert_eq!(tip(facts, Seek, KeyScope::Timed), None);
     assert_eq!(tip(facts, Volume, KeyScope::Timed), None);
     let picture = BarFacts {

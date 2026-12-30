@@ -16,6 +16,7 @@ fn video() -> BarFacts {
         has_next: false,
         has_subtitles: false,
         subtitles_on: false,
+        can_generate_subtitles: false,
         image_zoomed: false,
         can_slideshow: false,
         slideshow: false,

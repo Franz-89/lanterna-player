@@ -1,7 +1,9 @@
 //! The pages of the gear panel, the quick settings over the bar.
 
 use super::text::Ctx;
-use super::{Action, Entry, ItemKind, MenuState, PROJECTIONS, SleepMenu, build, tracks};
+use super::{
+    Action, Entry, ItemKind, MenuState, PROJECTIONS, SleepMenu, SpeechMenu, build, speech, tracks,
+};
 use crate::ProjectionOverride;
 use crate::common::messages;
 use crate::input::{Platform, Texts};
@@ -20,6 +22,7 @@ pub struct GearDeps {
     pub secondary: Option<i64>,
     /// The original of the translation on screen.
     pub original: Option<i64>,
+    pub speech: SpeechMenu,
     pub chapter: Option<usize>,
     pub sleep: SleepMenu,
     pub casting: bool,
@@ -93,6 +96,7 @@ pub enum GearRowKey {
     Subtitle(Option<i64>),
     SecondarySubtitle(Option<i64>),
     ShowOriginal(i64),
+    GenerateSubtitles,
     LoadSubtitles,
     Chapter(usize),
     SleepSetting(SleepSetting),
@@ -156,6 +160,7 @@ impl GearRow {
             Action::Subtitle(id) => Some(K::Subtitle(*id)),
             Action::SecondarySubtitle(id) => Some(K::SecondarySubtitle(*id)),
             Action::ShowOriginalSubtitle(id) => Some(K::ShowOriginal(*id)),
+            Action::SpeechToggle => Some(K::GenerateSubtitles),
             Action::LoadSubtitles => Some(K::LoadSubtitles),
             Action::Chapter(index) => Some(K::Chapter(*index)),
             Action::SleepSetting(setting) => Some(K::SleepSetting(*setting)),
@@ -359,6 +364,7 @@ fn subtitle_name(c: &Ctx, id: Option<i64>) -> String {
 fn subtitles(c: &Ctx) -> Vec<GearRow> {
     let mut items = rows(tracks::subtitle_tracks(c));
     items.push(DIVIDER);
+    items.extend(rows(speech::gear_entry(c).into_iter().collect()));
     items.extend(rows(vec![Entry::plain(
         Action::LoadSubtitles,
         c.text("load_subtitles"),

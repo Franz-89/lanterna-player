@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 extension ControlsController {
     // MARK: Gear panel
@@ -7,15 +8,15 @@ extension ControlsController {
 
     /// The gear button (a click, or Space and Return on it): opens the panel, or closes it when it is open. It needs
     /// a file with a picture-in-picture-free window, and only for a file whose profile offers it (`gear`).
-    /// A panel that is open (settings, statistics, information) gives its place to it.
-    func toggleGear(byKeyboard: Bool = false) {
+    /// A panel that is open (settings, statistics, information) gives its place to it. `page` is the one it opens on.
+    func toggleGear(page: GearPage = .root, byKeyboard: Bool = false) {
         guard hasMedia, profile.gear, !window.isPip else { return }
-        if leaveEditor(for: { [weak self] in self?.toggleGear(byKeyboard: byKeyboard) }) { return }
+        if leaveEditor(for: { [weak self] in self?.toggleGear(page: page, byKeyboard: byKeyboard) }) { return }
         // The gear of a model lists its layers: a file with none has nothing to show.
         if isModelScope, modelState?.available.isEmpty ?? true { return }
         settingsPanel?.close()
         if gear == nil { gear = makeGear() }
-        gear?.toggle(byKeyboard: byKeyboard)
+        gear?.toggle(page: page, byKeyboard: byKeyboard)
     }
 
     func closeGear() { gear?.close() }

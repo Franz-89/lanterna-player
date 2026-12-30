@@ -3,6 +3,7 @@
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::input::Command;
+use crate::panels::gear::GearPage;
 use adw::prelude::*;
 use std::rc::Rc;
 
@@ -22,7 +23,7 @@ impl Inner {
             WidgetId::Subtitles => self.toggle_subtitles(),
             WidgetId::Transcript => self.toggle_transcript_panel(),
             WidgetId::Fullscreen => self.toggle_fullscreen(),
-            WidgetId::Settings => self.toggle_gear(),
+            WidgetId::Settings => self.toggle_gear(GearPage::Root),
             WidgetId::Pip => self.toggle_pip(),
             WidgetId::Elapsed | WidgetId::Total => {
                 {

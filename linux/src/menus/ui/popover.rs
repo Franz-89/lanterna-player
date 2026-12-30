@@ -151,6 +151,7 @@ impl Inner {
             subtitles: of(TrackKind::Subtitle),
             subtitle_current: st.subtitle_track,
             secondary: self.secondary_menu_state(),
+            speech: self.speech_menu_state(),
             speed: st.speed,
             projection: self.s.borrow().proj_choice,
             rotation: self
@@ -192,7 +193,6 @@ impl Inner {
             subtitle_background: settings.subtitle_background,
             subtitle_sync: self.subtitle_sync_menu_state(),
             sub_style: self.sub_style_menu_state(),
-            speech: self.speech_menu_state(),
             translate: self.translate_menu_state(),
             repeat: self.controller.repeat(),
             ab_loop,

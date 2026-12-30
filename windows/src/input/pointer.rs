@@ -5,6 +5,7 @@ use crate::app::{Drag, TIMER_CLICK, VideoPress};
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
 use crate::input::Command;
+use crate::panels::gear::gear_panel::GearPage;
 use crate::theme;
 use crate::window;
 use lanterna_core::input::{WheelTarget, wheel_target};
@@ -375,7 +376,9 @@ impl App {
             WidgetId::ResetView => self.execute(Command::ModelResetView),
             WidgetId::Turntable => self.execute(Command::ToggleTurntable),
             WidgetId::Wireframe => self.execute(Command::ToggleWireframe),
-            WidgetId::Settings => self.toggle_gear(self.focus == Some(WidgetId::Settings)),
+            WidgetId::Settings => {
+                self.toggle_gear(GearPage::Root, self.focus == Some(WidgetId::Settings));
+            }
             WidgetId::Pip => self.execute(Command::TogglePip),
             WidgetId::Cast => {
                 self.search_before_menu(true);

@@ -44,6 +44,22 @@ import Testing
         #expect(two.items[3].label == Strings.text(.menuSleepTimer))
     }
 
+    @Test func theSubtitlesPageOffersTheGenerationToAFileWithoutSubtitles() throws {
+        var s = state(audio: 1, subtitles: 0)
+        s.speech.canGenerate = true
+        var p = panel(s)
+        p.openSubpanel(.subtitles, s)
+        let row = try #require(p.items.firstIndex { $0.key == .action(.speechToggle) })
+        #expect(p.items[row].isInteractive)
+        let picked = p.click(.item(row), s)
+        #expect(picked == .pick(.speechToggle))
+
+        var with = state(audio: 1, subtitles: 1)
+        with.speech.canGenerate = true
+        _ = p.refresh(with)
+        #expect(!p.items.contains { $0.key == .action(.speechToggle) })
+    }
+
     @Test func subpagesMatchTheChoicesAndCheckedRows() {
         var s = state(audio: 2, subtitles: 2)
         s.speed = 1.5

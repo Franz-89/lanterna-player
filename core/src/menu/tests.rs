@@ -1034,6 +1034,29 @@ fn the_root_of_the_gear_sums_up_the_file() {
 }
 
 #[test]
+fn the_subtitles_page_offers_the_generation_to_a_file_without_subtitles() {
+    let offer = |s: &MenuState| {
+        gear_page(GearPage::Subtitles, s, Platform::Linux, &names)
+            .1
+            .into_iter()
+            .find(|row| row.key() == Some(GearRowKey::GenerateSubtitles))
+            .map(|row| (row.label.clone(), row.is_interactive()))
+    };
+    let mut s = state(MediaKind::Video);
+    s.subtitles.clear();
+    s.subtitle_current = None;
+    s.speech.can_generate = false;
+    assert_eq!(offer(&s), None);
+    s.speech.can_generate = true;
+    assert_eq!(offer(&s), Some(("menu_speech_generate".into(), true)));
+    s.subtitles = vec![track(3)];
+    assert_eq!(offer(&s), None);
+    // The generated track is there while the run goes on: the row stays to stop it.
+    s.speech.run = SpeechRun::Generating(40);
+    assert_eq!(offer(&s).map(|row| row.1), Some(true));
+}
+
+#[test]
 fn every_gear_page_goes_back_and_gives_way_when_it_is_empty() {
     let s = state(MediaKind::Video);
     let applies = |p, s: &MenuState| gear_page_applies(p, s, Platform::MacOs);
@@ -1336,6 +1359,7 @@ fn gear_deps_differ_when_the_sleep_timer_changes() {
         subtitle: None,
         secondary: None,
         original: None,
+        speech: SpeechMenu::default(),
         chapter: None,
         sleep: SleepMenu::default(),
         casting: false,

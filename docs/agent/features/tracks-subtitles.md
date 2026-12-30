@@ -5,9 +5,9 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T19:53:56+01:00
+timestamp: 2026-12-29T11:33:27+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
-src_hash: 577e6fd5eea0
+src_hash: eb4833e9e383
 ---
 PURPOSE: pick the right audio and subtitle track the moment a file opens (no decoder restart), let the user change them (menu, S and A keys, load a subtitle file), remember each file's choice, and show tracks with readable labels in the interface language.
 ENTRY: core/src/media/tracks.rs `choose_tracks_with_file_prefs`, `next_track_id`, `pick_toggle_subtitles`, `track_label_parts`, `canonical_language`, `lang_matches`, `preferred_language_options`, `apply_preferred_language`; player side `Shared::apply_choice` (engine/player/load.rs), `Player::select_audio`, `select_subtitle`, `add_subtitle_file`, `replace_external_subtitle`, `set_subtitle_bottom_inset` (engine/player/options.rs). Apps: windows/src/tracks/cycle.rs `cycle_subtitles`, `cycle_audio`, `load_subtitles`; linux/src/tracks/subtitles.rs `toggle_subtitles`, `track_osd` (cycling in linux/src/input/commands/tracks.rs); macOS ControlsController+Subtitles.swift `showSubtitleMenu`, TrackCycle.swift.
@@ -50,5 +50,6 @@ GOTCHAS:
 - `replace_external_subtitle` blocks on the player: call from a worker thread.
 - A language the apps have no interface name for shows its code in capitals.
 - `sub-visibility` and `secondary-sub-visibility` are written in one place, `Shared::show_subtitles_as` (`engine/player/host_subtitles.rs`): on at every load, the primary one off while a translation hides it, both off while the host draws the subtitles (a 360 video on macOS and Linux, features/video-360).
+- `toggle_subtitles` / `toggleSubtitles` on a file without tracks opens the subtitles page of the gear panel when they can be generated (features/controls-bottom-bar), else it says that there are none; cycling (S) always says so.
 CHANGE: new language → `LANGUAGES` (matching) and, if offered by name, `TrackLanguage` + each app's strings; new choice rule → `choose_tracks_with_file_prefs` + tests in core/src/media/tracks/tests.rs; new cycle behaviour → `next_track_id`; new toggle behaviour → `pick_toggle_subtitles` (all three apps call them). Verify: `cargo test -p lanterna-core tracks`; `swift test --filter SubtitleLiftTests`.
 SEE: features/playback-engine, features/media-formats, features/settings-core, features/resume-recent, features/speech-generation, features/speech-translation, features/menus, features/controls-bottom-bar, features/i18n, features/audio-mode

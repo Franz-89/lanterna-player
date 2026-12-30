@@ -31,6 +31,8 @@ pub struct BarFacts {
     /// The file has subtitle tracks.
     pub has_subtitles: bool,
     pub subtitles_on: bool,
+    /// Subtitles can be generated from the sound of the file.
+    pub can_generate_subtitles: bool,
     /// The picture is zoomed past the whole picture.
     pub image_zoomed: bool,
     /// The playlist has files for a slideshow.
@@ -90,7 +92,8 @@ impl BarFacts {
             Settings if self.profile.renderer == Renderer::Model => can.model_layers,
             Settings => self.has_media,
             Seek => can.seek && self.has_duration,
-            Subtitles => can.subtitles && self.has_subtitles,
+            // Without tracks the button offers to generate them.
+            Subtitles => can.subtitles && (self.has_subtitles || self.can_generate_subtitles),
             Transcript => can.transcript,
             Zoom => can.zoom,
             Rotate => can.rotate,
@@ -172,7 +175,9 @@ impl BarFacts {
                 either(self.muted, "acc_unmute", "acc_mute"),
                 Some(Command::ToggleMute),
             ),
-            Subtitles if !self.has_subtitles => ("subtitles_unavailable", None),
+            Subtitles if !self.has_subtitles && !self.can_generate_subtitles => {
+                ("subtitles_unavailable", None)
+            }
             Subtitles => ("acc_subtitles", Some(Command::ToggleSubtitles)),
             Transcript => ("transcript", None),
             Zoom => (
